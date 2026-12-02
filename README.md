@@ -173,7 +173,11 @@ These run uv in a throwaway container, so no local uv installation is required. 
 benchmark harness has its own `benchmarks/pyproject.toml` and `benchmarks/uv.lock`,
 because `docker-compose.benchmark.yml` builds it with `context: ./benchmarks`.
 
-#### Check for Codacy issues before pushing
+#### Check your changes before pushing
+
+No CI job runs the recipes below. Codacy checks each pull request on its own servers:
+`just lint` finds most of what it reports on your machine, and `just lint-fix` fixes some
+of that. No check of a pull request covers what the others do.
 
 [Codacy](https://app.codacy.com/gh/HARBOR-Medical-AI/ChRIS_ultron_backEnd/dashboard) fails a
 pull request on any issue its merge-base (`git merge-base HEAD origin/master`) does not have.
@@ -188,7 +192,9 @@ just lint-fix             # let Ruff fix new unused imports and f-strings withou
 just lint-fix --unsafe    # ... and unused variables
 just format               # Ruff's default style on the lines this branch changed, new files whole
 just format-check         # what `just format` would change, as a diff
-just lint-test            # the tests of scripts/lint.py, scripts/reformat.py and scripts/repo.py
+just typecheck            # mypy errors this branch adds
+just typecheck --strict   # ... in strict mode: advisory, but exits 1 on new errors too
+just scripts-test         # scripts/test_*.py: the scripts' tests and the queue-name check
 ```
 
 An image built before these tools were added says so and needs `just build` first. `just lint`

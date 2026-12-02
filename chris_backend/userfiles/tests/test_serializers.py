@@ -1,6 +1,7 @@
 
 import logging
 import os
+from pathlib import Path
 from unittest import mock
 
 from django.test import TestCase, tag
@@ -9,7 +10,8 @@ from django.core.files.base import ContentFile
 from django.conf import settings
 from rest_framework import serializers
 
-from core.models import ChrisFolder
+from core.models import ChrisFile, ChrisFolder
+from core.storage.helpers import mock_storage
 from userfiles.models import UserFile
 from userfiles.serializers import UserFileSerializer
 
@@ -143,6 +145,74 @@ class UserFileSerializerTests(TestCase):
                              {'request': request}, clear=True):
             with self.assertRaises(serializers.ValidationError):
                 userfiles_serializer.validate_upload_path('SERVICES/PACS/random/file1.txt')
+
+    def test_validate_upload_path_failure_path_not_plain(self):
+        """
+        Test whether overriden validate_upload_path method refuses a path with an empty,
+        '.' or '..' name in it.
+        """
+        userfiles_serializer = UserFileSerializer()
+        request = mock.Mock()
+        request.user = User.objects.get(username=self.username)
+
+        with mock.patch.dict(userfiles_serializer.context, {'request': request},
+                             clear=True):
+            for path in (f'home/{self.username}/uploads/../../chris/uploads/x.txt',
+                         f'home/{self.username}/uploads/./x.txt'):
+                with self.subTest(path=path), \
+                        self.assertRaisesRegex(serializers.ValidationError, 'cannot be'):
+                    userfiles_serializer.validate_upload_path(path)
+
+    def test_validate_upload_path_failure_path_in_use(self):
+        """
+        Test whether overriden validate_upload_path method refuses a path that a file
+        already has, but for that file itself.
+        """
+        user = User.objects.get(username=self.username)
+        (folder, _) = ChrisFolder.objects.get_or_create(
+            path=f'home/{self.username}/uploads', owner=user)
+        taken = ChrisFile(owner=user, parent_folder=folder)
+        taken.fname.name = f'home/{self.username}/uploads/taken.txt'
+        taken.save()
+        request = mock.Mock()
+        request.user = user
+
+        for serializer, refused in ((UserFileSerializer(), True),
+                                    (UserFileSerializer(instance=taken), False)):
+            with self.subTest(update=not refused), \
+                    mock.patch.dict(serializer.context, {'request': request}, clear=True):
+                if refused:
+                    with self.assertRaisesRegex(serializers.ValidationError,
+                                                'already has path'):
+                        serializer.validate_upload_path(taken.fname.name)
+                else:
+                    self.assertEqual(serializer.validate_upload_path(taken.fname.name),
+                                     taken.fname.name)
+
+    def test_validate_upload_path_failure_through_a_symbolic_link(self):
+        """
+        Test whether overriden validate_upload_path method refuses a path at or under a
+        symbolic link in storage (one a running plugin wrote in its output), where the
+        upload would land in the folder the link points to.
+        """
+        user = User.objects.get(username=self.username)
+        ChrisFolder.objects.get_or_create(path=f'home/{self.username}/out', owner=user)
+        request = mock.Mock()
+        request.user = user
+        serializer = UserFileSerializer()
+
+        with mock_storage(settings) as storage, \
+                mock.patch.dict(serializer.context, {'request': request}, clear=True):
+            storage.upload_obj(f'home/{self.username}/out/a.txt', b'a')
+            storage.upload_obj('home/other/dir/secret.txt', b's')
+            os.symlink('../../other/dir',
+                       Path(settings.MEDIA_ROOT) / f'home/{self.username}/out/to_a_dir')
+
+            for path in ('to_a_dir', 'to_a_dir/x.txt'):
+                with self.subTest(path=path), \
+                        self.assertRaisesRegex(serializers.ValidationError,
+                                               'already has path'):
+                    serializer.validate_upload_path(f'home/{self.username}/out/{path}')
 
     def test_validate_upload_path_success(self):
         """

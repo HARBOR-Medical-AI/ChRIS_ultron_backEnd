@@ -46,7 +46,10 @@ just lint-fix [--unsafe]  # Ruff's fixes for the new pyflakes issues only, then 
 just format [--base REF]  # Ruff's default style on the lines changed since the merge-base (and
                           #   the statements they are in), files new to git whole
                           #   (scripts/reformat.py); `just format-check` prints the diff, exit 1
-just lint-test            # scripts/test_*.py, in the dev image (no stack)
+just typecheck [--strict] [--tests] [--all] [--base REF]  # mypy errors the branch adds:
+                          #   the whole project, working tree vs merge-base, settings in
+                          #   [tool.mypy] (scripts/typecheck.py); exit 1 on any, 2 on failure
+just scripts-test         # scripts/test_*.py, in the dev image (no stack)
 
 just lock                 # re-resolve both uv.lock files after editing a pyproject.toml
 just lock-upgrade <pkg>   # bump one dependency
@@ -63,7 +66,8 @@ just bench-nuke           # bench-down, reap jobs, remove volumes (the dev stack
 The dev API is at http://localhost:8000/api/v1/ (superuser `chris`/`chris1234`, user
 `cube`/`cube1234`). `uv sync` on the host is only for editor/LSP support; tests need the stack.
 There is no lint configuration and no lint step in CI: Codacy checks pull requests, and its
-Python tools are dev dependencies for `just lint`.
+Python tools are dev dependencies for `just lint`. `[tool.mypy]` in `pyproject.toml` is for
+`just typecheck` only; Codacy runs no type checker.
 
 ## Testing conventions
 
@@ -143,9 +147,27 @@ Python tools are dev dependencies for `just lint`.
   `pacs_users` gate access.
 - Subtypes are proxies/subclasses of `ChrisFile`: `UserFile` (`home/...`), `PACSFile`
   (`SERVICES/PACS/...`), `PipelineSourceFile`. The `filebrowser` app exposes the tree generically.
-  `post_delete` receivers delete the storage object, so deleting a model row deletes bytes.
+  `post_delete` receivers delete the storage object, so deleting a model row deletes bytes:
+  one for files, link files and their proxies (`Core.ready` connects it to each), and a
+  folder's, which deletes the folder's tree at once. When a deletion starts at a folder
+  (`origin`), the files and folders under it skip their own storage calls, left to that
+  folder's receiver (`_under_deleted_folder`); `ChrisFolder.delete_contents` empties a
+  folder the same way. These receivers log storage errors rather than raise them. The
+  receivers of feeds, plugin instances, PACS and pipeline source files delete what goes
+  with a deleted row through `delete_related`.
 - Storage backends are behind `core.storage.StorageManager` (Swift, S3, filesystem) chosen by
   `STORAGE_ENV`; get one with `connect_storage(settings)`. Files are immutable (WORM).
+  A path names an object or a folder on every backend, the folder only when it ends with
+  a slash: Swift and S3 list by raw prefix, and `ObjectStorageManager._tree` keeps their
+  path operations from reaching `feed_10` for `feed_1` (`in_tree` is the rule for other
+  code). Deleting what is not there is no error. `walk(folder)` streams a folder's
+  objects with their sizes, and `core.registration` inserts a tree's folders and files
+  in batches, as a plugin instance's output registration does. On filesystem storage an
+  object is a regular file and no operation follows a symbolic link (a plugin can write
+  one pointing anywhere): listings leave symbolic links out, a path through one names
+  nothing or raises (`crosses_link`), and a registration deletes what in an output is
+  neither a regular file nor a folder. `path_in_use` refuses such a path, and one in the
+  output folder of a plugin instance that has not ended.
 
 ### Shared cache (`core/cache.py`)
 - `CACHES['default']` is Django's `RedisCache` on a Dragonfly of its own, `chris-cache`,

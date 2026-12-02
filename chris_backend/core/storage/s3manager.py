@@ -12,14 +12,14 @@ MD5 hashes. We disable this via botocore.config.Config below.
 
 import logging
 import time
-from pathlib import Path
-from typing import Dict, List, AnyStr, Optional
+from itertools import batched
+from typing import AnyStr, Iterator, List, Optional
 
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-from core.storage.storagemanager import StorageManager
+from core.storage.storagemanager import ObjectStorageManager, StorageObject
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,12 @@ _S3_CLIENT_CONFIG = Config(
 )
 
 
-class S3Manager(StorageManager):
+class S3Manager(ObjectStorageManager):
+
+    #: the most keys S3 returns in one listing request
+    PAGE_SIZE = 1000
+    #: the most keys one DeleteObjects request takes
+    DELETE_BATCH = 1000
 
     def __init__(self, bucket_name: str, conn_params: dict):
         self.bucket_name = bucket_name
@@ -85,49 +90,51 @@ class S3Manager(StorageManager):
                 logger.error(str(e))
                 raise
 
-    def ls(self, path: str, limit: Optional[int] = None) -> List[str]:
-        """
-        Return a list of object keys in the bucket with the given path as prefix, of
-        ``limit`` keys at most when given: a request per 1,000 of them.
-        """
-        l_ls = []
-        if not path:
-            return l_ls
-        client = self.__get_client()
-        paging = {} if limit is None else {
-            'PaginationConfig': {'MaxItems': limit, 'PageSize': min(limit, 1000)}}
-        for i in range(5):
-            l_ls = []  # a try again lists from the start
-            try:
-                paginator = client.get_paginator('list_objects_v2')
-                pages = paginator.paginate(Bucket=self.bucket_name, Prefix=path, **paging)
-                for page in pages:
-                    for obj in page.get('Contents', []):
-                        l_ls.append(obj['Key'])
-            except ClientError as e:
-                logger.error(str(e))
-                if i == 4:
-                    raise
-                time.sleep(0.4)
-            else:
-                break
-        return l_ls
+    def _objects(self, prefix: str, limit: Optional[int] = None) -> Iterator[StorageObject]:
+        for page in self._pages(prefix, limit):
+            for obj in page:
+                yield StorageObject(obj['Key'], obj['Size'])
 
-    def path_exists(self, path: str) -> bool:
+    def _pages(self, prefix: str, limit: Optional[int] = None) -> Iterator[List[dict]]:
         """
-        Return True if any objects exist under the given path prefix.
+        The objects whose keys start with ``prefix`` (``Key``, ``Size``...), a page of a
+        listing request at a time, ``limit`` objects in all at most when given. A request
+        that fails is made again on its own, up to 5 tries in all, so nothing is listed
+        twice.
         """
         client = self.__get_client()
-        for i in range(5):
+        request: dict = {'Bucket': self.bucket_name, 'Prefix': prefix}
+        left = limit
+
+        while left is None or left > 0:
+            request['MaxKeys'] = self.PAGE_SIZE if left is None else min(left, self.PAGE_SIZE)
+            resp = self._list(client, request)
+            page = resp.get('Contents', [])
+            if left is not None:
+                left -= len(page)
+            if page:
+                yield page
+            if not resp.get('IsTruncated'):
+                return
+            if not resp.get('NextContinuationToken'):
+                raise ValueError(f'The listing of {prefix} in bucket {self.bucket_name} '
+                                 f'is cut short without a continuation token')
+            request['ContinuationToken'] = resp['NextContinuationToken']
+
+    @staticmethod
+    def _list(client, request: dict) -> dict:
+        """
+        The response to one listing request, made again on a failure, up to 5 tries.
+        """
+        attempt = 1
+        while True:
             try:
-                resp = client.list_objects_v2(
-                    Bucket=self.bucket_name, Prefix=path, MaxKeys=1
-                )
-                return resp.get('KeyCount', 0) > 0
+                return client.list_objects_v2(**request)
             except ClientError as e:
                 logger.error(str(e))
-                if i == 4:
+                if attempt == 5:
                     raise
+                attempt += 1
                 time.sleep(0.4)
 
     def obj_exists(self, file_path: str) -> bool:
@@ -191,7 +198,8 @@ class S3Manager(StorageManager):
 
     def copy_obj(self, src: str, dst: str) -> None:
         """
-        Copy an object within the same bucket.
+        Copy an object within the same bucket. One that is not there raises at once
+        (``is_missing``): no request made again for it.
         """
         client = self.__get_client()
         copy_source = {'Bucket': self.bucket_name, 'Key': src}
@@ -203,6 +211,8 @@ class S3Manager(StorageManager):
                     CopySource=copy_source,
                 )
             except ClientError as e:
+                if self.is_missing(e):
+                    raise
                 logger.error(str(e))
                 if i == 4:
                     raise
@@ -212,13 +222,16 @@ class S3Manager(StorageManager):
 
     def delete_obj(self, file_path: str) -> None:
         """
-        Delete an object from S3.
+        Delete an object from S3: one that is not there counts as deleted (S3 itself
+        answers so; some S3-compatible services answer 404).
         """
         client = self.__get_client()
         for i in range(5):
             try:
                 client.delete_object(Bucket=self.bucket_name, Key=file_path)
             except ClientError as e:
+                if self.is_missing(e):
+                    return
                 logger.error(str(e))
                 if i == 4:
                     raise
@@ -226,43 +239,25 @@ class S3Manager(StorageManager):
             else:
                 break
 
-    def copy_path(self, src: str, dst: str) -> None:
-        """
-        Copy all objects under src prefix to dst prefix.
-        """
-        l_ls = self.ls(src)
-        for obj_key in l_ls:
-            new_key = obj_key.replace(src, dst, 1)
-            self.copy_obj(obj_key, new_key)
-
-    def move_path(self, src: str, dst: str) -> None:
-        """
-        Move all objects under src prefix to dst prefix (copy + delete).
-        """
-        l_ls = self.ls(src)
-        for obj_key in l_ls:
-            new_key = obj_key.replace(src, dst, 1)
-            self.copy_obj(obj_key, new_key)
-            self.delete_obj(obj_key)
+    def is_missing(self, error: Exception) -> bool:
+        return (isinstance(error, ClientError)
+                and error.response.get('Error', {}).get('Code') in ('404', 'NoSuchKey'))
 
     def delete_path(self, path: str) -> None:
         """
-        Delete all objects under a given prefix.
-
-        Uses batch delete for efficiency (up to 1000 objects per request).
+        Delete the object at ``path`` and every object under the folder ``path``, 1,000
+        keys per DeleteObjects request (its limit), sent as the listing goes. A key that
+        S3 reports it could not delete (the request itself succeeding) raises once the
+        others are deleted.
         """
         client = self.__get_client()
-        paginator = client.get_paginator('list_objects_v2')
-        pages = paginator.paginate(Bucket=self.bucket_name, Prefix=path)
+        failed = []
 
-        for page in pages:
-            contents = page.get('Contents', [])
-            if not contents:
-                continue
-            delete_keys = [{'Key': obj['Key']} for obj in contents]
+        for objs in batched(self._tree(path), self.DELETE_BATCH):
+            delete_keys = [{'Key': obj.path} for obj in objs]
             for i in range(5):
                 try:
-                    client.delete_objects(
+                    resp = client.delete_objects(
                         Bucket=self.bucket_name,
                         Delete={'Objects': delete_keys, 'Quiet': True},
                     )
@@ -272,45 +267,9 @@ class S3Manager(StorageManager):
                         raise
                     time.sleep(0.4)
                 else:
+                    failed += [e for e in resp.get('Errors', [])
+                               if e.get('Code') != 'NoSuchKey']
                     break
-
-    def sanitize_obj_names(self, path: str) -> Dict[str, str]:
-        """
-        Removes commas from the paths of all objects that start with the specified
-        input path/prefix.
-        Handles special cases:
-            - Objects with names that only contain commas and white spaces are deleted.
-            - "Folders" with names that only contain commas and white spaces are removed
-            after moving their contents to the parent folder.
-
-        Returns a dictionary that only contains modified object paths. Keys are the
-        original object paths and values are the new object paths. Deleted objects have
-        the empty string as the value.
-        """
-        new_obj_paths = {}
-        l_ls = self.ls(path)
-
-        if len(l_ls) != 1 or l_ls[0] != path:  # path is a prefix
-            p = Path(path)
-
-            for obj_path in l_ls:
-                p_obj = Path(obj_path)
-
-                if p_obj.name.replace(',', '').strip() == '':
-                    self.delete_obj(obj_path)
-                    new_obj_paths[obj_path] = ''
-                else:
-                    new_parts = []
-                    for part in p_obj.relative_to(p).parts:
-                        new_part = part.replace(',', '')
-                        if new_part.strip() != '':
-                            new_parts.append(new_part)
-
-                    new_p_obj = p / Path(*new_parts)
-
-                    if new_p_obj != p_obj:
-                        new_obj_path = str(new_p_obj)
-                        self.copy_obj(obj_path, new_obj_path)
-                        self.delete_obj(obj_path)
-                        new_obj_paths[obj_path] = new_obj_path
-        return new_obj_paths
+        if failed:
+            keys = ', '.join(f"{e.get('Key')} ({e.get('Code')})" for e in failed[:5])
+            raise OSError(f'S3 did not delete {len(failed)} objects of {path}: {keys}')

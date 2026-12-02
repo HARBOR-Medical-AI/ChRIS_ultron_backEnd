@@ -1,6 +1,65 @@
 
 import abc
-from typing import List, Dict, AnyStr, Optional
+from typing import Dict, AnyStr, Iterator, List, NamedTuple, Optional, Tuple
+
+
+class StorageObject(NamedTuple):
+    """
+    An object in storage: its path and its size in bytes.
+    """
+    path: str
+    size: int
+
+
+class IrregularFile(StorageObject):
+    """
+    What a walk of filesystem storage meets that is neither a regular file nor a folder:
+    a symbolic link (whatever it points to), a FIFO, a socket, a device. It is no object,
+    and only ``walk(..., irregular=True)`` yields one. Its size is its own (a link's is
+    the length of the path it holds).
+    """
+    __slots__ = ()
+
+
+def sanitized_name(name: str) -> str:
+    """
+    A file or folder name as ChRIS names it: without its commas, or the empty string
+    when nothing but white space is left.
+    """
+    name = name.replace(',', '')
+    return name if name.strip() else ''
+
+
+def is_plain_path(path: str) -> bool:
+    """
+    Whether no name in ``path`` is empty, '.' or '..' (so neither does it start nor end
+    with a slash): a plain path names one place, the same on every storage, where on a
+    filesystem '..' would name the folder above.
+    """
+    return all(name not in ('', '.', '..') for name in path.split('/'))
+
+
+def in_tree(path: str, folder: str) -> bool:
+    """
+    Whether ``path`` is the folder ``folder`` or under it: ``a/data/x`` is in the tree of
+    ``a/data``, ``a/data_2/x`` is not.
+    """
+    folder = folder.rstrip('/')
+    return path.rstrip('/') == folder or path.startswith(folder + '/')
+
+
+def sanitized_path(path: str) -> str:
+    """
+    ``path`` (relative to the folder whose objects are sanitized) as ChRIS names it: each
+    name sanitized (``sanitized_name``), and the folders whose names come out empty left
+    out. The empty string when the object's own name comes out empty: that object is
+    deleted. ``StorageManager.sanitize_obj_names`` renames objects to these paths.
+    """
+    names = [sanitized_name(name) for name in path.split('/')]
+
+    if not names[-1]:
+        return ''
+    return '/'.join(name for name in names if name)
 
 
 class StorageManager(abc.ABC):
@@ -22,19 +81,48 @@ class StorageManager(abc.ABC):
         """
         ...
 
-    def ls(self, path_prefix: str, limit: Optional[int] = None) -> List[str]:
+    # A path names an object or a folder on every backend, as on a filesystem: the
+    # operations on paths (ls, path_exists, copy_path, move_path, delete_path) reach the
+    # object at the path and the objects under the folder it names, never the objects of
+    # a sibling whose name only starts with it (``a/data_2`` beside ``a/data``). A path
+    # that ends with a slash names a folder only, and the empty path names nothing.
+
+    @abc.abstractmethod
+    def ls(self, path: str, limit: Optional[int] = None) -> List[str]:
         """
-        :returns: a list of all files under a given path prefix, or of ``limit`` of them
-                  at most (1 or more, in no given order): the listing stops there, however
-                  many there are.
+        :returns: the object at ``path`` and the objects under the folder ``path``, or
+                  ``limit`` of them at most (1 or more, in no given order): the listing
+                  stops there, however many there are.
+        """
+        ...
+
+    @abc.abstractmethod
+    def walk(self, folder: str, *, irregular: bool = False) -> Iterator[StorageObject]:
+        """
+        Every object under ``folder`` with its size, in no given order, as the listing
+        goes: it holds a page of the listing at a time (on a filesystem, the list of the
+        folders it has still to read), not every object. Unlike ``ls``, it leaves out an
+        object at ``folder`` itself. Swift and S3 leave out the markers of empty folders
+        (keys ending in ``/``). A filesystem leaves out what is neither a regular file
+        nor a folder; with ``irregular`` it yields that too, as an ``IrregularFile``,
+        which is not an object. Object storage ignores the flag.
         """
         ...
 
     def path_exists(self, path: str) -> bool:
         """
-        :returns: True if path exists (whether it be a directory OR file)
+        :returns: True if there is an object at ``path`` or under the folder ``path``
         """
         ...
+
+    def crosses_link(self, path: str) -> bool:
+        """
+        Whether a symbolic link is at ``path`` or above it, so that what is stored at
+        ``path`` would land where the link points. Only filesystem storage has symbolic
+        links (a plugin's output holds those the plugin wrote until its registration
+        deletes them): object storage answers False, without a request.
+        """
+        return False
 
     def obj_exists(self, file_path: str) -> bool:
         """
@@ -52,7 +140,8 @@ class StorageManager(abc.ABC):
         """
         ...
 
-    def download_obj(self, file_path: str) -> AnyStr:
+    @abc.abstractmethod
+    def download_obj(self, file_path: str) -> bytes:
         """
         Download file data from the storage service.
         """
@@ -68,25 +157,37 @@ class StorageManager(abc.ABC):
 
     def delete_obj(self, file_path: str) -> None:
         """
-        Delete file data from the given path.
+        Delete the object at ``file_path``. One that is not there counts as deleted (by
+        another task, say): no error, and no request made again for it.
         """
         ...
 
+    def is_missing(self, error: Exception) -> bool:
+        """
+        Whether ``error``, raised by a call of this manager on an object, says that the
+        object is not there (a filesystem's ``FileNotFoundError``; Swift and S3 say it
+        their own way).
+        """
+        return isinstance(error, FileNotFoundError)
+
     def copy_path(self, src: str, dst: str) -> None:
         """
-        Copy all the data under a src path to a new dst path.
+        Copy the object at ``src``, or the folder ``src``, to ``dst``. What is not there
+        is nothing to copy: no error.
         """
         ...
 
     def move_path(self, src: str, dst: str) -> None:
         """
-        Move all the data under a src path to a new dst path.
+        Move the object at ``src``, or the folder ``src``, to ``dst``. What is not there
+        (a folder no object was put in, say) is nothing to move: no error.
         """
         ...
 
     def delete_path(self, path: str) -> None:
         """
-        Delete all the data under a path.
+        Delete the object at ``path`` and every object under the folder ``path``. What is
+        not there counts as deleted: no error.
         """
         ...
 
@@ -101,5 +202,99 @@ class StorageManager(abc.ABC):
         Returns a dictionary that only contains the modified file paths. Keys are the
         original file paths and values are the new file paths. Deleted files have
         the empty string as their value.
+
+        Objects have no folders to rename: each object whose path changes
+        (``sanitized_path``) is copied to its new path and deleted. An object that a
+        listing shows but that is not there (``is_missing``: renamed by another task, or
+        deleted a moment before the listing was made) is taken as renamed already.
+        """
+        folder = path.rstrip('/')
+        changes = {}
+
+        for obj in self.walk(folder):
+            relative = obj.path[len(folder) + 1:]
+            new = sanitized_path(relative)
+
+            if new != relative:
+                changes[obj.path] = f'{folder}/{new}' if new else ''
+
+        for old, new in changes.items():  # once listed: a listing may meet a new path
+            try:
+                if new:
+                    self.copy_obj(old, new)
+                self.delete_obj(old)
+            except Exception as error:
+                if not self.is_missing(error):
+                    raise
+        return changes
+
+
+class ObjectStorageManager(StorageManager):
+    """
+    What Swift and S3 do alike. They list objects by a raw prefix of their names, so the
+    listing of ``a/data`` holds the objects of ``a/data_2`` too: the operations on paths
+    list a path's objects with ``_tree``, which keeps to the path.
+    """
+
+    @abc.abstractmethod
+    def _objects(self, prefix: str, limit: Optional[int] = None) -> Iterator[StorageObject]:
+        """
+        Every object whose name starts with ``prefix``, with its size, in the order of
+        their names, ``limit`` of them at most when given, a page of a listing at a time.
         """
         ...
+
+    def _tree(self, path: str, limit: Optional[int] = None) -> Iterator[StorageObject]:
+        """
+        The object at ``path``, then the objects under the folder ``path``, ``limit`` of
+        them at most. Swift and S3 list names in their binary order, where a name comes
+        before every longer name that starts with it: a listing of one object by the
+        prefix ``path`` holds the object at ``path`` when there is one. A ``path`` that
+        ends with a slash names the folder only.
+        """
+        folder = path.rstrip('/')
+        if not folder:
+            return
+
+        if path == folder:
+            first = next(self._objects(folder, 1), None)
+
+            if first is not None and first.path == folder:
+                yield first
+                if limit is not None:
+                    limit -= 1
+
+        if limit is None or limit > 0:
+            yield from self._objects(folder + '/', limit)
+
+    def ls(self, path: str, limit: Optional[int] = None) -> List[str]:
+        return [obj.path for obj in self._tree(path, limit)]
+
+    def walk(self, folder: str, *, irregular: bool = False) -> Iterator[StorageObject]:
+        for obj in self._objects(folder.rstrip('/') + '/'):
+            if not obj.path.endswith('/'):  # not the marker of a folder
+                yield obj
+
+    def path_exists(self, path: str) -> bool:
+        return next(self._tree(path, 1), None) is not None
+
+    def copy_path(self, src: str, dst: str) -> None:
+        for path, new_path in self._renamed(src, dst):
+            self.copy_obj(path, new_path)
+
+    def move_path(self, src: str, dst: str) -> None:
+        for path, new_path in self._renamed(src, dst):
+            self.copy_obj(path, new_path)
+            self.delete_obj(path)
+
+    def delete_path(self, path: str) -> None:
+        for obj in self._tree(path):
+            self.delete_obj(obj.path)
+
+    def _renamed(self, src: str, dst: str) -> List[Tuple[str, str]]:
+        """
+        The path of each object of ``src`` and its path under ``dst``, all of them listed
+        before the first is copied: a copy may land where the listing has yet to go.
+        """
+        old, new = src.rstrip('/'), dst.rstrip('/')
+        return [(obj.path, new + obj.path[len(old):]) for obj in self._tree(src)]

@@ -137,9 +137,20 @@ format *args: (run-script 'reformat.py' 'format' args)
 [group('(3) development')]
 format-check *args: (run-script 'reformat.py' 'check' args)
 
-# Test the scripts lint.py, reformat.py and repo.py (scripts/test_*.py) in the dev image.
+# mypy, with the Django and DRF plugins, checks the whole project twice: in a copy of the
+# working tree and in the tree of its merge-base with origin/master, both with [tool.mypy]
+# of pyproject.toml. Only the errors the working tree adds are listed. `--strict` adds
+# mypy's strict checks (advisory: it exits 1 on new errors too, but the recipe without it
+# is the check), `--tests` checks the test modules too, `--all` also lists the older
+# errors of the changed files, `--base` names another branch. See scripts/typecheck.py.
+#
+# List the mypy errors this branch adds.
 [group('(3) development')]
-lint-test:
+typecheck *args: (run-script 'typecheck.py' 'check' args)
+
+# Run scripts/test_*.py in the dev image.
+[group('(3) development')]
+scripts-test:
     @just storage={{ storage }} docker-compose --profile=cube run --rm --no-deps -T \
         -v '{{ justfile_directory() }}:/w:z' -w /w -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 \
         chris python -m unittest discover -s scripts -p 'test_*.py'
