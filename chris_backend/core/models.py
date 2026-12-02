@@ -20,6 +20,8 @@ from django.contrib.auth.models import User, Group
 import django_filters
 from django_filters.rest_framework import FilterSet
 
+from plugininstances.enums import ACTIVE_STATUSES
+
 from .storage import connect_storage, is_plain_path
 # from django.core.files.base import ContentFile
 
@@ -598,12 +600,20 @@ def path_in_use(path):
     Whether a file, a link file or a folder has ``path``, or a file or a link file has a
     path above it, where a folder would have to be: a file moved or uploaded there, or a
     folder made there, would take an object's place or make a folder of a file's path.
+    So is a path in the output folder of a plugin instance that has not ended: until its
+    registration deletes them, the plugin's output can hold symbolic links, which the
+    plugin may swap for a folder above what is stored there at any time. Nor may a
+    symbolic link be at the path or above it, on filesystem storage (``crosses_link``):
+    what is stored there would land where the link points, such as another user's folder.
     """
     parts = path.split('/')
     paths = ['/'.join(parts[:i]) for i in range(1, len(parts) + 1)]  # path and above
     return (ChrisFile.objects.filter(fname__in=paths).exists()
             or ChrisLinkFile.objects.filter(fname__in=paths).exists()
-            or ChrisFolder.objects.filter(path=path).exists())
+            or ChrisFolder.objects.filter(path=path).exists()
+            or ChrisFolder.objects.filter(
+                path__in=paths, plugin_inst__status__in=ACTIVE_STATUSES).exists()
+            or connect_storage(settings).crosses_link(path))
 
 
 def _stored(field_file):

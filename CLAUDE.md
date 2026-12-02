@@ -162,7 +162,12 @@ Python tools are dev dependencies for `just lint`. `[tool.mypy]` in `pyproject.t
   path operations from reaching `feed_10` for `feed_1` (`in_tree` is the rule for other
   code). Deleting what is not there is no error. `walk(folder)` streams a folder's
   objects with their sizes, and `core.registration` inserts a tree's folders and files
-  in batches, as a plugin instance's output registration does.
+  in batches, as a plugin instance's output registration does. On filesystem storage an
+  object is a regular file and no operation follows a symbolic link (a plugin can write
+  one pointing anywhere): listings leave symbolic links out, a path through one names
+  nothing or raises (`crosses_link`), and a registration deletes what in an output is
+  neither a regular file nor a folder. `path_in_use` refuses such a path, and one in the
+  output folder of a plugin instance that has not ended.
 
 ### Shared cache (`core/cache.py`)
 - `CACHES['default']` is Django's `RedisCache` on a Dragonfly of its own, `chris-cache`,

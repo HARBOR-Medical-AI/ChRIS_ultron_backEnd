@@ -3,6 +3,7 @@ import io
 import logging
 import os
 from contextlib import contextmanager
+from pathlib import Path
 from unittest import mock
 
 from django.test import TestCase, tag
@@ -14,9 +15,10 @@ from django.db.migrations.executor import MigrationExecutor
 from psycopg.errors import UniqueViolation
 
 from core.models import (ChrisFolder, ChrisFile, ChrisLinkFile, PathAccessError,
-                         validate_path_access, user_can_access_obj)
+                         path_in_use, validate_path_access, user_can_access_obj)
 from core.serializers import public_link_follows
 from core.storage import connect_storage
+from core.storage.helpers import mock_storage
 from userfiles.models import UserFile
 
 
@@ -83,6 +85,7 @@ class ChrisFileModelTests(ModelTests):
         new_path =  f'home/{self.username}/tests/file1.txt'
 
         storage_manager_mock = mock.Mock()
+        storage_manager_mock.crosses_link.return_value = False
 
         with mock.patch('core.models.connect_storage') as connect_storage_mock:
             connect_storage_mock.return_value=storage_manager_mock
@@ -90,6 +93,7 @@ class ChrisFileModelTests(ModelTests):
             self.assertEqual(self.file.fname.name, new_path)
             self.assertEqual(self.file.parent_folder.path, f'home/{self.username}/tests')
             self.assertEqual(storage_manager_mock.method_calls, [
+                mock.call.crosses_link(new_path),  # path_in_use
                 mock.call.delete_obj(new_path),  # an object no row names
                 mock.call.copy_obj(self.upload_path, new_path),
                 mock.call.delete_obj(self.upload_path)])
@@ -420,6 +424,53 @@ class FileSavesAndMovesTests(TestCase):
         self.assertEqual((link.fname.name, link.parent_folder), (old_path, self.folder))
         self.assertEqual(self.storage.download_obj(old_path), b'home/moves/uploads')
         self.assertFalse(self.storage.obj_exists(new_path))  # written, then discarded
+
+
+class SymbolicLinkPathTests(TestCase):
+    """
+    On filesystem storage a path with a symbolic link at it or above it is in use: a
+    plugin's output holds the links it wrote while the plugin runs, and what is stored
+    there would land where the link points (another user's folder here).
+    """
+
+    def setUp(self):
+        storage = mock_storage(settings)
+        self.storage = storage.__enter__()
+        self.addCleanup(storage.__exit__, None, None, None)
+        self.user = User.objects.create_user(username='linker')
+        self.base = Path(settings.MEDIA_ROOT)
+        self.storage.upload_obj('home/other/dir/secret.txt', b's')
+        self.file = self.chris_file('home/linker/out/a.txt')
+        os.symlink('../../other/dir', self.base / 'home/linker/out/to_a_dir')
+
+    def chris_file(self, path):
+        self.storage.upload_obj(path, b'a')
+        (folder, _) = ChrisFolder.objects.get_or_create(path=os.path.dirname(path),
+                                                        owner=self.user)
+        f = ChrisFile(owner=self.user, parent_folder=folder)
+        f.fname.name = path
+        f.save()
+        return f
+
+    def test_a_path_at_or_under_a_symbolic_link_is_in_use(self):
+        for path in ('home/linker/out/to_a_dir', 'home/linker/out/to_a_dir/b.txt',
+                     'home/linker/out/to_a_dir/sub/c.txt'):
+            with self.subTest(path=path):
+                self.assertTrue(path_in_use(path))
+        self.assertFalse(path_in_use('home/linker/out/b.txt'))
+
+    def test_nothing_moves_through_a_symbolic_link(self):
+        folder = self.chris_file('home/linker/sub/b.txt').parent_folder
+
+        with self.assertRaisesRegex(ValueError, 'in use'):
+            self.file.move('home/linker/out/to_a_dir/a.txt')
+        with self.assertRaisesRegex(ValueError, 'in use'):
+            folder.move('home/linker/out/to_a_dir/sub')
+
+        self.assertEqual(sorted(p.name for p in (self.base / 'home/other/dir').iterdir()),
+                         ['secret.txt'])
+        self.assertEqual(self.storage.download_obj('home/linker/out/a.txt'), b'a')
+        self.assertEqual(self.storage.download_obj('home/linker/sub/b.txt'), b'a')
 
 
 class UserCanAccessObjTests(ModelTests):

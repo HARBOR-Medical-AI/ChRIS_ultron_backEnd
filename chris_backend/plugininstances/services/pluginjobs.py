@@ -27,8 +27,8 @@ from rest_framework.authtoken.models import Token
 from core.utils import json_zip2str
 from core.models import (ChrisFolder, ChrisLinkFile, PathAccessError,
                          validate_path_access)
-from core.registration import FileRegistrar, FolderIndex, Stopped
-from core.storage import in_tree, is_plain_path, sanitized_path
+from core.registration import FileRegistrar, FolderIndex, Stopped, parent_path
+from core.storage import IrregularFile, in_tree, is_plain_path, sanitized_path
 from plugininstances.models import PluginInstance, PluginInstanceLock
 from userfiles.models import UserFile
 from .abstractjobs import ARM_REMOTE_CLEANUP, PluginInstanceJob
@@ -1187,6 +1187,10 @@ class PluginInstanceAppJob(PluginInstanceJob):
             - CUBE's own link files, which have rows already, are left as they are;
             - any other link file is refused and deleted (CODE07 when that fails): a
               plugin may not write one, which a later job would follow;
+            - on filesystem storage, anything that is neither a regular file nor a
+              folder (a symbolic link, a FIFO...) is refused and deleted the same way: a
+              link can point anywhere, another user's files included. A file expected
+              at its path, or under it, is skipped: it is not missing;
             - objects the registration does not expect are not registered.
         When files are missing and the walk met names with commas, the objects are
         renamed (sanitize_obj_names) and walked again at once, which finds them under
@@ -1251,32 +1255,57 @@ class PluginInstanceAppJob(PluginInstanceJob):
         """
         One walk of the output folder: each expected file it finds goes to ``registrar``
         and out of the files expected, a link file that is not CUBE's (``links``) is
-        refused. Returns whether it met names that renaming would change.
+        refused, and so is what is neither a regular file nor a folder. The files
+        expected at or under such a path are no longer expected (``_skip_refused``),
+        but for a name that renaming gives a file the walk met. Returns whether it met
+        names that renaming would change.
         """
-        start, unsanitized = len(output) + 1, False
+        start, refused, renamed = len(output) + 1, set(), set()
 
         for obj in self._listed(output):
             path = obj.path[start:]
 
-            if obj.path in links:
+            if isinstance(obj, IrregularFile):
+                self._refuse(obj.path, 'symbolic link or special file')
+                refused.add(sanitized_path(path))
+            elif obj.path in links:
                 continue
-            if path.endswith('.chrislink'):
-                self._refuse_link_file(obj.path)
+            elif path.endswith('.chrislink'):
+                self._refuse(obj.path, 'link file')
             elif sanitized_path(path) != path:
-                unsanitized = True
+                renamed.add(sanitized_path(path))
             elif path in self._expected:
                 self._expected.remove(path)
                 registrar.add(obj.path, obj.size)
-        return unsanitized
+
+        if refused - renamed:
+            self._skip_refused(refused - renamed)
+        return bool(renamed)
+
+    def _skip_refused(self, refused):
+        """
+        Take out of the files expected those at a path in ``refused`` or under it: a
+        symbolic link to a folder hides what a file list names under it. One set lookup
+        per expected file and per folder above it.
+        """
+        def under(path):
+            while path:
+                if path in refused:
+                    return True
+                path = parent_path(path)
+            return False
+
+        self._expected = {path for path in self._expected if not under(path)}
 
     def _listed(self, folder):
         """
-        The objects a walk of ``folder`` lists; a listing that fails is logged and
-        raised, with CODE15. An error in the caller's handling of an object is the
-        caller's: it never reaches this generator.
+        The objects a walk of ``folder`` lists, and what it meets that is neither a
+        regular file nor a folder (``IrregularFile``, on filesystem storage only); a
+        listing that fails is logged and raised, with CODE15. An error in the caller's
+        handling of an object is the caller's: it never reaches this generator.
         """
         try:
-            yield from self.storage_manager.walk(folder)
+            yield from self.storage_manager.walk(folder, irregular=True)
         except SoftTimeLimitExceeded:
             raise
         except Exception as e:
@@ -1285,23 +1314,24 @@ class PluginInstanceAppJob(PluginInstanceJob):
             self.c_plugin_inst.error_code = 'CODE15'
             raise
 
-    def _refuse_link_file(self, path):
+    def _refuse(self, path, what):
         """
-        Delete the link file at ``path`` in the output folder, which the plugin wrote:
-        plugins are not authorized to produce link files, and one left in storage would
-        be followed by a later job. A link file that cannot be deleted is a security
-        relevant state: the registration fails, with CODE07. One that another run of the
-        registration deleted is no failure (``delete_obj``).
+        Delete what the plugin wrote at ``path`` in the output folder and may not write
+        (``what`` names it in the logs: a link file, a symbolic link...), which a later
+        job would read or follow. Deleting a symbolic link deletes the link, never what
+        it points to. One that cannot be deleted is a security relevant state: the
+        registration fails, with CODE07. One that another run of the registration
+        deleted is no failure (``delete_obj``).
         """
         job_id = self.str_job_id
-        logger.warning(f'Refusing to register link file -->{path}<-- produced by job '
+        logger.warning(f'Refusing to register {what} -->{path}<-- produced by job '
                        f'{job_id}; deleting it from storage')
         try:
             self.storage_manager.delete_obj(path)
         except SoftTimeLimitExceeded:
             raise
         except Exception as e:
-            logger.error(f'[CODE07,{job_id}]: Error while deleting unauthorized link '
-                         f'file {path} from storage, detail: {str(e)}')
+            logger.error(f'[CODE07,{job_id}]: Error while deleting unauthorized {what} '
+                         f'{path} from storage, detail: {str(e)}')
             self.c_plugin_inst.error_code = 'CODE07'
             raise

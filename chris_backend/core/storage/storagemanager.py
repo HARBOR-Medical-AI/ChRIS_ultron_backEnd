@@ -11,6 +11,16 @@ class StorageObject(NamedTuple):
     size: int
 
 
+class IrregularFile(StorageObject):
+    """
+    What a walk of filesystem storage meets that is neither a regular file nor a folder:
+    a symbolic link (whatever it points to), a FIFO, a socket, a device. It is no object,
+    and only ``walk(..., irregular=True)`` yields one. Its size is its own (a link's is
+    the length of the path it holds).
+    """
+    __slots__ = ()
+
+
 def sanitized_name(name: str) -> str:
     """
     A file or folder name as ChRIS names it: without its commas, or the empty string
@@ -87,13 +97,15 @@ class StorageManager(abc.ABC):
         ...
 
     @abc.abstractmethod
-    def walk(self, folder: str) -> Iterator[StorageObject]:
+    def walk(self, folder: str, *, irregular: bool = False) -> Iterator[StorageObject]:
         """
         Every object under ``folder`` with its size, in no given order, as the listing
         goes: it holds a page of the listing at a time (on a filesystem, the list of the
         folders it has still to read), not every object. Unlike ``ls``, it leaves out an
         object at ``folder`` itself. Swift and S3 leave out the markers of empty folders
-        (keys ending in ``/``), and a filesystem leaves out symbolic links.
+        (keys ending in ``/``). A filesystem leaves out what is neither a regular file
+        nor a folder; with ``irregular`` it yields that too, as an ``IrregularFile``,
+        which is not an object. Object storage ignores the flag.
         """
         ...
 
@@ -102,6 +114,15 @@ class StorageManager(abc.ABC):
         :returns: True if there is an object at ``path`` or under the folder ``path``
         """
         ...
+
+    def crosses_link(self, path: str) -> bool:
+        """
+        Whether a symbolic link is at ``path`` or above it, so that what is stored at
+        ``path`` would land where the link points. Only filesystem storage has symbolic
+        links (a plugin's output holds those the plugin wrote until its registration
+        deletes them): object storage answers False, without a request.
+        """
+        return False
 
     def obj_exists(self, file_path: str) -> bool:
         """
@@ -249,7 +270,7 @@ class ObjectStorageManager(StorageManager):
     def ls(self, path: str, limit: Optional[int] = None) -> List[str]:
         return [obj.path for obj in self._tree(path, limit)]
 
-    def walk(self, folder: str) -> Iterator[StorageObject]:
+    def walk(self, folder: str, *, irregular: bool = False) -> Iterator[StorageObject]:
         for obj in self._objects(folder.rstrip('/') + '/'):
             if not obj.path.endswith('/'):  # not the marker of a folder
                 yield obj

@@ -147,7 +147,7 @@ class PluginInstanceAppJobTests(TestCase):
         left = [[StorageObject(f'{output}/{name}', 1) for name in names]
                 for names in listings]
         job.storage_manager = mock.Mock()
-        job.storage_manager.walk.side_effect = lambda path: iter(
+        job.storage_manager.walk.side_effect = lambda path, **kwargs: iter(
             left.pop(0) if len(left) > 1 else left[0])
         job.expect_json_files({'job_output_path': output,
                                'rel_file_paths': ['a.txt', 'sub/b.txt']})
@@ -160,7 +160,7 @@ class PluginInstanceAppJobTests(TestCase):
         with mock.patch.object(abstractjobs, 'time', clock):
             job._register_output_files()
 
-        job.storage_manager.walk.assert_called_once_with(output)
+        job.storage_manager.walk.assert_called_once_with(output, irregular=True)
         self.assertEqual(clock.sleeps, [])
         self.assertEqual(sorted(UserFile.objects.filter(
             fname__startswith=output + '/').values_list('fname', flat=True)),

@@ -1,6 +1,7 @@
 
 import logging
 import os
+from pathlib import Path
 from unittest import mock
 
 from django.test import TestCase, tag
@@ -10,6 +11,7 @@ from django.conf import settings
 from rest_framework import serializers
 
 from core.models import ChrisFile, ChrisFolder
+from core.storage.helpers import mock_storage
 from userfiles.models import UserFile
 from userfiles.serializers import UserFileSerializer
 
@@ -186,6 +188,31 @@ class UserFileSerializerTests(TestCase):
                 else:
                     self.assertEqual(serializer.validate_upload_path(taken.fname.name),
                                      taken.fname.name)
+
+    def test_validate_upload_path_failure_through_a_symbolic_link(self):
+        """
+        Test whether overriden validate_upload_path method refuses a path at or under a
+        symbolic link in storage (one a running plugin wrote in its output), where the
+        upload would land in the folder the link points to.
+        """
+        user = User.objects.get(username=self.username)
+        ChrisFolder.objects.get_or_create(path=f'home/{self.username}/out', owner=user)
+        request = mock.Mock()
+        request.user = user
+        serializer = UserFileSerializer()
+
+        with mock_storage(settings) as storage, \
+                mock.patch.dict(serializer.context, {'request': request}, clear=True):
+            storage.upload_obj(f'home/{self.username}/out/a.txt', b'a')
+            storage.upload_obj('home/other/dir/secret.txt', b's')
+            os.symlink('../../other/dir',
+                       Path(settings.MEDIA_ROOT) / f'home/{self.username}/out/to_a_dir')
+
+            for path in ('to_a_dir', 'to_a_dir/x.txt'):
+                with self.subTest(path=path), \
+                        self.assertRaisesRegex(serializers.ValidationError,
+                                               'already has path'):
+                    serializer.validate_upload_path(f'home/{self.username}/out/{path}')
 
     def test_validate_upload_path_success(self):
         """

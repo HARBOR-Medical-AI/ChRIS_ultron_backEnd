@@ -4,11 +4,14 @@ each manager's tests, which give it ``self.manager`` and delete what it leaves u
 ``test/``.
 """
 
+from core.storage import IrregularFile
+
 
 class PathContractTests:
     """
     A path names an object or a folder, never the objects of a sibling whose name only
-    starts with it, and what is not there counts as deleted.
+    starts with it, and what is not there counts as deleted. No path goes through a
+    symbolic link (only a filesystem has any: see its own tests).
     """
 
     def upload(self, *paths):
@@ -83,3 +86,14 @@ class PathContractTests:
         self.manager.delete_path('/')
 
         self.assertTrue(self.manager.obj_exists('test/kept.txt'))
+
+    def test_without_links_a_walk_asked_for_irregular_files_walks_the_objects(self):
+        self.upload('test/irr/a.txt', 'test/irr/sub/b.txt')
+
+        walked = sorted(self.manager.walk('test/irr', irregular=True))
+
+        self.assertEqual(walked, [('test/irr/a.txt', 14), ('test/irr/sub/b.txt', 18)])
+        self.assertFalse(any(isinstance(obj, IrregularFile) for obj in walked))
+        for path in ('test/irr', 'test/irr/', 'test/irr/a.txt', 'test/none/x', ''):
+            with self.subTest(path=path):
+                self.assertFalse(self.manager.crosses_link(path))

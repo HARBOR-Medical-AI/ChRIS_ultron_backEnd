@@ -5,6 +5,7 @@ output, a batch of rows at a time, resumed after a worker died, stopped when ove
 """
 
 import io
+import logging
 import math
 import os
 import tracemalloc
@@ -20,16 +21,19 @@ from django.db.models.fields.files import FieldFile
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
+from rest_framework.serializers import ValidationError
+
 from core import registration
-from core.models import ChrisFile, ChrisFolder, ChrisLinkFile
+from core.models import ChrisFile, ChrisFolder, ChrisLinkFile, path_in_use
 from core.registration import BatchSizer
-from core.storage import StorageManager
+from core.storage import IrregularFile, StorageManager
 from core.storage.helpers import mock_storage
 from plugininstances.models import PluginInstance, PluginInstanceLock
 from plugininstances.services import abstractjobs, pluginjobs
 from plugininstances.tests.test_abstractjobs import Clock
 from plugininstances.tests.test_transitions import NEWER_RUN, PluginInstanceFixture
 from userfiles.models import UserFile
+from userfiles.serializers import UserFileSerializer
 
 
 class Killed(BaseException):
@@ -125,7 +129,10 @@ class ScaleTests(OutputRegistrationFixture, TestCase):
         self.write([f'd{i % 20}/e{i}/f{j}.dat' for i in range(self.FOLDERS)
                     for j in range(per_folder)], b'x')
         job = self.job()
-        stats = []
+        stats, folder_stats = [], []
+        names = self.output.split('/')
+        folders = {str(Path(settings.MEDIA_ROOT, *names[:i]))
+                   for i in range(1, len(names) + 1)}  # the output and the folders above
 
         def counted(real):
             def call(path, *args, **kwargs):
@@ -133,8 +140,10 @@ class ScaleTests(OutputRegistrationFixture, TestCase):
                     name = str(os.fspath(path))
                 except TypeError:  # a file descriptor
                     name = ''
-                if self.output in name:
+                if self.output + '/' in name:
                     stats.append(name)
+                elif name in folders:  # checked for links (crosses_link), not per file
+                    folder_stats.append(name)
                 return real(path, *args, **kwargs)
             return call
 
@@ -157,8 +166,9 @@ class ScaleTests(OutputRegistrationFixture, TestCase):
         self.assertEqual(self.status(), ('finishedSuccessfully', self.FILES, ''))
         self.assertEqual(self.rows().count(), self.FILES)
         # one walk, and no stat of an output file but the walk's own (DirEntry.stat)
-        walk.assert_called_once_with(self.output)
+        walk.assert_called_once_with(self.output, irregular=True)
         self.assertEqual((stats, size.call_count), ([], 0))
+        self.assertLessEqual(len(folder_stats), 2 * len(names))
 
         # the savepoints of each insert's atomic block are the test transaction's
         sql = [q['sql'] for q in queries if 'SAVEPOINT' not in q['sql']]
@@ -257,10 +267,10 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
         clock, walk = Clock(), job.storage_manager.walk
         walks = []
 
-        def slow(folder):
+        def slow(folder, **kwargs):
             walks.append(folder)
             clock.now += 70  # longer than the minute of tries after the first walk
-            return walk(folder)
+            return walk(folder, **kwargs)
 
         job.storage_manager.walk = slow
         with mock.patch.object(abstractjobs, 'time', clock):
@@ -274,8 +284,8 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
         job = self.job()
         walk = job.storage_manager.walk
 
-        def walked_then_overtaken(folder):
-            yield from walk(folder)
+        def walked_then_overtaken(folder, **kwargs):
+            yield from walk(folder, **kwargs)
             PluginInstanceLock.objects.filter(plugin_inst_id=self.inst.pk).update(
                 owner_token=NEWER_RUN)
 
@@ -347,9 +357,9 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
                                                       storage)
         walk, walks = storage.walk, []
 
-        def lagging(folder):
+        def lagging(folder, **kwargs):
             walks.append(folder)
-            return (obj for obj in walk(folder)
+            return (obj for obj in walk(folder, **kwargs)
                     if len(walks) > 2 or not obj.path.endswith('c,d.txt'))
 
         storage.walk = lagging
@@ -366,9 +376,9 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
         job = self.job()
         walk, walks = job.storage_manager.walk, []
 
-        def walked_then_overtaken(folder):
+        def walked_then_overtaken(folder, **kwargs):
             walks.append(folder)
-            yield from walk(folder)
+            yield from walk(folder, **kwargs)
             PluginInstanceLock.objects.filter(plugin_inst_id=self.inst.pk).update(
                 owner_token=NEWER_RUN)
 
@@ -438,7 +448,7 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
         job = self.job()
         missing = f'{self.output}/evil.chrislink'
 
-        job._refuse_link_file(missing)  # gone already: no CODE07
+        job._refuse(missing, 'link file')  # gone already: no CODE07
 
         self.assertEqual(job.c_plugin_inst.error_code, '')
 
@@ -456,16 +466,114 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
         self.assertEqual(list(self.rows().values_list('fname', flat=True)),
                          [f'{self.output}/xy/ab.txt'])
 
-    def test_symbolic_links_in_the_output_are_not_registered(self):
+    def test_what_is_not_a_regular_file_or_a_folder_is_deleted_and_not_missing(self):
+        self.write(['a.txt'])
+        media = Path(settings.MEDIA_ROOT)
+        base = media / self.output
+        self.storage.upload_obj('home/foo/uploads/elsewhere/b.txt', b'b')
+        os.symlink(base / 'a.txt', base / 'link.txt')
+        os.symlink(base / 'a.txt', base / 'l,ink.txt')
+        os.symlink(media / 'home/foo/uploads/elsewhere', base / 'to_a_dir')
+        os.symlink(base / 'nowhere', base / 'dangling')
+        os.mkfifo(base / 'fifo')
+        # a remote's file list may name them, and what is under a link to a folder
+        self.names += ['link.txt', 'l,ink.txt', 'to_a_dir/b.txt', 'dangling', 'fifo']
+
+        logging.disable(logging.INFO)  # setUp disables WARNING and below
+        with self.assertLogs('plugininstances.services', 'WARNING') as logs:
+            self.register()
+
+        self.assertEqual(self.status(), ('finishedSuccessfully', 5, ''))
+        self.assertEqual(list(self.rows().values_list('fname', flat=True)),
+                         [f'{self.output}/a.txt'])
+        self.assertEqual([p.name for p in base.iterdir()], ['a.txt'])
+        self.assertEqual(len(logs.output), 5)
+        self.assertTrue(all('symbolic link or special file' in line
+                            for line in logs.output))
+        self.assertTrue(self.storage.obj_exists('home/foo/uploads/elsewhere/b.txt'))
+
+    def test_a_symbolic_link_that_cannot_be_deleted_fails_with_code07(self):
         self.write(['a.txt'])
         base = Path(settings.MEDIA_ROOT) / self.output
         os.symlink(base / 'a.txt', base / 'link.txt')
+        job = self.job()
 
-        self.register()
+        logging.disable(logging.INFO)  # setUp disables WARNING and below
+        with mock.patch.object(job.storage_manager, 'delete_obj',
+                               side_effect=PermissionError('denied')), \
+                self.assertLogs('plugininstances.services', 'WARNING') as logs:
+            job.register_output()
 
-        self.assertEqual(list(self.rows().values_list('fname', flat=True)),
-                         [f'{self.output}/a.txt'])
+        self.assertTrue(any('[CODE07,' in line for line in logs.output))
+        self.assertEqual(self.status(), ('cancelled', 0, 'CODE07'))
+        self.assertTrue((base / 'link.txt').is_symlink())
+
+    def test_the_copies_of_a_folder_leave_its_symbolic_links_out(self):
+        folder = 'home/foo/uploads/in'
+        media = Path(settings.MEDIA_ROOT)
+        self.storage.upload_obj(f'{folder}/a.txt', b'a')
+        self.storage.upload_obj('home/foo/uploads/elsewhere/s.txt', b's')
+        os.symlink(media / 'home/foo/uploads/elsewhere/s.txt', media / folder / 'link')
+        os.symlink(media / 'home/foo/uploads/elsewhere', media / folder / 'to_a_dir')
+        job = self.job()
+        listed = set()
+
+        job.find_all_storage_object_paths(folder, listed, set())  # a ts plugin's input
+        job._handle_unextpath_parameters_innetwork_filesystem(
+            {'--in': folder, '--through': f'{folder}/to_a_dir'})
+
+        self.assertEqual(listed, {f'{folder}/a.txt'})
+        self.assertEqual(job._expected, {'home_foo_uploads_in/a.txt'})
+        copied = list(self.storage.walk(self.output, irregular=True))
+        self.assertEqual(copied, [(f'{self.output}/home_foo_uploads_in/a.txt', 1)])
+        self.assertNotIsInstance(copied[0], IrregularFile)
+
+    def test_a_copy_never_lands_where_a_link_the_plugin_wrote_points(self):
+        folder = 'home/foo/uploads/in'
+        media = Path(settings.MEDIA_ROOT)
+        self.storage.upload_obj(f'{folder}/a.txt', b'a')
+        self.storage.upload_obj('home/bar/uploads/keep.txt', b'k')  # another user's
+        out = media / self.output
+        out.mkdir(parents=True, exist_ok=True)
+        os.symlink(media / 'home/bar/uploads', out / 'home_foo_uploads_in')
+        job = self.job()
+
+        with self.assertLogs('plugininstances.services', 'ERROR') as logs, \
+                self.assertRaisesRegex(ValueError, 'symbolic link'):
+            job._handle_unextpath_parameters_innetwork_filesystem({'--in': folder})
+
+        self.assertIn('[CODE09,', logs.output[0])
+        self.assertEqual([p.name for p in (media / 'home/bar/uploads').iterdir()],
+                         ['keep.txt'])
+
+    def test_a_link_hides_no_listed_file_that_renaming_finds(self):
+        self.write(['a,'])  # expected as 'a', where the plugin also wrote a link
+        base = Path(settings.MEDIA_ROOT) / self.output
+        os.symlink(base / 'a,', base / 'a')
+
+        logging.disable(logging.INFO)  # setUp disables WARNING and below
+        with self.assertLogs('plugininstances.services', 'WARNING'):
+            self.register()
+
         self.assertEqual(self.status(), ('finishedSuccessfully', 5, ''))
+        self.assertEqual(list(self.rows().values_list('fname', flat=True)),
+                         [f'{self.output}/a'])
+        self.assertFalse((base / 'a').is_symlink())
+
+    def test_nothing_is_stored_in_the_output_of_an_instance_that_has_not_ended(self):
+        path = f'{self.output}/x.txt'
+        serializer = UserFileSerializer()
+        request = mock.Mock()
+        request.user = self.user
+
+        self.assertTrue(path_in_use(path))
+        self.assertTrue(path_in_use(f'{self.output}/sub/y.txt'))
+        with mock.patch.dict(serializer.context, {'request': request}, clear=True), \
+                self.assertRaisesRegex(ValidationError, 'has not ended'):
+            serializer.validate_upload_path(path)
+
+        PluginInstance.objects.filter(pk=self.inst.pk).update(status='finishedSuccessfully')
+        self.assertFalse(path_in_use(path))
 
     def test_a_link_file_another_run_inserted_meanwhile_is_taken(self):
         linked = 'home/foo/uploads'
