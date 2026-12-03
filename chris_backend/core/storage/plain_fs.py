@@ -24,17 +24,26 @@ def _raise_unless_missing(function, path, error):
         raise error
 
 
+def _lstat(path) -> Optional[os.stat_result]:
+    """
+    The ``lstat`` of what is at ``path`` (a symbolic link's own) or None when nothing is
+    there (``_ABSENT``).
+    """
+    try:
+        return os.lstat(path)
+    except OSError as e:
+        if e.errno in _ABSENT:
+            return None
+        raise
+
+
 def _mode(path) -> Optional[int]:
     """
     The type and permissions (``st_mode``) of what is at ``path``, a symbolic link's own
     (``lstat``), or None when nothing is there (``_ABSENT``).
     """
-    try:
-        return os.lstat(path).st_mode
-    except OSError as e:
-        if e.errno in _ABSENT:
-            return None
-        raise
+    info = _lstat(path)
+    return None if info is None else info.st_mode
 
 
 def _irregular_names(folder, names):
@@ -52,10 +61,11 @@ def _irregular_names(folder, names):
 
 class FilesystemManager(StorageManager):
     """
-    The simplest manager, something everyone has, the one you can trust...
+    The simplest manager, something everyone has.
 
     ``FilesystemManager`` is for storing files on disk as-is, no magic involved.
-    More technically, ``FilesystemManager`` methods adapt method calls of ``pathlib`` to the ``StoreManager`` interface.
+    More technically, ``FilesystemManager`` methods adapt method calls of ``pathlib`` to
+    the ``StoreManager`` interface.
 
     This code can be used as a reference for how to implement ``StorageManager``
     for other file storage services.
@@ -71,8 +81,10 @@ class FilesystemManager(StorageManager):
         self.__base = Path(base)
         self.__base_name = str(self.__base)
         # the folders found to have no symbolic link at them or above, each checked once
-        # in the life of the manager (a job's, a request's): links are written by
-        # plugins, which do not run while their outputs are registered
+        # in the life of the manager (a job's, a request's): a plugin writes links in its
+        # own output only, which its registration reads once the plugin has ended, and
+        # an assembly refuses the paths that meet an output whose plugin may still be
+        # running (LinkTargets)
         self.__unlinked_folders: Set[str] = set()
 
     def create_container(self) -> None:
@@ -82,15 +94,30 @@ class FilesystemManager(StorageManager):
         named = self.__named(path)
         if named is None:
             return []
+
         if self.obj_exists(path.strip('/')):
             return [path.strip('/')]
+
         files = (name for name, entry in self.__entries(path.strip('/'))
                  if entry.is_file(follow_symlinks=False))
         return list(islice(files, limit))
 
+    def tree(self, path: str) -> Iterator[StorageObject]:
+        named = self.__named(path)
+        info = None if named is None else _lstat(named)
+
+        if info is None:
+            return
+
+        if stat.S_ISREG(info.st_mode):
+            yield StorageObject(path.strip("/"), info.st_size)
+        elif stat.S_ISDIR(info.st_mode):
+            yield from self.walk(path.strip("/"))
+
     def walk(self, folder: str, *, irregular: bool = False) -> Iterator[StorageObject]:
         for path, entry in self.__entries(folder):
             regular = entry.is_file(follow_symlinks=False)
+
             if regular or irregular:
                 try:
                     size = entry.stat(follow_symlinks=False).st_size
@@ -110,6 +137,7 @@ class FilesystemManager(StorageManager):
         """
         if self.crosses_link(folder):
             return
+
         top = self.__resolve(folder)
         relative = top.relative_to(self.__base).as_posix()
         prefix = '' if relative == '.' else relative + '/'
@@ -141,17 +169,24 @@ class FilesystemManager(StorageManager):
 
     def __resolve(self, path: str) -> Path:
         """
-        ``path`` under the base. One that would leave the base (``__check_inside``), or
-        whose folder has a symbolic link at it or above it, raises ValueError. Every
-        operation resolves its paths here, a merge's copy several times for each object,
-        so each folder is checked for links once (``__unlinked_folders``): a set lookup
-        per object, and an ``lstat`` per folder not met before.
+        ``path`` under the base (``__checked``).
+        """
+        return Path(self.__checked(path))
+
+    def __checked(self, path: str) -> str:
+        """
+        ``path`` under the base, as a string. One that would leave the base
+        (``__check_inside``), or whose folder has a symbolic link at it or above it,
+        raises ValueError. The folders are checked once each in the life of the manager
+        (``__unlinked_folders``): a set lookup per path, and an ``lstat`` per folder not
+        met before, which keeps the check of each source of a merge cheap. A copy's
+        destination is checked by ``__make_folders`` instead.
         """
         self.__check_inside(path)
         folder = path.rpartition('/')[0]
         if folder and folder not in self.__unlinked_folders:
             self.__check_folder(folder, path)
-        return self.__base / path
+        return f"{self.__base_name}/{path}"
 
     def __check_folder(self, folder: str, path: str) -> None:
         """
@@ -164,12 +199,39 @@ class FilesystemManager(StorageManager):
         while folder and folder not in known:
             unknown.append(folder)
             folder = folder.rpartition('/')[0]
+
         for name in reversed(unknown):
             mode = _mode(f'{self.__base_name}/{name}')
             if mode is None:
                 return
             if stat.S_ISLNK(mode):
                 raise ValueError(f"The path '{path}' goes through a symbolic link.")
+            known.add(name)
+
+    def __make_folders(self, folder: str, path: str) -> None:
+        """
+        Make ``folder`` (the folder of ``path``) and every folder above it that is not
+        known yet (``__unlinked_folders``), top down, with one ``mkdir`` each. When one is
+        there already, an ``lstat`` checks it: a symbolic link raises ValueError, anything
+        but a folder ``FileExistsError``. Every folder made or found is known from then
+        on. A known folder deleted since raises ``FileNotFoundError`` when one under it
+        is made.
+        """
+        known, unknown = self.__unlinked_folders, []
+        while folder and folder not in known:
+            unknown.append(folder)
+            folder = folder.rpartition("/")[0]
+
+        for name in reversed(unknown):
+            target = f"{self.__base_name}/{name}"
+            try:
+                os.mkdir(target)
+            except FileExistsError:
+                mode = _mode(target)
+                if mode is not None and stat.S_ISLNK(mode):
+                    raise ValueError(f"The path '{path}' goes through a symbolic link.")
+                if mode is None or not stat.S_ISDIR(mode):
+                    raise
             known.add(name)
 
     def __unlinked(self, path: str) -> Path:
@@ -191,6 +253,7 @@ class FilesystemManager(StorageManager):
         relative = path.strip('/')
         if not relative or self.crosses_link(relative):
             return None
+
         named = self.__resolve(relative)
         if path.endswith('/') and not named.is_dir():
             return None
@@ -205,6 +268,7 @@ class FilesystemManager(StorageManager):
         relative = path.strip('/')
         if not relative:
             return False
+
         self.__check_inside(relative)
         return self.__link_on(relative)
 
@@ -217,8 +281,10 @@ class FilesystemManager(StorageManager):
         for name in relative.split('/'):
             current = f'{current}/{name}'
             mode = _mode(current)
+
             if mode is None:
                 return False  # nothing there, so nothing under it either
+
             if stat.S_ISLNK(mode):
                 return True
         return False
@@ -236,7 +302,9 @@ class FilesystemManager(StorageManager):
         mode = _mode(self.__resolve(file_path))
         return mode is not None and stat.S_ISREG(mode)
 
-    def upload_obj(self, file_path: str, contents: AnyStr, content_type: Optional[str] = None):
+    def upload_obj(
+        self, file_path: str, contents: AnyStr, content_type: Optional[str] = None
+    ):
         """
         Write ``contents`` at ``file_path``, text in UTF-8, as Swift and S3 do. A symbolic
         link there is not followed: the write raises OSError (``O_NOFOLLOW``).
@@ -259,17 +327,58 @@ class FilesystemManager(StorageManager):
 
     def copy_obj(self, src: str, dst: str) -> None:
         """
-        A hard link at ``dst`` to ``src``; one there already is the copy (another task
-        made it), anything else at ``dst`` raises ``FileExistsError``.
+        Make ``dst`` a hard link to ``src``. A hard link to the same file already at
+        ``dst`` counts as the copy (another task made it); anything else there raises
+        ``FileExistsError``. The copy must be a regular file: when ``src`` is a symbolic
+        link, or was swapped for one after it was listed, the hard link is to the
+        symbolic link itself, so the copy is deleted and ValueError raised. Checking the
+        copy, not the source, leaves no race, since the type of a file never changes.
+        With ``copy_objs`` an object costs its hard link and one ``lstat`` of the copy,
+        plus one ``lstat`` per source folder and one ``mkdir`` per destination folder the
+        first time each is met.
         """
-        src_path = self.__resolve(src)
-        dst_path = self.__resolve(dst)
-        dst_path.parent.mkdir(parents=True, exist_ok=True)
+        src_name = self.__checked(src)
+        self.__check_inside(dst)
+        folder = dst.rpartition("/")[0]
+        dst_name = f"{self.__base_name}/{dst}"
+
         try:
-            dst_path.hardlink_to(src_path)
-        except FileExistsError:
-            if not os.path.samestat(dst_path.lstat(), src_path.stat()):
+            self.__make_folders(folder, dst)
+            self.__hard_link(src_name, dst_name)
+        except FileNotFoundError:
+            # a folder known to be there may have been deleted since: the folders are
+            # made again, and the link once more; if the destination's folder is there,
+            # the source is missing
+            if not folder or _mode(f"{self.__base_name}/{folder}") is not None:
                 raise
+            self.__forget(folder)
+            self.__make_folders(folder, dst)
+            self.__hard_link(src_name, dst_name)
+
+        if not stat.S_ISREG(os.lstat(dst_name).st_mode):
+            os.unlink(dst_name)
+            raise ValueError(f"The object '{src}' is not a regular file.")
+
+    @staticmethod
+    def __hard_link(src_name: str, dst_name: str) -> None:
+        """
+        A hard link at ``dst_name`` to ``src_name`` (to the link itself when
+        ``src_name`` is a symbolic link). A hard link to the same file there already
+        counts as the copy; anything else there raises ``FileExistsError``.
+        """
+        try:
+            os.link(src_name, dst_name, follow_symlinks=False)
+        except FileExistsError:
+            if not os.path.samestat(os.lstat(dst_name), os.lstat(src_name)):
+                raise
+
+    def __forget(self, folder: str) -> None:
+        """
+        Forget that ``folder`` and the folders above it are known.
+        """
+        while folder:
+            self.__unlinked_folders.discard(folder)
+            folder = folder.rpartition("/")[0]
 
     def delete_obj(self, file_path: str) -> None:
         self.__resolve(file_path).unlink(missing_ok=True)
@@ -290,6 +399,7 @@ class FilesystemManager(StorageManager):
         src_path = self.__named(src)
         if src_path is None or not src_path.exists():
             return
+
         dst_path = self.__unlinked(dst.strip('/'))
 
         if src_path.is_dir():
@@ -332,6 +442,7 @@ class FilesystemManager(StorageManager):
         new_file_paths: Dict[str, str] = {}
         if self.crosses_link(path):
             return new_file_paths
+
         p = self.__resolve(path)
         p_rel = Path(path)
 

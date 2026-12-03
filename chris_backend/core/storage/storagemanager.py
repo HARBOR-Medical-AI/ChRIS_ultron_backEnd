@@ -1,6 +1,25 @@
 
 import abc
-from typing import Dict, AnyStr, Iterator, List, NamedTuple, Optional, Tuple
+import contextlib
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    FIRST_EXCEPTION,
+    Future,
+    ThreadPoolExecutor,
+    wait,
+)
+from typing import (
+    AnyStr,
+    Callable,
+    Dict,
+    Iterable,
+    Iterator,
+    List,
+    NamedTuple,
+    Optional,
+    Set,
+    Tuple,
+)
 
 
 class StorageObject(NamedTuple):
@@ -62,6 +81,40 @@ def sanitized_path(path: str) -> str:
     return '/'.join(name for name in names if name)
 
 
+def each_at_once(function: Callable, items: Iterable[tuple], workers: int) -> None:
+    """
+    Call ``function(*item)`` for each of ``items`` on ``workers`` threads. ``items`` may
+    be a generator of any length: at most twice as many items as threads are submitted
+    and not done at any time. A call that raises stops it: the calls not started are
+    cancelled, those already running are waited for, and its exception is raised. An
+    exception raised by ``items``, or in the calling thread while it waits (a task's
+    soft time limit), stops it the same way: it too is raised only once the running
+    calls have ended, so that nothing they do comes after it.
+    """
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        pending: Set[Future] = set()
+        try:
+            for item in items:
+                if len(pending) >= 2 * workers:
+                    done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                    _raise_failure(done)
+                pending.add(pool.submit(function, *item))
+            done, pending = wait(pending, return_when=FIRST_EXCEPTION)
+            _raise_failure(done)
+        except BaseException:
+            for future in pending:
+                future.cancel()
+            raise
+
+
+def _raise_failure(done: Set[Future]) -> None:
+    """
+    Raise the exception of a call of ``done`` that raised, if any did.
+    """
+    for future in done:
+        future.result()
+
+
 class StorageManager(abc.ABC):
     """
     ``StorageManager`` provides an interface between ChRIS and its file storage backend.
@@ -93,6 +146,15 @@ class StorageManager(abc.ABC):
         :returns: the object at ``path`` and the objects under the folder ``path``, or
                   ``limit`` of them at most (1 or more, in no given order): the listing
                   stops there, however many there are.
+        """
+        ...
+
+    @abc.abstractmethod
+    def tree(self, path: str) -> Iterator[StorageObject]:
+        """
+        What ``ls(path)`` lists, with sizes, yielded as the listing reads them: the object
+        at ``path`` and the objects under the folder ``path``. Swift and S3 leave out
+        every key that ends with a slash (the marker of a folder), as ``walk`` does.
         """
         ...
 
@@ -154,6 +216,15 @@ class StorageManager(abc.ABC):
         Instead of a copy, implementations may create links or shallow copies for efficiency.
         """
         ...
+
+    def copy_objs(self, pairs: Iterable[Tuple[str, str]]) -> None:
+        """
+        ``copy_obj`` for each (source, destination) of ``pairs``: a copy that fails
+        raises, and the pairs after it might not be copied. The managers copy faster than
+        one ``copy_obj`` at a time where they can.
+        """
+        for src, dst in pairs:
+            self.copy_obj(src, dst)
 
     def delete_obj(self, file_path: str) -> None:
         """
@@ -236,6 +307,9 @@ class ObjectStorageManager(StorageManager):
     list a path's objects with ``_tree``, which keeps to the path.
     """
 
+    #: how many copies ``copy_objs`` asks the service for at once
+    COPY_THREADS = 8
+
     @abc.abstractmethod
     def _objects(self, prefix: str, limit: Optional[int] = None) -> Iterator[StorageObject]:
         """
@@ -270,6 +344,9 @@ class ObjectStorageManager(StorageManager):
     def ls(self, path: str, limit: Optional[int] = None) -> List[str]:
         return [obj.path for obj in self._tree(path, limit)]
 
+    def tree(self, path: str) -> Iterator[StorageObject]:
+        return (obj for obj in self._tree(path) if not obj.path.endswith("/"))
+
     def walk(self, folder: str, *, irregular: bool = False) -> Iterator[StorageObject]:
         for obj in self._objects(folder.rstrip('/') + '/'):
             if not obj.path.endswith('/'):  # not the marker of a folder
@@ -278,9 +355,27 @@ class ObjectStorageManager(StorageManager):
     def path_exists(self, path: str) -> bool:
         return next(self._tree(path, 1), None) is not None
 
+    def copy_objs(self, pairs: Iterable[Tuple[str, str]]) -> None:
+        """
+        ``copy_obj`` for each pair, ``COPY_THREADS`` at once (``each_at_once``): the
+        service copies the bytes itself, so a copy's time is spent waiting on one
+        request, and several requests in flight finish the copies sooner. Each thread copies
+        with what ``_copier`` gives it. A copy that fails is raised once the copies
+        already running end, and the pairs not started are not copied.
+        """
+        with self._copier() as copy:
+            each_at_once(copy, pairs, self.COPY_THREADS)
+
+    @contextlib.contextmanager
+    def _copier(self) -> Iterator[Callable[[str, str], None]]:
+        """
+        What copies an object (source, destination) in the threads of ``copy_objs``:
+        ``copy_obj``, for a manager whose client the threads may share.
+        """
+        yield self.copy_obj
+
     def copy_path(self, src: str, dst: str) -> None:
-        for path, new_path in self._renamed(src, dst):
-            self.copy_obj(path, new_path)
+        self.copy_objs(self._renamed(src, dst))
 
     def move_path(self, src: str, dst: str) -> None:
         for path, new_path in self._renamed(src, dst):

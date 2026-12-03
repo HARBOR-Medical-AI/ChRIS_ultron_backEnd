@@ -4,13 +4,23 @@ names have commas (``sanitized_path``), and, on an object store kept in memory, 
 Swift and S3 share: the renames of ``sanitize_obj_names`` and the operations on paths.
 """
 
+import contextlib
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from itertools import islice
 from typing import AnyStr, Iterator, Optional
+from unittest import mock
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.test import SimpleTestCase
 
 from core.storage import StorageObject, in_tree, is_plain_path, sanitized_path
-from core.storage.storagemanager import ObjectStorageManager, sanitized_name
+from core.storage.storagemanager import (
+    ObjectStorageManager,
+    each_at_once,
+    sanitized_name,
+)
 from core.tests.path_contract import PathContractTests
 
 
@@ -179,3 +189,156 @@ class SanitizeObjNamesTests(SimpleTestCase):
 
         with self.assertRaises(PermissionError):
             storage.sanitize_obj_names('out')
+
+
+@contextlib.contextmanager
+def released_at_shutdown(release: threading.Event):
+    """
+    Set ``release``, which the calls under way wait for, when ``each_at_once`` shuts its
+    pool down: once it has cancelled the calls not started, and before it waits for the
+    calls under way to end.
+    """
+    shutdown = ThreadPoolExecutor.shutdown
+
+    def released(pool, *args, **kwargs):
+        release.set()
+        return shutdown(pool, *args, **kwargs)
+
+    with mock.patch.object(
+        ThreadPoolExecutor, "shutdown", autospec=True, side_effect=released
+    ):
+        yield
+
+
+class EachAtOnceTests(SimpleTestCase):
+    """
+    ``each_at_once``, which object storage copies many objects with: a bounded number of
+    calls at once, a bounded number of items taken ahead, and a failure raised once the
+    calls under way end, those not started dropped.
+    """
+
+    def test_every_item_is_called_with_at_most_the_workers_at_once(self):
+        lock, running, most, called = threading.Lock(), [0], [0], []
+
+        def call(i):
+            with lock:
+                running[0] += 1
+                most[0] = max(most[0], running[0])
+            time.sleep(0.002)
+            with lock:
+                running[0] -= 1
+                called.append(i)
+
+        each_at_once(call, ((i,) for i in range(50)), 4)
+
+        self.assertEqual(sorted(called), list(range(50)))
+        self.assertLessEqual(most[0], 4)
+
+    def test_the_first_failure_is_raised_and_the_items_after_are_not_taken(self):
+        taken = []
+
+        def items():
+            for i in range(1000):
+                taken.append(i)
+                yield (i,)
+
+        def call(i):
+            if i == 0:
+                raise OSError("refused")
+
+        with self.assertRaisesRegex(OSError, "refused"):
+            each_at_once(call, items(), 4)
+        self.assertLessEqual(len(taken), 2 * 4 + 1)
+
+    def test_a_failure_of_the_items_ends_it_with_the_calls_not_started_dropped(self):
+        started, release, called = threading.Semaphore(0), threading.Event(), []
+
+        def call(i):
+            started.release()
+            release.wait(5)
+            called.append(i)
+
+        def items():
+            # two calls under way, two waiting for a thread, then the listing fails
+            yield from ((i,) for i in range(4))
+            for _ in range(2):
+                started.acquire(timeout=5)
+            raise RuntimeError("a listing failed")
+
+        with (
+            released_at_shutdown(release),
+            self.assertRaisesRegex(RuntimeError, "a listing failed"),
+        ):
+            each_at_once(call, items(), 2)
+        self.assertEqual(sorted(called), [0, 1])
+
+    def test_a_failure_among_the_last_calls_drops_those_not_started(self):
+        release, called = threading.Event(), []
+
+        def call(i):
+            if i == 0:
+                raise OSError("refused")
+            release.wait(5)
+            called.append(i)
+
+        # all four taken at once: the failure comes while the last ones are waited for
+        with (
+            released_at_shutdown(release),
+            self.assertRaisesRegex(OSError, "refused"),
+        ):
+            each_at_once(call, ((i,) for i in range(4)), 2)
+        self.assertNotIn(3, called)
+
+    def test_an_exception_in_the_calling_thread_is_raised_once_the_calls_end(self):
+        started, release, called = threading.Semaphore(0), threading.Event(), []
+
+        def call(i):
+            started.release()
+            release.wait(5)
+            called.append(i)
+
+        def soft_time_limit(*args, **kwargs):
+            for _ in range(2):
+                started.acquire(timeout=5)
+            raise SoftTimeLimitExceeded()  # while it waits for a call to end
+
+        with (
+            mock.patch("core.storage.storagemanager.wait", soft_time_limit),
+            released_at_shutdown(release),
+            self.assertRaises(SoftTimeLimitExceeded),
+        ):
+            each_at_once(call, ((i,) for i in range(6)), 2)
+        # the two under way ended before it was raised, the two waiting never ran
+        self.assertEqual(sorted(called), [0, 1])
+
+
+class ObjectStorageTreeTests(SimpleTestCase):
+    def test_a_tree_leaves_out_the_markers_of_folders(self):
+        storage = MemoryStorage("test/a/", "test/a/x", "test/a/sub/", "test/a/sub/y")
+
+        self.assertEqual(
+            [(obj.path, obj.size) for obj in storage.tree("test/a")],
+            [("test/a/sub/y", 12), ("test/a/x", 8)],
+        )
+        self.assertIn("test/a/", storage.ls("test/a"))  # a listing has the markers
+
+
+class ObjectStorageCopiesTests(SimpleTestCase):
+    def test_the_copies_of_many_objects_go_out_several_at_once(self):
+        storage = MemoryStorage(*(f"test/s/{i}" for i in range(40)))
+        threads = set()
+        copy = storage.copy_obj
+
+        def copy_obj(src, dst):
+            threads.add(threading.get_ident())
+            time.sleep(0.001)
+            copy(src, dst)
+
+        storage.copy_obj = copy_obj
+        storage.copy_objs((f"test/s/{i}", f"test/d/{i}") for i in range(40))
+
+        self.assertEqual(
+            sorted(storage.ls("test/d")), sorted(f"test/d/{i}" for i in range(40))
+        )
+        self.assertGreater(len(threads), 1)
+        self.assertLessEqual(len(threads), ObjectStorageManager.COPY_THREADS)

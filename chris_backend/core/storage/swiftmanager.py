@@ -2,10 +2,12 @@
 Swift storage manager module.
 """
 
+import contextlib
 import logging
 import os
+import threading
 import time
-from typing import Iterator, List, Optional
+from typing import Callable, Iterator, List, Optional
 
 from swiftclient import Connection
 from swiftclient.exceptions import ClientException
@@ -29,20 +31,19 @@ class SwiftManager(ObjectStorageManager):
 
     def __get_connection(self):
         """
-        Connect to swift storage and return the connection object.
+        The manager's connection to swift storage, made at the first call.
         """
-        if self._conn is not None:
-            return self._conn
-        for i in range(5):  # 5 retries at most
-            try:
-                self._conn = Connection(**self.conn_params)
-            except ClientException as e:
-                logger.error(str(e))
-                if i == 4:
-                    raise  # give up
-                time.sleep(0.4)
-            else:
-                return self._conn
+        if self._conn is None:
+            self._conn = self._new_connection()
+        return self._conn
+
+    def _new_connection(self, **params):
+        """
+        A new swiftclient ``Connection`` with the manager's parameters and ``params`` (a
+        storage URL and a token to start with, say). Making it sends no request: it
+        authenticates at its first one, where a failure surfaces.
+        """
+        return Connection(**self.conn_params, **params)
 
     def create_container(self):
         """
@@ -163,7 +164,41 @@ class SwiftManager(ObjectStorageManager):
         Copy an object to a new destination in swift storage. One that is not there
         (404) raises at once (``is_missing``): no request made again for it.
         """
+        self._copy(self.__get_connection(), obj_path, dest_path)
+
+    @contextlib.contextmanager
+    def _copier(self) -> Iterator[Callable[[str, str], None]]:
+        """
+        Threads may not share a swiftclient ``Connection``: each thread of ``copy_objs``
+        makes its own at its first copy, and all are closed when the copies end. They
+        start with the storage URL and the token of the manager's connection (which
+        authenticates first if it has no token), so that the threads do not each ask
+        Swift for one. When Swift refuses an expired token, swiftclient authenticates
+        that connection again and makes the request once more.
+        """
         conn = self.__get_connection()
+        if not (conn.url and conn.token):
+            conn.get_auth()
+        auth = {"preauthurl": conn.url, "preauthtoken": conn.token}
+        local, connections = threading.local(), []
+
+        def copy(obj_path, dest_path):
+            thread_conn = getattr(local, "conn", None)
+            if thread_conn is None:
+                thread_conn = local.conn = self._new_connection(**auth)
+                connections.append(thread_conn)
+            self._copy(thread_conn, obj_path, dest_path)
+
+        try:
+            yield copy
+        finally:
+            for thread_conn in connections:
+                thread_conn.close()
+
+    def _copy(self, conn, obj_path, dest_path):
+        """
+        ``copy_obj`` with the connection ``conn``.
+        """
         dest = os.path.join('/' + self.container_name, dest_path.lstrip('/'))
         for i in range(5):
             try:

@@ -309,9 +309,11 @@ class FilesystemManagerLargeOpsTests(TestCase):
             for i in range(30):
                 manager.copy_obj(f'{deep}/f{i % 3}/{i}.dat', f'{deep}/copy/f{i % 3}/{i}.dat')
 
+        copies = [c for c in lstat.call_args_list if str(c.args[0]).endswith(".dat")]
+        self.assertEqual(len(copies), 30)  # the type of each copy, once
         # each name of the sources' folders once, and a copy's folder once it is there:
         # 30 objects 21 folders deep would make 600 or more checked once per object
-        self.assertLessEqual(lstat.call_count, len(deep.split('/')) + 10)
+        self.assertLessEqual(lstat.call_count - len(copies), len(deep.split("/")) + 10)
         self.assertEqual(len(list(self.manager.walk(f'{deep}/copy'))), 30)
 
     def test_walk_skips_a_file_deleted_since_its_folder_was_read(self):
@@ -346,6 +348,59 @@ class FilesystemManagerLargeOpsTests(TestCase):
 
         self.assertTrue(self.manager.is_missing(missing.exception))
         self.assertFalse(self.manager.is_missing(PermissionError('x')))
+
+    def test_copies_make_each_folder_once_and_one_link_an_object(self):
+        for i in range(12):
+            self.manager.upload_obj(f"test/bulk/s{i % 3}/{i}.dat", b"x")
+        self.manager.upload_obj("test/out/kept.txt", b"k")  # a folder there already
+        pairs = [
+            (f"test/bulk/s{i % 3}/{i}.dat", f"test/out/d{i % 3}/e/{i}.dat")
+            for i in range(12)
+        ]
+        manager = FilesystemManager(self._tmp.name)  # a registration's: no folder known
+
+        with (
+            mock.patch("os.mkdir", wraps=os.mkdir) as mkdir,
+            mock.patch("os.link", wraps=os.link) as link,
+            mock.patch("os.stat", wraps=os.stat) as stat,
+            mock.patch("os.lstat", wraps=os.lstat) as lstat,
+        ):
+            manager.copy_objs(pairs)
+
+        self.assertEqual(link.call_count, 12)
+        # one mkdir per destination folder not known yet: test/out (there already:
+        # EEXIST) and the 3 + 3 new ones; test is known from the check of the sources'
+        # folders
+        self.assertEqual(mkdir.call_count, 1 + 6)
+        self.assertEqual(stat.call_count, 0)
+        # the type of each copy, once
+        copies = [c for c in lstat.call_args_list if str(c.args[0]).endswith(".dat")]
+        self.assertEqual(len(copies), 12)
+        self.assertEqual(
+            sorted(o.path for o in self.manager.walk("test/out")),
+            sorted([dst for _, dst in pairs] + ["test/out/kept.txt"]),
+        )
+
+    def test_a_copy_into_a_folder_deleted_since_it_was_made_makes_it_again(self):
+        self.manager.upload_obj("test/bulk/src.txt", b"data")
+        self.manager.copy_obj("test/bulk/src.txt", "test/out/sub/a.txt")
+        self.manager.delete_path("test/out")
+
+        self.manager.copy_obj("test/bulk/src.txt", "test/out/sub/a.txt")
+
+        self.assertEqual(self.manager.download_obj("test/out/sub/a.txt"), b"data")
+        with self.assertRaises(FileNotFoundError):
+            self.manager.copy_obj("test/bulk/none.txt", "test/out/sub/b.txt")
+
+    def test_a_copy_under_a_folder_deleted_since_it_was_made_makes_it_again(self):
+        self.manager.upload_obj("test/bulk/src.txt", b"data")
+        self.manager.copy_obj("test/bulk/src.txt", "test/out/sub/a.txt")
+        self.manager.delete_path("test/out")
+
+        # a new folder under the known one deleted
+        self.manager.copy_obj("test/bulk/src.txt", "test/out/other/b.txt")
+
+        self.assertEqual(self.manager.download_obj("test/out/other/b.txt"), b"data")
 
     def test_copy_obj_takes_a_link_to_the_same_file_as_the_copy(self):
         self.manager.upload_obj('test/bulk/src.txt', b'data')
@@ -491,6 +546,40 @@ class FilesystemManagerSymbolicLinkTests(TestCase):
                 self.assertFalse(self.manager.path_exists(path))
         self.assertFalse(self.manager.obj_exists('test/out/fifo'))
         self.assertFalse(self.manager.path_exists('test/out/fifo'))
+
+    def test_no_copy_lands_through_a_link_or_on_one(self):
+        for dst in ("test/out/to_a_dir/a.txt", "test/out/to_a_dir/new/a.txt"):
+            with (
+                self.subTest(dst=dst),
+                self.assertRaisesRegex(ValueError, "symbolic link"),
+            ):
+                self.manager.copy_objs([("test/out/a.txt", dst)])
+        with self.assertRaises(FileExistsError):  # the link is not the copy
+            self.manager.copy_objs([("test/out/a.txt", "test/out/to_a_file")])
+
+        self.assertTrue((self.base / "test/out/to_a_file").is_symlink())
+        self.assertEqual(self.other(), ["other/dir/secret.txt", "other/dir/sub/s.txt"])
+
+    def test_a_copy_of_a_link_is_refused_never_what_it_points_to(self):
+        # a link listed as a file, or made a link since it was listed
+        with self.assertRaisesRegex(ValueError, "not a regular file"):
+            self.manager.copy_obj("test/out/to_a_file", "test/copy/to_a_file")
+
+        self.assertFalse(os.path.lexists(self.base / "test/copy/to_a_file"))
+        self.assertEqual(self.manager.download_obj("test/out/a.txt"), b"x")
+
+    def test_a_tree_at_a_link_or_through_one_is_empty_and_leaves_them_out(self):
+        for path in (
+            "test/out/to_a_dir",
+            "test/out/to_a_dir/",
+            "test/out/to_a_file",
+            "test/out/to_a_dir/secret.txt",
+            "test/out/to_a_dir/sub",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(list(self.manager.tree(path)), [])
+        self.assertEqual(list(self.manager.tree("test/out")), [("test/out/a.txt", 1)])
+        self.assertEqual(list(self.manager.tree("test")), [("test/out/a.txt", 1)])
 
     def test_deleting_a_folder_deletes_its_links_not_what_they_point_to(self):
         self.manager.delete_path('test/out/')

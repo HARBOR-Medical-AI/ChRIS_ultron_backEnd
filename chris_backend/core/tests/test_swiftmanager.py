@@ -14,6 +14,7 @@ SwiftManagerListingTests checks what ``ls`` and ``walk`` ask a mocked connection
 runs in every mode.
 """
 
+import threading
 import unittest
 from unittest import mock
 
@@ -160,6 +161,97 @@ class SwiftManagerListingTests(SimpleTestCase):
 
         self.assertTrue(self.manager.is_missing(raised.exception))
         copy.assert_called_once_with('container', 'a/1', '/container/b/1')  # not made again
+
+    def connections(self, copy_object=None):
+        """
+        Have the manager make mocks for connections, which it returns as it makes them,
+        each with the thread that made it and the parameters it was given, and copying
+        with ``copy_object`` when given.
+        """
+        connections = []
+
+        def connect(**params):
+            conn = mock.Mock(thread=threading.get_ident(), params=params)
+            conn.copy_object.side_effect = copy_object
+            connections.append(conn)
+            return conn
+
+        self.manager._new_connection = connect
+        return connections
+
+    def test_a_new_connection_has_the_managers_parameters_and_those_given(self):
+        manager = SwiftManager(
+            "container", {"authurl": "http://auth/v1.0", "user": "u", "key": "k"}
+        )
+
+        conn = manager._new_connection(
+            preauthurl="http://swift/v1/AUTH_x", preauthtoken="token"
+        )
+
+        # what swiftclient needs to authenticate again when Swift refuses the token
+        self.assertEqual(
+            (conn.authurl, conn.user, conn.key, conn.url, conn.token),
+            ("http://auth/v1.0", "u", "k", "http://swift/v1/AUTH_x", "token"),
+        )
+
+    def test_many_copies_go_out_with_a_connection_of_each_thread_closed_after(self):
+        connections = self.connections()
+        main = self.manager._conn
+
+        self.manager.copy_objs((f"a/{i}", f"b/{i}") for i in range(40))
+
+        copied = sorted(
+            call.args[1]
+            for conn in connections
+            for call in conn.copy_object.call_args_list
+        )
+        self.assertEqual(copied, sorted(f"a/{i}" for i in range(40)))
+        self.assertLessEqual(len(connections), SwiftManager.COPY_THREADS)
+        self.assertEqual(len({conn.thread for conn in connections}), len(connections))
+        self.assertTrue(all(conn.close.called for conn in connections))
+        main.copy_object.assert_not_called()  # not shared by the threads
+        # each starts with the token of the manager's, which had one: none asked for
+        self.assertTrue(
+            all(
+                conn.params == {"preauthurl": main.url, "preauthtoken": main.token}
+                for conn in connections
+            )
+        )
+        main.get_auth.assert_not_called()
+
+    def test_the_manager_gets_a_token_for_the_copies_when_it_has_none(self):
+        connections = self.connections()
+        main = self.manager._conn
+        main.url = main.token = None
+
+        def get_auth():
+            main.url, main.token = "http://swift/v1/AUTH_x", "token"
+            return main.url, main.token
+
+        main.get_auth.side_effect = get_auth
+        self.manager.copy_objs([("a/1", "b/1")])
+
+        main.get_auth.assert_called_once_with()
+        self.assertEqual(
+            connections[0].params,
+            {"preauthurl": "http://swift/v1/AUTH_x", "preauthtoken": "token"},
+        )
+
+    def test_a_copy_that_fails_in_a_thread_raises_with_every_connection_closed(self):
+        missing = ClientException("not found", http_status=404)
+
+        def copy_object(container, source, destination):
+            if source == "a/7":
+                raise missing
+
+        connections = self.connections(copy_object)
+
+        with self.assertRaises(ClientException) as raised:
+            self.manager.copy_objs((f"a/{i}", f"b/{i}") for i in range(40))
+
+        self.assertIs(raised.exception, missing)
+        self.assertTrue(connections)
+        self.assertTrue(all(conn.close.called for conn in connections))
 
 
 @tag('integration')
