@@ -1,3 +1,6 @@
+from django.db.models import Q
+
+
 STATUS_CHOICES = [("created", "Default initial"),
                   ("waiting", "Waiting to be scheduled"),
                   ("copying", "Copying files to compute env"),  # when supported
@@ -35,3 +38,30 @@ REMOTE_CLEANUP_STATUSES = frozenset(status for status, _ in REMOTE_CLEANUP_STATU
 # handle_remote_cleanup drives every instance in 'deletingData')
 ARM_REMOTE_CLEANUP = {'remote_cleanup_status': 'deletingData',
                       'remote_cleanup_retry_count': 0}
+
+# the remote cleanup statuses of a cancelled instance whose remote job may still be
+# running. A cancel does not stop the job, and pfcon refuses the cleanup's data delete
+# while it runs, but not on 'filesystem' storage, where the cleanup may already be
+# deleting containers; 'failed': the cleanup gave up, whatever the job does. A job that
+# pfcon starts once the cleanup has ended is counted again only when the cleanup is
+# armed again (``PluginInstanceJob.submitted``).
+RUNNING_JOB_CLEANUP_STATUSES = ["deletingData", "deletingContainers", "failed"]
+
+
+def may_write_output(prefix: str = "") -> Q:
+    """
+    A ``Q`` for the plugin instances whose plugin may still write into their output
+    folder: those in an active status, and the cancelled ones whose remote job may still
+    be running (``RUNNING_JOB_CLEANUP_STATUSES``). While it runs, a plugin can put a
+    symbolic link in place of any folder of its output, so nothing may be stored there or
+    read from there. ``prefix`` is the lookup path from the filtered model to the plugin
+    instance, such as 'plugin_inst__' for ``ChrisFolder``.
+    """
+    active = Q(**{f"{prefix}status__in": ACTIVE_STATUSES})
+    cancelled = Q(
+        **{
+            f"{prefix}status": "cancelled",
+            f"{prefix}remote_cleanup_status__in": RUNNING_JOB_CLEANUP_STATUSES,
+        }
+    )
+    return active | cancelled

@@ -28,10 +28,12 @@ from django.utils import timezone
 from core.cache import acquire_lock, release_lock
 from core.celery import app
 from core.models import ChrisFolder, ChrisInstance
+from core.storage import StorageObject
 from plugins.models import PluginMeta, Plugin, PluginParameter, ComputeResource
 from plugininstances import tasks
 from plugininstances.models import (PluginInstance, PluginInstanceLock, StatusWrite,
                                     StrParameter)
+from plugininstances.services.assembly import InputWalker
 from plugininstances.services.copyjobs import PluginInstanceCopyJob
 from plugininstances.services.pluginjobs import PluginInstanceAppJob
 from plugininstances.services.uploadjobs import PluginInstanceUploadJob
@@ -609,9 +611,7 @@ class RegistrationTaskTests(PluginInstanceFixture, TestCase):
         job.expect_json_files = mock.Mock(
             side_effect=lambda content: PluginInstanceLock.objects.filter(
                 plugin_inst_id=inst.pk).update(owner_token=NEWER_RUN))
-        writers = ('_handle_unextpath_parameters',
-                   '_handle_unextpath_parameters_innetwork_filesystem',
-                   '_handle_ts_unextracted_input_objs', '_register_output_files')
+        writers = ("_assemble", "_register_output_files")
         for name in writers:
             setattr(job, name, mock.Mock())
 
@@ -654,14 +654,36 @@ class RegistrationTaskTests(PluginInstanceFixture, TestCase):
         link = f'{output}/in.chrislink'
 
         for step, call, storage in (
-                ('walk', lambda job: job.expect_json_files(
-                    {'job_output_path': output, 'rel_file_paths': ['out.txt']})
-                 or job._register_output_files(), {}),
-                ('upload_obj', lambda job: job.unpack_zip_file(archive.getvalue()), {}),
-                ('ls of a ts input', lambda job: job.find_all_storage_object_paths(
-                    output, set(), set()), {'ls.side_effect': SoftTimeLimitExceeded()}),
-                ('download_obj of a ts input', lambda job: job.find_all_storage_object_paths(
-                    output, set(), set()), {'ls.return_value': [link]})):
+            (
+                "walk",
+                lambda job: (
+                    job.expect_json_files(
+                        {"job_output_path": output, "rel_file_paths": ["out.txt"]}
+                    )
+                    or job._register_output_files()
+                ),
+                {},
+            ),
+            ("upload_obj", lambda job: job.unpack_zip_file(archive.getvalue()), {}),
+            (
+                "tree of a ts input",
+                lambda job: list(
+                    InputWalker(
+                        job.storage_manager, job._link_targets(), job.fail
+                    ).objects(output)
+                ),
+                {"tree.side_effect": SoftTimeLimitExceeded()},
+            ),
+            (
+                "download_obj of a ts input",
+                lambda job: list(
+                    InputWalker(
+                        job.storage_manager, job._link_targets(), job.fail
+                    ).objects(output)
+                ),
+                {"tree.return_value": [StorageObject(link, 1)]},
+            ),
+        ):
             with self.subTest(step=step):
                 job = PluginInstanceAppJob(PluginInstance.objects.get(pk=inst.pk))
                 job.storage_manager = mock.Mock(**(storage or {

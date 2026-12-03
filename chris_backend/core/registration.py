@@ -14,7 +14,7 @@ any other registration of a tree of objects.
 
 import time
 from collections import defaultdict
-from typing import Callable, Dict, Iterable, Optional
+from typing import Callable, Dict, Iterable, List, Optional, Set
 
 from django.db import IntegrityError, transaction
 from django.db.models import Q
@@ -233,8 +233,7 @@ class FileRegistrar:
         paths = [path for path, _ in batch]
 
         if self.resume:
-            registered = set(ChrisFile.objects.filter(fname__in=paths).order_by()
-                             .values_list('fname', flat=True))
+            registered = self.registered(paths)
             paths = [path for path in paths if path not in registered]
 
         if paths:
@@ -245,6 +244,17 @@ class FileRegistrar:
 
         self.files += len(batch)
         self.bytes += sum(size for _, size in batch)
+
+    @staticmethod
+    def registered(paths: List[str]) -> Set[str]:
+        """
+        The files of ``paths`` that have a row already.
+        """
+        return set(
+            ChrisFile.objects.filter(fname__in=paths)
+            .order_by()
+            .values_list("fname", flat=True)
+        )
 
 
 class LinkFileRegistrar:

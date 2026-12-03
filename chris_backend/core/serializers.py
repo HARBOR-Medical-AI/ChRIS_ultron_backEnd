@@ -24,18 +24,22 @@ def validate_plain_path(path):
 
 def validate_path_not_in_use(path, instance=None):
     """
-    Raise a ValidationError when ``path``, where a file or link file is to be uploaded
-    or moved (``instance``, when it is there already) or a folder made, is in use
-    (``path_in_use``): a file, a link file or a folder has it, a file or a link file has
-    a path above it, it is in the output folder of a plugin instance that has not ended,
-    or, on filesystem storage, a symbolic link is at it or above it. ``instance``'s own
-    path is allowed, as a move to it does nothing.
+    Raise a ValidationError when ``path`` is in use (``path_in_use``). ``path`` is where
+    a file or link file is to be uploaded or moved, or a folder created; ``instance`` is
+    the file or link file being moved, if any, whose own path is allowed, as a move there
+    does nothing. A path is in use when a file, a link file or a folder has it, a file or
+    a link file has a path above it, it is in the output folder of a plugin instance
+    whose job may still be running (``in_running_output``), or, on filesystem storage, a
+    symbolic link is at it or above it.
     """
     if (instance is None or path != instance.fname.name) and path_in_use(path):
         raise serializers.ValidationError(
-            [f"Invalid path. A file, link file or folder already has path '{path}', or "
-             f"it is under a file, a symbolic link or the output folder of a plugin "
-             f"instance that has not ended."])
+            [
+                f"Invalid path. A file, link file or folder already has path '{path}', "
+                f"or it is under a file, a symbolic link or the output folder of a "
+                f"plugin instance whose job may still be running."
+            ]
+        )
 
 
 @contextmanager

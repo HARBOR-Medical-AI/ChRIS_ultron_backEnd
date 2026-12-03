@@ -8,9 +8,18 @@ from rest_framework.reverse import reverse
 from drf_spectacular.utils import OpenApiTypes, extend_schema_field
 
 from collectionjson.fields import ItemLinkField
-from core.models import (ChrisFolder, ChrisFile, ChrisLinkFile, FolderGroupPermission,
-                         FolderUserPermission, FileGroupPermission, FileUserPermission,
-                         LinkFileGroupPermission, LinkFileUserPermission)
+from core.models import (
+    ChrisFolder,
+    ChrisFile,
+    ChrisLinkFile,
+    FolderGroupPermission,
+    FolderUserPermission,
+    FileGroupPermission,
+    FileUserPermission,
+    LinkFileGroupPermission,
+    LinkFileUserPermission,
+    holds_running_output,
+)
 from core.serializers import (ChrisFileSerializer, public_link_follows,
                               validate_path_not_in_use, validate_plain_path)
 
@@ -156,13 +165,25 @@ class FileBrowserFolderSerializer(serializers.HyperlinkedModelSerializer):
         """
         Overriden to validate that required fields are in data when creating or
         updating a folder. Also to verify that the user's home or feeds folder is not
-        being moved.
+        being moved, nor a folder that holds the output of a plugin instance whose job
+        may still be running (``holds_running_output``), whoever moves it.
         """
         if self.instance:  # on update
             if 'public' not in data and 'path' not in data:
                 raise serializers.ValidationError(
                         {'non_field_errors': ["At least one of the fields 'public' "
                                               "or 'path' must be provided."]})
+
+            if "path" in data and holds_running_output(self.instance.path):
+                raise serializers.ValidationError(
+                    {
+                        "non_field_errors": [
+                            f"Moving folder '{self.instance.path}' is not allowed: it "
+                            f"holds the output of a plugin instance whose job may still "
+                            f"be running."
+                        ]
+                    }
+                )
 
             username = self.context['request'].user.username
 
