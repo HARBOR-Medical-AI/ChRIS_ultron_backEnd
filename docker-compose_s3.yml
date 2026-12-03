@@ -80,7 +80,15 @@ services:
         condition: service_started
 
   s3-service:
-    image: docker.io/minio/minio:latest
+    # MinIO's own images are no longer on Docker Hub. Chainguard's free tier publishes
+    # only its latest build (`latest`, and `latest-dev` with a shell), so the image is
+    # pinned by the digest of its multi-arch index. To move to a newer build, replace
+    # the digest with what `docker buildx imagetools inspect
+    # cgr.dev/chainguard/minio:latest` prints as `Digest:`. The image runs as user 65532,
+    # which cannot write to an `s3_storage` volume that a MinIO run as root filled (as
+    # MinIO's old image did): remove such a volume once, after `just down`, with
+    # `docker volume rm chris_ultron_backend_s3_storage` (or `podman volume rm`).
+    image: cgr.dev/chainguard/minio@sha256:8cde9032435b9e5c99e2b19a72307e42ee733c8f7e00c918752a146564acae0e
     command: server /data --console-address ":9001"
     volumes:
       - s3_storage:/data
