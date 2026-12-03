@@ -4,15 +4,24 @@ the files inserted a batch at a time, stopped and resumed.
 """
 
 import math
+from unittest import mock
 
 from django.contrib.auth.models import User
 from django.db import connection
 from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 
-from core.models import ChrisFile, ChrisFolder
-from core.registration import (BatchSizer, FileRegistrar, FolderIndex, Stopped,
-                               parent_path)
+from core.models import ChrisFile, ChrisFolder, ChrisLinkFile
+from core.registration import (
+    BatchSizer,
+    FileRegistrar,
+    FolderIndex,
+    LinkFileRegistrar,
+    Stopped,
+    parent_path,
+    registered_path,
+)
+from core.tests.test_storagemanager import MemoryStorage
 from userfiles.models import UserFile
 
 
@@ -51,6 +60,23 @@ class BatchSizerTests(SimpleTestCase):
         for rows in (0, 1, 3, 249):    # a batch's few folders, mostly round trips
             sizer.took(rows, 0.002)
         self.assertEqual(sizer.size, 1000)
+
+
+class RegisteredPathTests(SimpleTestCase):
+    def test_a_file_is_registered_under_its_sanitized_path_if_it_gets_a_row(self):
+        for path, expected in (
+            ("a/b.txt", "a/b.txt"),
+            ("a,b/c,d.txt", "ab/cd.txt"),
+            ("a//b.txt", "a/b.txt"),
+            ("a/./b.txt", ""),
+            ("a/../b.txt", ""),
+            ("../b.txt", ""),
+            ("a.chrislink", ""),
+            ("x/, ,", ""),
+            ("", ""),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(registered_path(path), expected)
 
 
 class RegistrationFixture(TestCase):
@@ -232,3 +258,187 @@ class FileRegistrarTests(RegistrationFixture):
         self.assertEqual(ChrisFile.objects.filter(fname__in=paths).count(), 10)
         inserts = statements(queries, 'INSERT INTO "core_chrisfile"')
         self.assertEqual(['ON CONFLICT' in sql for sql in inserts], [False, True])
+
+
+class LinkFileRegistrarTests(RegistrationFixture):
+    def setUp(self):
+        super().setUp()
+        self.storage = MemoryStorage()
+
+    def registrar(self, size, **kwargs):
+        return LinkFileRegistrar(
+            self.user,
+            FolderIndex(self.root, self.user, fixed(size)),
+            self.storage,
+            **kwargs,
+        )
+
+    def link(self, i):
+        return (
+            f"{self.root}/d{i % 3}/home_foo_uploads_{i}.chrislink",
+            f"home/foo/uploads/{i}",
+        )
+
+    def rows(self):
+        return dict(
+            ChrisLinkFile.objects.filter(fname__startswith=self.root + "/").values_list(
+                "fname", "path"
+            )
+        )
+
+    def test_link_files_are_written_then_inserted_a_batch_at_a_time(self):
+        links = dict(self.link(i) for i in range(25))
+        registrar = self.registrar(10)
+
+        with CaptureQueriesContext(connection) as queries:
+            for fname, path in links.items():
+                registrar.add(fname, path)
+            registrar.close()
+
+        self.assertEqual(
+            len(statements(queries, 'INSERT INTO "core_chrislinkfile"')), 3
+        )
+        self.assertEqual(self.rows(), links)
+        self.assertEqual(
+            {fname: self.storage.download_obj(fname).decode() for fname in links}, links
+        )
+        self.assertEqual(
+            (registrar.files, registrar.bytes),
+            (25, sum(len(path) for path in links.values())),
+        )
+        folders = ChrisLinkFile.objects.filter(fname__in=links).values_list(
+            "fname", "parent_folder__path"
+        )
+        self.assertTrue(all(folder == parent_path(fname) for fname, folder in folders))
+
+    def test_a_link_file_given_again_is_written_and_counted_once(self):
+        fname, path = self.link(1)
+
+        # given again in a later batch, and in the same batch
+        for size in (1, 10):
+            with self.subTest(batch=size):
+                registrar = self.registrar(size)
+
+                with mock.patch.object(
+                    self.storage, "upload_obj", wraps=self.storage.upload_obj
+                ) as upload:
+                    for _ in range(3):
+                        registrar.add(fname, path)
+                    registrar.close()
+
+                self.assertEqual(upload.call_count, 1)
+                self.assertEqual((registrar.files, registrar.bytes), (1, len(path)))
+
+    def test_the_bytes_of_a_link_file_are_those_of_its_path_in_utf8(self):
+        registrar = self.registrar(10)
+        path = "home/foo/uploads/café"
+
+        registrar.add(f"{self.root}/home_foo_uploads_café.chrislink", path)
+        registrar.close()
+
+        self.assertEqual(registrar.bytes, len(path.encode()))
+        self.assertGreater(registrar.bytes, len(path))
+
+    def test_a_link_file_with_a_row_keeps_it_and_has_its_object_written_again(self):
+        fname, path = self.link(1)
+        registrar = self.registrar(10)
+        registrar.folders.ensure([parent_path(fname)])
+        ChrisLinkFile.objects.bulk_create(
+            [
+                ChrisLinkFile(
+                    path=path,
+                    fname=fname,
+                    owner=self.user,
+                    parent_folder_id=registrar.folders.id(parent_path(fname)),
+                )
+            ]
+        )
+
+        registrar.add(fname, path)
+        registrar.close()
+
+        self.assertEqual(self.rows(), {fname: path})
+        self.assertEqual(self.storage.download_obj(fname), path.encode())
+
+    def test_a_link_file_that_links_another_path_is_refused(self):
+        fname, path = self.link(1)
+        registrar = self.registrar(10)
+
+        with self.assertRaisesRegex(ValueError, f"links {path}, not elsewhere"):
+            registrar.add(fname, path)
+            registrar.add(fname, "elsewhere")  # 'a/b_c' and 'a_b/c' both name 'a_b_c'
+
+        # the other path given after a batch wrote the first
+        written = self.registrar(1)
+        written.add(fname, path)
+        with self.assertRaisesRegex(ValueError, f"links {path}, not elsewhere"):
+            written.add(fname, "elsewhere")
+
+        registrar = self.registrar(10)
+        registrar.add(fname, path)
+        registrar.close()
+        again = self.registrar(10)
+        again.add(fname, "elsewhere")
+        with self.assertRaisesRegex(ValueError, f"links {path}, not elsewhere"):
+            again.close()
+        self.assertEqual(self.storage.download_obj(fname), path.encode())  # not written
+
+    def test_a_link_file_another_run_inserted_meanwhile_is_taken_if_it_links_the_same(
+        self,
+    ):
+        fname, path = self.link(1)
+        other = self.registrar(10)
+        other.add(fname, path)
+        other.close()
+        linked = LinkFileRegistrar._linked
+
+        for linked_path, error in ((path, None), ("elsewhere", ValueError)):
+            ChrisLinkFile.objects.filter(fname=fname).update(path=linked_path)
+            registrar = self.registrar(10)
+            registrar.add(fname, path)
+            # the row is inserted after this run looked: its insert conflicts
+            with (
+                mock.patch.object(
+                    LinkFileRegistrar, "_linked", side_effect=_first_none(linked)
+                ),
+                CaptureQueriesContext(connection) as queries,
+            ):
+                if error:
+                    with self.assertRaisesRegex(error, "links elsewhere"):
+                        registrar.close()
+                else:
+                    registrar.close()
+
+            inserts = statements(queries, 'INSERT INTO "core_chrislinkfile"')
+            self.assertEqual(["ON CONFLICT" in sql for sql in inserts], [False, True])
+        self.assertEqual(ChrisLinkFile.objects.filter(fname=fname).count(), 1)
+
+    def test_a_registration_asked_to_stop_writes_nothing_more(self):
+        links = dict(self.link(i) for i in range(6))
+        registrar = self.registrar(3, should_stop=iter([False, True]).__next__)
+
+        with self.assertRaises(Stopped):
+            for fname, path in links.items():
+                registrar.add(fname, path)
+            registrar.close()
+
+        self.assertEqual(len(self.rows()), 3)
+        self.assertEqual(len(self.storage.objects), 3)
+
+    def test_a_link_file_whose_path_is_not_plain_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "not plain"):
+            self.registrar(10).add(f"{self.root}/../x.chrislink", "home/foo/uploads")
+
+
+def _first_none(real):
+    """
+    A replacement for ``LinkFileRegistrar._linked`` that finds no row the first time it is
+    asked, and then asks the database.
+    """
+    calls = []
+
+    def linked(batch):
+        calls.append(batch)
+        return {} if len(calls) == 1 else real(batch)
+
+    return linked

@@ -1157,14 +1157,19 @@ class ChrisLinkFile(models.Model):
 
     def _write_object(self, link_file_path):
         """
-        Write the link file's object, the path it links, at ``link_file_path``: a new
-        object, not one written over, as on a filesystem the object there may be a hard
-        link (a copy) that another path shares.
+        Write the link file's object at ``link_file_path`` (``write_object``).
         """
-        storage_manager = connect_storage(settings)
+        self.write_object(connect_storage(settings), link_file_path, f"{self.path}")
+
+    @staticmethod
+    def write_object(storage_manager, link_file_path, path):
+        """
+        Write the object of a link file at ``link_file_path``, the path it links
+        (``path``): a new object, not one written over, as on a filesystem the object
+        there may be a hard link (a copy) that another path shares.
+        """
         storage_manager.delete_obj(link_file_path)
-        storage_manager.upload_obj(link_file_path, f'{self.path}',
-                                   content_type='text/plain')
+        storage_manager.upload_obj(link_file_path, path, content_type="text/plain")
 
     def move(self, new_path):
         """
