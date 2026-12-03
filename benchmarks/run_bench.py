@@ -94,6 +94,13 @@ class BenchmarkRunner:
         self.cube_poll_interval = cube_poll_interval
         self.cleanup = cleanup
         self.restart_on_fail = restart_on_fail
+
+        # whether the next scenario's file count can be checked: with cleanup, the last
+        # cleanup brought the feed and instance counts back to ``quiet_counts`` (read when
+        # the last checked scenario began), so no earlier feed is still being deleted;
+        # without cleanup, no scenario has failed, so none left an instance running
+        self.settled = True
+        self.quiet_counts: dict | None = None
         self._sink = MetricSink()
 
         self.api = ChrisApi(url, username, password, timeout=api_timeout,
@@ -155,7 +162,12 @@ class BenchmarkRunner:
     def _run_scenario(self, params: ScenarioParams, waits: WaitSampler) -> ScenarioResult:
         self._sink = MetricSink()                      # isolate this scenario's events
         topo = topologies.build(params.topology, params)
+        settled = (
+            self.settled
+        )  # as the last scenario left it; this one's cleanup updates it
         before_counts = self._global_counts()
+        if settled:
+            self.quiet_counts = before_counts
         poll_every = effective_poll_cadence(self.tier.poll_every_s, params.feeds)
         self.pg_stats.reset()                          # per-scenario query attribution
         db_start = self._db_snapshot()
@@ -179,29 +191,52 @@ class BenchmarkRunner:
         ended = time.time()
         # the workload window's samples, which the rollups and the persisted files share
         samples = (self._sink.resources(), self._sink.queues())
-        db_workload_end = self._db_snapshot()          # the resource samples' window
-        db_deltas = self._db_deltas(before_counts, feeds)   # before cleanup deletes them
+        db_workload_end = self._db_snapshot()  # the resource samples' window
+        # read before the cleanup deletes the feeds
+        db_deltas = self._db_deltas(
+            before_counts, feeds, topo.expected_files * params.feeds
+        )
         red = metrics.red_rollup(self._sink.requests())
         resources = metrics.resource_rollup(samples[0])
         queues = metrics.queue_rollup(samples[1], metrics.pending_ttl_s())
         cancels = metrics.cancel_evidence(poll.timelines)
 
-        classification = apply_orphan_cancels(
-            apply_build_errors(classifier.classify(poll, red, self.tier.thresholds),
-                               build_errors),
-            cancels["orphan_cancels"])
+        classification = apply_file_count(
+            apply_orphan_cancels(
+                apply_build_errors(
+                    classifier.classify(poll, red, self.tier.thresholds), build_errors
+                ),
+                cancels["orphan_cancels"],
+            ),
+            db_deltas,
+            settled,
+        )
+        notes = [*build_errors, *([] if settled else ["files_registered_unchecked"])]
 
         result = ScenarioResult(
-            params=params, classification=classification, makespan_s=poll.makespan_s,
-            feeds=feeds, timelines=poll.timelines, red=red, resources=resources,
-            db_deltas=db_deltas, started_at=started, ended_at=ended, queues=queues,
-            notes=build_errors, sampler=sampler.summary(), cancels=cancels)
+            params=params,
+            classification=classification,
+            makespan_s=poll.makespan_s,
+            feeds=feeds,
+            timelines=poll.timelines,
+            red=red,
+            resources=resources,
+            db_deltas=db_deltas,
+            started_at=started,
+            ended_at=ended,
+            queues=queues,
+            notes=notes,
+            sampler=sampler.summary(),
+            cancels=cancels,
+        )
 
         db_cleanup_end = cleanup_window = None
         if self.cleanup:
             self._cleanup_and_quiesce(feeds, before_counts, result.notes)
             db_cleanup_end = self._db_snapshot()
             cleanup_window = (ended, time.time())
+        else:  # a scenario that failed may leave instances running, which add files
+            self.settled = settled and classification.verdict is not Verdict.FAIL
 
         # the wait events of both windows, sampled until the cleanup's end
         waits.stop()
@@ -304,10 +339,36 @@ class BenchmarkRunner:
         if failed:
             notes.append(f"cleanup_delete_failed:{failed}")
 
-        if feeds and not wait_for_quiescence(self._global_counts, before_counts,
-                                             self.tier.thresholds.quiesce_timeout_s):
+        quiesced = not feeds or wait_for_quiescence(
+            self._settled_counts, before_counts, self.tier.thresholds.quiesce_timeout_s
+        )
+        if not quiesced:
             notes.append(
                 f"quiesce_incomplete_after_{self.tier.thresholds.quiesce_timeout_s}s")
+        # settled only when the counts are back at both this scenario's starting counts
+        # and ``quiet_counts``: the former can still include an earlier scenario's feeds
+        # whose deletion went on, which would remove files while the next scenario
+        # counts them
+        self.settled = quiesced and self._counts_at_most(self.quiet_counts)
+
+    def _settled_counts(self) -> dict | None:
+        """
+        CUBE's feed and instance counts for the quiescence gate, or None when a request
+        for one fails: read as 0 (``_global_counts``), a failure would pass for settled.
+        """
+        return self.api.totals()
+
+    def _counts_at_most(self, limits: dict | None) -> bool:
+        """
+        Whether CUBE's feeds and instances number at most ``limits`` (no limits: yes; a
+        count that cannot be read: no).
+        """
+        if limits is None:
+            return True
+        counts = self._settled_counts()
+        return counts is not None and all(
+            counts[key] <= limits[key] for key in ("feeds", "instances")
+        )
 
     def _db_snapshot(self) -> dict:
         """
@@ -341,11 +402,13 @@ class BenchmarkRunner:
         return {"feeds": self.api.feed_count(), "instances": self.api.instance_count(),
                 "files": self.api.file_count()}
 
-    def _db_deltas(self, before: dict, feeds) -> dict:
+    def _db_deltas(self, before: dict, feeds, files_expected: int) -> dict:
         """
         Feed/instance/file count deltas plus the absolute totals after the scenario
-        (read before cleanup deletes the feeds). The absolutes are the x-axis for
-        state-aging analysis: probe latency as a function of accumulated DB rows.
+        (read before cleanup deletes the feeds), and the files the scenario's feeds
+        should have registered (``files_expected``, see ``apply_file_count``). The
+        absolutes are the x-axis for state-aging analysis: probe latency as a function
+        of accumulated DB rows.
         """
         after = self._global_counts()
         output_bytes = 0
@@ -358,6 +421,7 @@ class BenchmarkRunner:
             "feeds_delta": after["feeds"] - before["feeds"],
             "instances_delta": after["instances"] - before["instances"],
             "files_delta": after["files"] - before["files"],
+            "files_expected": files_expected,
             "feeds_total": after["feeds"],
             "instances_total": after["instances"],
             "files_total": after["files"],
@@ -474,6 +538,30 @@ def apply_orphan_cancels(classification: Classification, orphans: list) -> Class
         return classification
     return Classification(Verdict.FAIL,
                           classification.criteria + (f"orphan_cancel:{len(orphans)}",))
+
+
+def apply_file_count(
+    classification: Classification, db_deltas: dict, settled: bool = True
+) -> Classification:
+    """
+    A scenario that did not fail otherwise must leave the files its topology produces
+    (``files_expected``: ``Topology.expected_files`` times the scenario's feeds). Any
+    other count means CUBE lost or duplicated output, or the workload is not the one its
+    builder states (a filter that keeps nothing), which neither the statuses nor the
+    timings show. A scenario that started before CUBE settled (``settled`` false: an
+    earlier cleanup's deletions may still be removing files, or, with ``--no-cleanup``, a
+    failed scenario's instances may still be adding some) is not checked: its count
+    proves nothing (the runner notes ``files_registered_unchecked``).
+    """
+    registered, expected = db_deltas["files_delta"], db_deltas["files_expected"]
+
+    if not settled or classification.verdict is Verdict.FAIL or registered == expected:
+        return classification
+
+    return Classification(
+        Verdict.FAIL,
+        classification.criteria + (f"files_registered:{registered}/{expected}",),
+    )
 
 
 def status_queue_bound(params: ScenarioParams) -> int | None:
@@ -847,8 +935,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="the chrisomatic pin `just bench-start` registered the workload "
                         "plugins from: a file name in benchmarks/chrisomatic/ (as for "
                         "bench-start) or a path; default benchmark.yml")
-    p.add_argument("--topology", default=None,
-                   help="restrict to one topology (linear|fanout_fanin|diamond)")
+    p.add_argument(
+        "--topology",
+        default=None,
+        help="restrict to one topology (linear|fanout_fanin|diamond|diamond_constant)",
+    )
     p.add_argument("--axis", default=None, help="restrict to one escalation axis")
     p.add_argument("--repeat", type=int, default=None, help="override tier repeat count")
     p.add_argument("--cap", type=int, default=None, help="override every axis cap")

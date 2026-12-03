@@ -47,6 +47,16 @@ def test_quiescence_waits_until_counts_drop():
                                interval_s=0.001)
 
 
+def test_quiescence_takes_a_count_that_failed_for_not_settled():
+    before = {"feeds": 2, "instances": 3}
+    seq = iter([None, {"feeds": 2, "instances": 3}])
+    assert not wait_for_quiescence(lambda: None, before, timeout_s=0.0)  # nosec B101 - pytest assertion
+    settled = wait_for_quiescence(
+        lambda: next(seq), before, timeout_s=1.0, interval_s=0.001
+    )
+    assert settled  # nosec B101 - pytest assertion
+
+
 def test_quiescence_times_out_when_counts_stay_high():
     before = {"feeds": 2, "instances": 3}
     assert not wait_for_quiescence(lambda: {"feeds": 5, "instances": 9}, before,

@@ -83,6 +83,14 @@ def test_full_linear_file_count_reaches_the_level_the_baselines_measure():
     assert t.topology_axes["linear"]["file_count"] == 100000  # nosec B101 - pytest assertion
 
 
+def test_constant_data_diamond_is_in_the_full_and_default_tiers_only():
+    # not in smoke: a topology added there would change the workload fingerprint of
+    # every smoke run, which the smoke baselines are compared by
+    assert load_tier("full").topology_axes["diamond_constant"] == {"layers": 16}  # nosec B101 - pytest assertion
+    assert load_tier("default").topology_axes["diamond_constant"] == {"layers": 4}  # nosec B101 - pytest assertion
+    assert "diamond_constant" not in load_tier("smoke").topology_axes  # nosec B101 - pytest assertion
+
+
 # -- workload fingerprint --------------------------------------------------------------
 
 def test_tier_fingerprint_is_stable_and_workload_sensitive():

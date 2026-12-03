@@ -44,12 +44,22 @@ repeat (each scenario is large), run it directly:
 just bench-run --tier full --topology linear --axis feeds --cap 128 --repeat 1 --file-count 100
 ```
 
+The constant-data diamond (`diamond_constant`) is in the `default` and `full` tiers but
+not in `smoke`, so smoke runs keep their workload fingerprint. A `default` or `full` run
+includes it, and so gets a new fingerprint that no run made before it shares, unless
+`--topology` names another topology or `--axis` an axis other than `layers`. To run it
+alone:
+
+```bash
+just bench-run --tier full --topology diamond_constant --axis layers --cap 2 --repeat 1
+```
+
 Useful flags (`just bench-run -- <flags>`):
 
 | Flag | Effect |
 |---|---|
 | `--tier smoke\|default\|full\|aging-grow\|aging-probe` | matrix tier (see `matrix.yml`) |
-| `--topology linear\|fanout_fanin\|diamond` | restrict to one topology |
+| `--topology linear\|fanout_fanin\|diamond\|diamond_constant` | restrict to one topology |
 | `--axis depth\|branches\|layers\|merges\|feeds\|file_count` | restrict to one escalation axis |
 | `--cap N` | override every axis cap |
 | `--repeat N` | override repeats per level |
@@ -70,7 +80,8 @@ marks the breaking point:
 - **DEGRADED** — an SLO (service-level objective) breach (e.g. p95 latency over threshold); recorded, escalation
   continues toward the real wall.
 - **FAIL** — a hard failure (any `finishedWithError`/`cancelled` instance, any 5xx/timeout,
-  no-progress, scenario timeout, or a build error); records the breaking point, recovers
+  no-progress, scenario timeout, a build error, or a number of files registered other
+  than the topology's); records the breaking point, recovers
   (reap job containers, capture logs, health-check), and moves to the next axis. Remaining
   repeats at a failing level are skipped — re-running an already-broken stack proves
   nothing and costs up to a scenario-timeout each.
@@ -79,9 +90,12 @@ Between scenarios the runner deletes the created feeds and then **waits for quie
 (global feed/instance counts back at the pre-scenario baseline): feed deletion in CUBE is
 asynchronous, and without the gate its churn would contaminate the next level's numbers.
 
-Three topologies (`linear`, `fanout_fanin`, `diamond`) are built from `dbg-bigfiles` (fs
-root), `pl-simpledsapp` (ds), and `pl-topologicalcopy` (ts merge) — all registered by
-`just bench-start` from the committed pin, `benchmarks/chrisomatic/benchmark.yml`.
+The topologies (`linear`, `fanout_fanin`, `diamond` and its constant-data variant
+`diamond_constant`, see `STRATEGY.md` § 6) are built from `dbg-bigfiles` (fs root),
+`pl-simpledsapp` (ds), and `pl-topologicalcopy` (ts merge) — all registered by
+`just bench-start` from the committed pin, `benchmarks/chrisomatic/benchmark.yml`. A
+scenario fails when the number of files its feeds registered differs from the number its
+topology produces, if CUBE had settled when it started (`STRATEGY.md` § 10).
 
 ## Reading the results
 
