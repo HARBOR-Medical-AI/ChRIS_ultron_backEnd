@@ -1232,6 +1232,28 @@ class MergeTests(MergeFixture, TestCase):
         )
         self.assertEqual(self.status(), ("finishedSuccessfully", 4 + 5, ""))
 
+    def test_the_files_the_plugin_wrote_are_registered_beside_the_copies(self):
+        first = self.parent(["a.txt", "ab.txt", "sub/c.txt"])
+        self.merge([first], group=False)
+        self.write(["summary.json"], b"own")  # where no copy goes
+        self.write(["a.txt"], b"mine")  # where a copy would go
+        self.write(["a,b.txt"], b"comma")  # renamed to where a copy would go
+
+        self.register()
+
+        self.assertEqual(self.status(), ("finishedSuccessfully", 3 + 4 + 5 + 5, ""))
+        merged = {
+            "summary.json": b"own",
+            "a.txt": b"mine",
+            "ab.txt": b"comma",
+            "sub/c.txt": b"12345",
+        }
+        self.assertEqual(self.merged(), merged)
+        stored = {
+            obj.path[len(self.output) + 1 :] for obj in self.storage.walk(self.output)
+        }
+        self.assertEqual(stored, set(merged))
+
     def test_a_missing_input_fails_the_merge_with_code05_before_any_copy(self):
         first = self.parent(["a.txt"])
         self.merge([first], ids=[str(first.pk), "999999"])

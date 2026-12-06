@@ -233,9 +233,9 @@ Python tools are dev dependencies for `just lint`. `[tool.mypy]` in `pyproject.t
   publish_or_cancel`, which cancels it with CODE01 when the task cannot be published. Other
   fields go through `update_if_status`, the remote cleanup through
   `move_remote_cleanup`/`arm_remote_cleanup`; never save an instance whole.
-- CUBE builds a `ts` instance's output itself (its container does nothing), in the
-  registration, once the walk has found the plugin's own files (`plugininstances/
-  services/assembly.py`). `TopologicalMerge` walks each input's output and the paths its
+- CUBE builds a `ts` instance's output itself (its container is not given its inputs),
+  in the registration, once the walk has found the files the plugin wrote, which keep
+  their paths (`plugininstances/services/assembly.py`). `TopologicalMerge` walks each input's output and the paths its
   link files lead to (`InputWalker`). `LinkTargets` checks each distinct path once and
   refuses (CODE17) one the owner may not access or whose tree meets the output; one whose
   objects are read, and each input's output, is also refused when it meets the output of

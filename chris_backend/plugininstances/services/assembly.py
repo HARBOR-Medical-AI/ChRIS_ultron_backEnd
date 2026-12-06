@@ -450,14 +450,15 @@ class OutputAssembly:
 
 class TopologicalMerge:
     """
-    The output of a 'ts' plugin instance, which CUBE assembles itself (its container does
-    nothing) from the outputs of its input instances (``inputs``, in the order of its
-    'plugininstances' parameter, each with the regular expression of its 'filter'
-    parameter at the same position, or None for every object). Every object of an
+    The output of a 'ts' plugin instance, which CUBE assembles itself from the outputs
+    of its input instances (``inputs``, in the order of its 'plugininstances' parameter,
+    each with the regular expression of its 'filter' parameter at the same position, or
+    None for every object): the plugin's container is not given them. Every object of an
     input's output, and of the paths its link files lead to (``InputWalker``), whose path
     the input's regular expression finds is copied into the output at its path relative
     to the input's output (a linked object at its whole path), under a folder named after
-    the input's id with ``group_by_instance``. A link file gets a link file of its own,
+    the input's id with ``group_by_instance``. A path where the plugin wrote a file of its
+    own keeps that file (``OutputAssembly``). A link file gets a link file of its own,
     to the same path, in the folder its copy would have. An input's output that holds
     the output folder of a plugin instance whose job may still be running fails it, with
     CODE17, before it is walked (``LinkTargets.check_input``).
