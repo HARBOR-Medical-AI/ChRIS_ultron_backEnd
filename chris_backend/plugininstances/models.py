@@ -72,9 +72,10 @@ class PluginInstance(AsyncDeletableModel):
     MAX_COPY_RETRIES = 3
     MAX_UPLOAD_RETRIES = 3
     MAX_REMOTE_CLEANUP_RETRIES = 4
-    # the retries a cancelled instance's remote cleanup gets on top of those while the
-    # remote does not say that its job has ended: about four hours at the periodic task's
-    # one try a minute (PluginInstanceDeleteJob.give_up)
+    # how many more failures, after MAX_REMOTE_CLEANUP_RETRIES, a cancelled instance's
+    # remote cleanup goes through while the remote does not say that the plugin job has
+    # ended: four hours at least, at one try a minute at most
+    # (PluginInstanceDeleteJob._give_up)
     MAX_REMOTE_CLEANUP_WAIT_RETRIES = 240
     # related objects PluginInstanceSerializer reads from other db tables
     SERIALIZER_RELATIONS = ('plugin__meta', 'output_folder', 'owner', 'compute_resource',

@@ -370,9 +370,8 @@ def delete_plugin_instance_containers_from_remote(plg_inst_id):
     job = PluginInstanceDeleteJob(plugin_inst)
     if job.delete_all_remote_containers():
         job.complete('complete')
-    elif (plugin_inst.increment('remote_cleanup_retry_count') >
-          PluginInstance.MAX_REMOTE_CLEANUP_RETRIES):
-        job.give_up()
+    else:
+        job.count_failure()
 
 
 @shared_task

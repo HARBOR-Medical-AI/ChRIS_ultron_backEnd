@@ -954,7 +954,7 @@ class CleanupTaskTests(PluginInstanceFixture, TestCase):
 
         with (
             delete,
-            mock.patch.object(tasks.PluginInstanceDeleteJob, "give_up") as give_up,
+            mock.patch.object(tasks.PluginInstanceDeleteJob, "_give_up") as give_up,
         ):
             tasks.delete_plugin_instance_containers_from_remote(inst.pk)
             give_up.assert_not_called()
@@ -964,7 +964,7 @@ class CleanupTaskTests(PluginInstanceFixture, TestCase):
             PluginInstance.objects.filter(pk=inst.pk).update(
                 remote_cleanup_retry_count=PluginInstance.MAX_REMOTE_CLEANUP_RETRIES)
             tasks.delete_plugin_instance_containers_from_remote(inst.pk)
-            give_up.assert_called_once_with()
+            give_up.assert_called_once_with(None)
 
     def test_deleting_the_containers_skips_while_another_run_deletes_them(self):
         inst, other = self.cleaning('deletingContainers'), self.cleaning('deletingContainers')
