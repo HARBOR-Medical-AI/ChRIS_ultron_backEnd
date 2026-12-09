@@ -21,6 +21,7 @@ may not read or link (``LinkTargets``). Neither a task's soft time limit nor ``S
 is one of these: they reach the task as they are.
 """
 
+import logging
 import os
 import re
 from collections import deque
@@ -38,6 +39,8 @@ from typing import (
 )
 
 from celery.exceptions import SoftTimeLimitExceeded
+from django.db.models import BooleanField, ExpressionWrapper
+
 from core.models import (
     ChrisFolder,
     PathAccessError,
@@ -50,6 +53,7 @@ from core.storage import StorageManager, StorageObject, in_tree
 from plugininstances.enums import may_write_output
 from plugininstances.models import PluginInstance
 
+logger = logging.getLogger(__name__)
 
 #: what a failing step reports: the error code of the instance, and the message logged
 Fail = Callable[[str, str], None]
@@ -79,16 +83,17 @@ class LinkTargets:
     folder, a folder above it or a path in it, so a walk of it, now or when a link to it
     is followed, would meet the copies being made (``check``).
 
-    A path whose objects are read is also refused when its tree meets the output folder
-    of a plugin instance whose plugin may still write it: when it is in such an output
-    (``in_running_output``) or holds one (``holds_running_output``). While it runs, the
-    plugin can put a symbolic link in place of any folder of its output, which a copy
-    would follow. When output folders of plugin instances are under the path (a feed's
-    folder, or a plugin instance's), only those output folders are read, as its check
-    found them: neither the output of an instance created there later nor anything else
-    stored there, such as a file uploaded to the feed's folder, is read (``trees``). The
-    output folder of an input instance is checked the same way (``check_input``).
-    Whether a path is there (``exists``) is found once too.
+    A path whose objects are read is also refused when it is in the output folder of a
+    plugin instance whose plugin may still write it (``in_running_output``): while it
+    runs, the plugin can put a symbolic link in place of any folder of its output, which
+    a copy would follow. When output folders of plugin instances are under the path (a
+    feed's folder, or a plugin instance's), only those output folders are read, as its
+    check found them: neither the output of an instance created there later nor anything
+    else stored there, such as a file uploaded to the feed's folder, is read (``trees``).
+    Of those, the ones whose plugin may still write them are left out, with a warning,
+    and an output folder read that holds one of them is refused. The output folder of an
+    input instance is refused when it holds one (``check_input``). Whether a path is
+    there (``exists``) is found once too.
     """
 
     def __init__(self, storage: StorageManager, output: str, owner, fail: Fail):
@@ -137,31 +142,71 @@ class LinkTargets:
     def trees(self, target: str) -> Tuple[str, List[str]]:
         """
         Check ``target`` as a path whose objects are read (``check``, then the refusal of
-        an output that may still be written), and return its path with the folders whose
-        walks list its objects: the output folders of the plugin instances under it, in
-        path order, if there are any, else the path itself.
+        a path in an output that may still be written), and return its path with the
+        folders whose walks list its objects (``_outputs``).
         """
         path = self.check(target)
         trees = self._trees.get(path)
 
         if trees is None:
-            if in_running_output(path) or holds_running_output(path):
+            if in_running_output(path):
                 self._refuse(
                     target,
-                    f"Found invalid input path {target} meeting the output dir of a "
-                    f"plugin instance whose job may still be running",
+                    f"Found invalid input path {target} in the output dir of a plugin "
+                    f"instance whose job may still be running",
                 )
-            # an instance created since the check, whose job may run, is left out
-            outputs = (
-                PluginInstance.objects.filter(
-                    output_folder__path__startswith=path + "/"
-                )
-                .exclude(may_write_output())
-                .order_by("output_folder__path")
-                .values_list("output_folder__path", flat=True)
-            )
-            trees = self._trees[path] = list(outputs) or [path]
+            trees = self._trees[path] = self._outputs(target, path)
         return path, trees
+
+    def _outputs(self, target: str, path: str) -> List[str]:
+        """
+        The folders whose walks list the objects of ``path``, the checked path of
+        ``target``: the output folders of the plugin instances under it whose plugins no
+        longer write them, in path order, when any plugin instance has its output folder
+        there (none, when every one of them may still be written), else the path itself.
+        The output folders left out are logged as a warning, and one in an output folder
+        that is read is refused.
+        """
+        outputs = (
+            PluginInstance.objects.filter(output_folder__path__startswith=path + "/")
+            .annotate(
+                running=ExpressionWrapper(
+                    may_write_output(), output_field=BooleanField()
+                )
+            )
+            .order_by("output_folder__path")
+            .values_list("output_folder__path", "running")
+        )
+        ended: List[str] = []
+        running: List[str] = []
+        for folder, writes in outputs:
+            (running if writes else ended).append(folder)
+
+        if not ended and not running:
+            return [path]
+
+        read = set(ended)
+        for folder in running:
+            above = folder.rpartition("/")[0]
+            while above and above not in read:
+                above = above.rpartition("/")[0]
+            if above:
+                self._refuse(
+                    target,
+                    f"Found invalid input path {target} whose output dir {above} holds "
+                    f"the output dir of a plugin instance whose job may still be running",
+                )
+        if running:
+            shown = ", ".join(running[:5])
+            more = f" and {len(running) - 5} more" if len(running) > 5 else ""
+            logger.warning(
+                "Reading %s without the output dirs of plugin instances whose job may "
+                "still be running: %s%s",
+                target,
+                shown,
+                more,
+            )
+        return ended
 
     def check_input(self, path: str) -> None:
         """

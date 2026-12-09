@@ -238,10 +238,11 @@ Python tools are dev dependencies for `just lint`. `[tool.mypy]` in `pyproject.t
   their paths (`plugininstances/services/assembly.py`). `TopologicalMerge` walks each input's output and the paths its
   link files lead to (`InputWalker`). `LinkTargets` checks each distinct path once and
   refuses (CODE17) one the owner may not access or whose tree meets the output; one whose
-  objects are read, and each input's output, is also refused when it meets the output of
-  an instance whose job may still run (`plugininstances.enums.may_write_output`, which
-  `path_in_use` shares), and a linked feed or instance folder is read only within the
-  output folders found when that path was checked. `OutputAssembly` copies a chunk at a
+  objects are read is also refused when it is in the output of an instance whose job may
+  still run (`plugininstances.enums.may_write_output`, which `path_in_use` shares), and
+  so is an input's output that holds one. A linked feed or instance folder is read only
+  within the output folders found when that path was checked, less those whose job may
+  still run (left out, with a warning). `OutputAssembly` copies a chunk at a
   time (`StorageManager.copy_objs`) and writes link files
   (`core.registration.LinkFileRegistrar`); both are registered with the plugin's own
   files. The 'unextpath' parameters' copies and links go through `OutputAssembly` too.

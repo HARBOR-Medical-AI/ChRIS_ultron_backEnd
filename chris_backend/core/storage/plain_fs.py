@@ -83,8 +83,7 @@ class FilesystemManager(StorageManager):
         # the folders found to have no symbolic link at them or above, each checked once
         # in the life of the manager (a job's, a request's): a plugin writes links in its
         # own output only, which its registration reads once the plugin has ended, and
-        # an assembly refuses the paths that meet an output whose plugin may still be
-        # running (LinkTargets)
+        # an assembly reads no output whose plugin may still be running (LinkTargets)
         self.__unlinked_folders: Set[str] = set()
 
     def create_container(self) -> None:

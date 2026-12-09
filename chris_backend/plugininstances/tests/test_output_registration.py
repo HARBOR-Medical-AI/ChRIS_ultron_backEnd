@@ -802,14 +802,17 @@ class InputPathTests(OutputRegistrationFixture, TestCase):
                 with self.subTest(path=path):
                     self.refused(step, "pointing to the output dir")
 
-    def test_a_path_whose_tree_meets_the_output_of_a_running_job_is_not_read(self):
+    def test_the_output_of_a_running_job_is_not_read(self):
         running = self.instance("started")
         theirs = running.get_output_path()
         self.storage.upload_obj(f"{theirs}/x.txt", b"x")
         inside = self.folder(f"{theirs}/sub")
+        feed = "/".join(theirs.split("/")[:4])
+        logging.disable(logging.INFO)  # setUp disables WARNING and below
 
         # active, or cancelled while its job may still run (its cleanup waits for it):
-        # its output folder, a folder in it and its feed's folder, above it
+        # its output folder and a folder in it are refused, and its feed's folder, above
+        # it, is read without it
         for status, cleanup in (
             ("created", "notStarted"),
             ("started", "notStarted"),
@@ -819,9 +822,17 @@ class InputPathTests(OutputRegistrationFixture, TestCase):
             PluginInstance.objects.filter(pk=running.pk).update(
                 status=status, remote_cleanup_status=cleanup
             )
-            for path in (theirs, inside, "/".join(theirs.split("/")[:4])):
+            for path in (theirs, inside):
                 with self.subTest(status=status, path=path):
                     self.refused(self.copies(path), "whose job may still be running")
+            with (
+                self.subTest(status=status, path=feed),
+                self.assertLogs("plugininstances.services", "WARNING") as logs,
+            ):
+                assemble(self.job(), self.copies(feed))
+                self.assertIn(f"Reading {feed} without the output dirs", logs.output[0])
+                self.assertIn(theirs, logs.output[0])
+                self.assertFalse(self.rows().exists())
 
         # a link file to it reads nothing: it is written
         assemble(self.job(), self.links(theirs))
@@ -887,6 +898,38 @@ class InputPathTests(OutputRegistrationFixture, TestCase):
                 for inst, name in ((theirs, "x.txt"), (child, "y.txt"))
             ),
         )
+
+    def test_an_instance_folder_is_read_without_the_outputs_of_its_running_children(
+        self,
+    ):
+        theirs = self.instance("finishedSuccessfully")
+        child = self.instance("started", previous=theirs)
+        for inst, name in ((theirs, "x.txt"), (child, "y.txt")):
+            self.storage.upload_obj(f"{inst.get_output_path()}/{name}", b"1")
+        folder = os.path.dirname(theirs.get_output_path())
+        logging.disable(logging.INFO)  # setUp disables WARNING and below
+
+        with self.assertLogs("plugininstances.services", "WARNING") as logs:
+            assemble(self.job(), self.copies(folder))
+
+        self.assertIn(child.get_output_path(), logs.output[0])
+        relative = theirs.get_output_path()[len(folder) + 1 :]
+        self.assertEqual(
+            list(self.rows().values_list("fname", flat=True)),
+            [f"{self.output}/{folder.replace('/', '_')}/{relative}/x.txt"],
+        )
+
+    def test_an_output_that_holds_the_output_of_a_running_job_is_refused(self):
+        theirs = self.instance("finishedSuccessfully")
+        running = self.instance("started")
+        # moved there before a move of a running output was refused
+        moved = ChrisFolder.objects.create(
+            path=f"{theirs.get_output_path()}/moved/data", owner=self.user
+        )
+        PluginInstance.objects.filter(pk=running.pk).update(output_folder=moved)
+        feed = "/".join(theirs.get_output_path().split("/")[:4])
+
+        self.refused(self.copies(feed), "holds the output dir of a plugin instance")
 
     def test_the_path_of_a_file_is_copied_into_a_folder_named_after_its_own(self):
         uploads = self.folder("home/foo/uploads/in")
