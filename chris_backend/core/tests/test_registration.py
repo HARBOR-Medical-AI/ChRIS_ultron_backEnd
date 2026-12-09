@@ -265,6 +265,12 @@ class FileRegistrarTests(RegistrationFixture):
         self.assertIn(paths[1], selects[0])
         self.assertNotIn(paths[0], selects[0])
         self.assertNotIn(paths[3], selects[0])
+        # one insert, which leaves out the row known to be there and meets no conflict
+        inserts = statements(queries, 'INSERT INTO "core_chrisfile"')
+        self.assertEqual(len(inserts), 1)
+        self.assertNotIn(paths[0], inserts[0])
+        self.assertIn(paths[3], inserts[0])
+        self.assertNotIn("ON CONFLICT", inserts[0])
         self.assertEqual(
             sorted(
                 ChrisFile.objects.filter(fname__in=paths).values_list(

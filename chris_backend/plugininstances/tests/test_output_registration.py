@@ -1736,6 +1736,7 @@ class MergeRunAgainTests(MergeFixture, TestCase):
                 "registered",
                 wraps=registration.FileRegistrar.registered,
             ) as asked,
+            CaptureQueriesContext(connection) as queries,
         ):
             job = self.register()  # the task redelivered
 
@@ -1745,8 +1746,16 @@ class MergeRunAgainTests(MergeFixture, TestCase):
         # the copies whose rows the first run inserted are not made again: those of the
         # chunk whose rows it did not insert are
         self.assertEqual(len(copied), 800)
-        # which rows there are is asked once a chunk, not again by its batch of rows
+        # which rows there are is asked once a chunk, not again by its batch of rows,
+        # and no batch inserts a row that is there (then inserted again past conflicts)
         self.assertEqual(asked.call_count, 3)
+        inserts = [
+            query["sql"]
+            for query in queries
+            if query["sql"].startswith('INSERT INTO "core_chrisfile"')
+        ]
+        self.assertTrue(inserts)
+        self.assertEqual(sum("ON CONFLICT" in sql for sql in inserts), 0)
 
     def test_an_overtaken_merge_copies_no_more_and_writes_no_more_rows(self):
         job = self.job()

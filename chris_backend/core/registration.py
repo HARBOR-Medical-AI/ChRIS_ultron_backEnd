@@ -188,8 +188,8 @@ class FileRegistrar:
     ``should_stop`` is asked before each batch, which raises ``Stopped`` instead when it
     answers true, so the registration writes nothing more. With ``resume`` each batch
     leaves out the files that have a row already, which an earlier registration of the
-    tree that did not finish inserted: a query finds those of the files whose caller
-    did not say whether they have one (``add``).
+    tree that did not finish inserted. Only the files whose caller did not say whether
+    they have a row (``add``'s ``row``) are asked about, in one query a batch.
 
     ``files`` and ``bytes`` count the files of the batches written, registered by this
     registration or an earlier one.
@@ -204,7 +204,7 @@ class FileRegistrar:
         self.files = self.bytes = 0
         self._batch: list = []
 
-    def add(self, path: str, size: int, row: Optional[bool] = None) -> None:
+    def add(self, path: str, size: int, *, row: Optional[bool] = None) -> None:
         """
         Register the file at ``path`` of ``size`` bytes, with the batch it fills. ``row``
         is whether the file has a row already, when the caller knows.

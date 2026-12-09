@@ -219,7 +219,7 @@ class SwiftManagerListingTests(SimpleTestCase):
                 for conn in connections
             )
         )
-        main.get_auth.assert_not_called()
+        main.head_account.assert_not_called()
 
     def test_the_manager_gets_a_token_for_the_copies_when_it_has_none(self):
         connections = self.connections()
@@ -239,6 +239,19 @@ class SwiftManagerListingTests(SimpleTestCase):
             connections[0].params,
             {"preauthurl": "http://swift/v1/AUTH_x", "preauthtoken": "token"},
         )
+
+    def test_the_copies_fail_with_no_connection_made_when_swift_gives_no_token(self):
+        connections = self.connections()
+        main = self.manager._conn
+        main.url = main.token = None
+        down = ClientException("auth down", http_status=503)
+        main.head_account.side_effect = down
+
+        with self.assertRaises(ClientException) as raised:
+            self.manager.copy_objs([("a/1", "b/1")])
+
+        self.assertIs(raised.exception, down)
+        self.assertEqual(connections, [])
 
     def test_a_token_swift_does_not_give_at_first_is_asked_for_again(self):
         self.manager._conn = Connection(
