@@ -182,14 +182,15 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
         if not self._count_failure():
             self.run()
 
-    def complete(self, final):
+    def complete(self, final, job_active=None):
         """
         End the remote cleanup with ``final`` ('complete' or 'failed'), from either of its
         running phases, after what comes with it, which is safe to do twice and so goes
         first (a task killed in the middle leaves the cleanup running, for the periodic task
         to end): delete the output of a cancelled instance whose remote job is no longer
-        running, and grant the feed's sharing permissions on the instance's output folder.
-        Returns whether this call ended it.
+        running (``job_active``, when the caller asked the remote already), and grant the
+        feed's sharing permissions on the instance's output folder. Returns whether this
+        call ended it.
         """
         running = ['deletingData', 'deletingContainers']
         job_id = self.str_job_id
@@ -198,7 +199,9 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
         if not instance.filter(remote_cleanup_status__in=running).exists():
             return False
 
-        if instance.filter(status='cancelled').exists() and not self._plugin_job_active():
+        if instance.filter(status="cancelled").exists() and not (
+            self._plugin_job_active() if job_active is None else job_active
+        ):
             self._cleanup_plugin_instance_output_dir()
 
         logger.info(f"Setting output folder's permissions for job {job_id} ...")
@@ -243,17 +246,63 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
 
     def _count_failure(self):
         """
-        Count a failure of the remote cleanup and, past the max retries, mark it as failed.
-        Returns whether it failed.
+        Count a failure of the remote cleanup and, past the max retries, give it up
+        (``give_up``). Returns whether it failed.
         """
         retries = self.c_plugin_inst.increment('remote_cleanup_retry_count')
 
         if retries <= PluginInstance.MAX_REMOTE_CLEANUP_RETRIES:
             return False
+        return self.give_up()
 
-        logger.error(f'Delete job for plugin instance {self.c_plugin_inst.id} '
-                     f'exceeded max retries, marking cleanup as failed')
-        self.complete('failed')
+    def give_up(self):
+        """
+        End the remote cleanup as failed, its retries used up, unless the instance was
+        cancelled and the remote does not say that its plugin job has ended
+        (``_plugin_job_active``: the remote does not answer, or says that the job has not
+        started or is running). That job may still write the instance's output, which
+        only a cleanup that has not ended keeps from being read or moved
+        (``plugininstances.enums.may_write_output``), so the cleanup goes on, checked
+        again by the periodic task, for MAX_REMOTE_CLEANUP_WAIT_RETRIES more failures
+        (about four hours), and then fails anyway, logged as an ERROR. Returns whether it
+        failed.
+        """
+        inst = self.c_plugin_inst
+        retries = inst.remote_cleanup_retry_count
+        job_id = self.str_job_id
+        cancelled = PluginInstance.objects.filter(
+            pk=inst.pk, status="cancelled"
+        ).exists()
+        job_active = cancelled and self._plugin_job_active()
+        limit = (
+            PluginInstance.MAX_REMOTE_CLEANUP_RETRIES
+            + PluginInstance.MAX_REMOTE_CLEANUP_WAIT_RETRIES
+        )
+
+        if job_active and retries <= limit:
+            log = (
+                logger.warning
+                if retries == PluginInstance.MAX_REMOTE_CLEANUP_RETRIES + 1
+                else logger.info
+            )
+            log(
+                f"Remote cleanup of job {job_id} goes on after {retries} failures: the "
+                f"remote does not say that the job has ended"
+            )
+            return False
+
+        if job_active:
+            logger.error(
+                f"Remote cleanup of job {job_id} gives up after {retries} failures "
+                f"although the remote does not say that the job has ended: its output is "
+                f"no longer kept from being read or moved"
+            )
+        else:
+            logger.error(
+                f"Delete job for plugin instance {inst.id} exceeded max retries, "
+                f"marking cleanup as failed"
+            )
+        self.complete("failed", job_active=job_active)
         return True
 
     def _cleanup_plugin_instance_output_dir(self):

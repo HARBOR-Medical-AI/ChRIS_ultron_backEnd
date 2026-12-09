@@ -633,12 +633,13 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
             serializer.validate_upload_path(path)
 
         # active, or cancelled while its remote job may still run; then ended: cancelled
-        # with no remote job or its cleanup done, or finished whatever its cleanup
+        # with no remote job or its cleanup ended (the remote said that the job had, or the
+        # cleanup gave up waiting), or finished whatever its cleanup
         for status, cleanup, in_use in (
             ("created", "notStarted", True),
             ("cancelled", "deletingData", True),
             ("cancelled", "deletingContainers", True),
-            ("cancelled", "failed", True),
+            ("cancelled", "failed", False),
             ("cancelled", "notStarted", False),
             ("cancelled", "complete", False),
             ("finishedSuccessfully", "deletingData", False),
@@ -814,7 +815,6 @@ class InputPathTests(OutputRegistrationFixture, TestCase):
             ("started", "notStarted"),
             ("cancelled", "deletingData"),
             ("cancelled", "deletingContainers"),
-            ("cancelled", "failed"),
         ):
             PluginInstance.objects.filter(pk=running.pk).update(
                 status=status, remote_cleanup_status=cleanup
@@ -930,8 +930,10 @@ class RunningOutputMoveTests(OutputRegistrationFixture, TestCase):
                 self.assertFalse(serializer.is_valid())
                 self.assertIn("may still be running", str(serializer.errors))
 
+        # cancelled, its cleanup failed: the remote said that its job had ended, or the
+        # cleanup gave up waiting for that, and it no longer holds any move back
         PluginInstance.objects.filter(pk=self.inst.pk).update(
-            status="finishedSuccessfully"
+            status="cancelled", remote_cleanup_status="failed"
         )
         feed.move("home/foo/elsewhere")
         self.assertTrue(

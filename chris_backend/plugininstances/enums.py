@@ -42,10 +42,12 @@ ARM_REMOTE_CLEANUP = {'remote_cleanup_status': 'deletingData',
 # the remote cleanup statuses of a cancelled instance whose remote job may still be
 # running. A cancel does not stop the job, and pfcon refuses the cleanup's data delete
 # while it runs, but not on 'filesystem' storage, where the cleanup may already be
-# deleting containers; 'failed': the cleanup gave up, whatever the job does. A job that
-# pfcon starts once the cleanup has ended is counted again only when the cleanup is
-# armed again (``PluginInstanceJob.submitted``).
-RUNNING_JOB_CLEANUP_STATUSES = ["deletingData", "deletingContainers", "failed"]
+# deleting containers. A cleanup fails only once the remote says that the job has ended,
+# or after about four hours of failures while it does not (PluginInstanceDeleteJob.
+# give_up): a failed one no longer counts. A job that pfcon starts once the cleanup has
+# ended is counted again only when the cleanup is armed again
+# (``PluginInstanceJob.submitted``).
+RUNNING_JOB_CLEANUP_STATUSES = ["deletingData", "deletingContainers"]
 
 
 def may_write_output(prefix: str = "") -> Q:

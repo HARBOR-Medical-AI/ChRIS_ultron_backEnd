@@ -945,21 +945,26 @@ class CleanupTaskTests(PluginInstanceFixture, TestCase):
             # its work done again, as when a run is stopped after it: no error either
             job_class(inst)._cleanup_plugin_instance_output_dir()
 
-    def test_deleting_the_containers_counts_its_failures_and_fails_past_the_retries(self):
+    def test_deleting_the_containers_counts_its_failures_and_gives_up_past_the_retries(
+        self,
+    ):
         inst = self.cleaning('deletingContainers')
         delete = mock.patch.object(tasks.PluginInstanceDeleteJob,
                                    'delete_all_remote_containers', return_value=False)
 
-        with delete, mock.patch.object(tasks.PluginInstanceDeleteJob, 'complete') as complete:
+        with (
+            delete,
+            mock.patch.object(tasks.PluginInstanceDeleteJob, "give_up") as give_up,
+        ):
             tasks.delete_plugin_instance_containers_from_remote(inst.pk)
-            complete.assert_not_called()
+            give_up.assert_not_called()
             self.assertEqual(PluginInstance.objects.get(pk=inst.pk)
                              .remote_cleanup_retry_count, 1)
 
             PluginInstance.objects.filter(pk=inst.pk).update(
                 remote_cleanup_retry_count=PluginInstance.MAX_REMOTE_CLEANUP_RETRIES)
             tasks.delete_plugin_instance_containers_from_remote(inst.pk)
-            complete.assert_called_once_with('failed')
+            give_up.assert_called_once_with()
 
     def test_deleting_the_containers_skips_while_another_run_deletes_them(self):
         inst, other = self.cleaning('deletingContainers'), self.cleaning('deletingContainers')

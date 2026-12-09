@@ -636,6 +636,62 @@ class PluginInstanceDeleteJobTests(TestCase):
         delete_job._count_failure()
 
         delete_job._cleanup_plugin_instance_output_dir.assert_called_once()
+        delete_job._get_status.assert_called_once()  # asked once whether the job runs
+        pl_inst.refresh_from_db()
+        self.assertEqual(pl_inst.remote_cleanup_status, "failed")
+
+    def test_a_cancelled_jobs_cleanup_goes_on_while_the_remote_does_not_say_it_ended(
+        self,
+    ):
+        user = User.objects.get(username=self.username)
+        plugin = Plugin.objects.get(meta__name=self.plugin_fs_name)
+        (pl_inst, tf) = PluginInstance.objects.get_or_create(
+            plugin=plugin,
+            owner=user,
+            status="cancelled",
+            compute_resource=plugin.compute_resources.all()[0],
+        )
+        pl_inst.remote_cleanup_status = "deletingData"
+        pl_inst.remote_cleanup_retry_count = PluginInstance.MAX_REMOTE_CLEANUP_RETRIES
+        pl_inst.save(
+            update_fields=["remote_cleanup_status", "remote_cleanup_retry_count"]
+        )
+        delete_job = deletejobs.PluginInstanceDeleteJob(pl_inst)
+        delete_job._cleanup_plugin_instance_output_dir = mock.Mock()
+        delete_job._grant_feed_permissions = mock.Mock()
+
+        # the remote does not answer, or says that the job has not started or runs
+        for answer in (
+            PfconRequestException("pfcon down"),
+            {"compute": {"status": "notStarted"}},
+            {"compute": {"status": "started"}},
+        ):
+            delete_job._get_status = mock.Mock(side_effect=[answer])
+            with self.subTest(answer=answer):
+                self.assertFalse(delete_job._count_failure())
+                pl_inst.refresh_from_db()
+                self.assertEqual(pl_inst.remote_cleanup_status, "deletingData")
+
+        # about four hours later it fails anyway, and leaves the output to the job
+        limit = (
+            PluginInstance.MAX_REMOTE_CLEANUP_RETRIES
+            + PluginInstance.MAX_REMOTE_CLEANUP_WAIT_RETRIES
+        )
+        PluginInstance.objects.filter(pk=pl_inst.pk).update(
+            remote_cleanup_retry_count=limit
+        )
+        delete_job._get_status = mock.Mock(
+            side_effect=PfconRequestException("pfcon down")
+        )
+
+        with self.assertLogs("plugininstances.services.deletejobs", "ERROR") as logs:
+            self.assertTrue(delete_job._count_failure())
+
+        self.assertIn("no longer kept from being read or moved", logs.output[0])
+        pl_inst.refresh_from_db()
+        self.assertEqual(pl_inst.remote_cleanup_status, "failed")
+        delete_job._get_status.assert_called_once()
+        delete_job._cleanup_plugin_instance_output_dir.assert_not_called()
 
     def test_grant_feed_permissions(self):
         user = User.objects.get(username=self.username)
