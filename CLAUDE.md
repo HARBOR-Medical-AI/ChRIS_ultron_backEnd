@@ -240,9 +240,10 @@ Python tools are dev dependencies for `just lint`. `[tool.mypy]` in `pyproject.t
   refuses (CODE17) one the owner may not access or whose tree meets the output; one whose
   objects are read is also refused when it is in the output of an instance whose job may
   still run (`plugininstances.enums.may_write_output`, which `path_in_use` shares), and
-  so is an input's output that holds one. A linked feed or instance folder is read only
-  within the output folders found when that path was checked, less those whose job may
-  still run (left out, with a warning). `OutputAssembly` copies a chunk at a
+  so is an input's output that holds one. A path in a feed's folder, but not in an
+  output, is read only within the output folders found when it was checked, without
+  those whose job may still run (left out with what they hold, and a warning); any other
+  path is read whole. `OutputAssembly` copies a chunk at a
   time (`StorageManager.copy_objs`) and writes link files
   (`core.registration.LinkFileRegistrar`); both are registered with the plugin's own
   files. The 'unextpath' parameters' copies and links go through `OutputAssembly` too.

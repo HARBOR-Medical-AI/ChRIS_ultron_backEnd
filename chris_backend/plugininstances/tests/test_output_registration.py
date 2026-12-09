@@ -764,6 +764,15 @@ class InputZipTests(OutputRegistrationFixture, TestCase):
             ["a.txt", "home/foo/uploads/in_old/z.txt", "o.chrislink"],
         )
 
+    def test_a_path_that_names_a_file_is_zipped_at_its_name(self):
+        self.storage.upload_obj("home/foo/uploads/in/a.txt", b"x")
+
+        archive = zipfile.ZipFile(
+            self.job().create_zip_file(["home/foo/uploads/in/a.txt"])
+        )
+
+        self.assertEqual(archive.namelist(), ["a.txt"])
+
 
 class InputPathTests(OutputRegistrationFixture, TestCase):
     """
@@ -849,7 +858,11 @@ class InputPathTests(OutputRegistrationFixture, TestCase):
                 self.assertLogs("plugininstances.services", "WARNING") as logs,
             ):
                 assemble(self.job(), self.copies(feed))
-                self.assertIn(f"Reading {feed} without the output dirs", logs.output[0])
+                self.assertIn(
+                    f"Reading {feed} for the output dir {self.output} without the "
+                    f"output dirs",
+                    logs.output[0],
+                )
                 self.assertIn(theirs, logs.output[0])
                 self.assertFalse(self.rows().exists())
 
@@ -964,6 +977,125 @@ class InputPathTests(OutputRegistrationFixture, TestCase):
         self.assertEqual(
             list(self.rows().values_list("fname", flat=True)),
             [f"{self.output}/home_foo_uploads_in/a.txt"],
+        )
+
+    def test_a_folder_a_feeds_folder_was_moved_into_is_read_whole(self):
+        theirs = self.instance("finishedSuccessfully")
+        output = theirs.get_output_path()
+        self.storage.upload_obj(f"{output}/x.txt", b"x")
+        feed = "/".join(output.split("/")[:4])
+        proj = self.folder("home/foo/uploads/proj")
+        self.storage.upload_obj(f"{proj}/notes.txt", b"n")
+        ChrisFolder.objects.get(path=feed).move(f"{proj}/feed")
+
+        assemble(self.job(), self.copies(proj))
+
+        prefix = f"{self.output}/{proj.replace('/', '_')}"
+        self.assertEqual(
+            sorted(self.rows().values_list("fname", flat=True)),
+            sorted(
+                [
+                    f"{prefix}/feed/{output[len(feed) + 1 :]}/x.txt",
+                    f"{prefix}/notes.txt",
+                ]
+            ),
+        )
+
+    def test_a_folder_made_in_a_feeds_folder_where_an_output_may_come_is_not_read(self):
+        theirs = self.instance("finishedSuccessfully")
+        folder = self.folder(f"{os.path.dirname(theirs.get_output_path())}/later_999")
+        self.storage.upload_obj(f"{folder}/z.txt", b"z")
+
+        assemble(self.job(), self.copies(folder))
+
+        self.assertFalse(self.rows().exists())
+
+    def test_an_output_that_holds_the_output_of_a_running_job_is_refused_when_linked(
+        self,
+    ):
+        theirs = self.instance("finishedSuccessfully")
+        self.storage.upload_obj(f"{theirs.get_output_path()}/x.txt", b"x")
+        running = self.instance("started")
+        # moved there before moving a running output was refused
+        moved = ChrisFolder.objects.create(
+            path=f"{theirs.get_output_path()}/moved/data", owner=self.user
+        )
+        PluginInstance.objects.filter(pk=running.pk).update(output_folder=moved)
+
+        # the output itself, read whole, and its instance's folder, read within outputs
+        for path in (
+            theirs.get_output_path(),
+            os.path.dirname(theirs.get_output_path()),
+        ):
+            with self.subTest(path=path):
+                self.refused(self.copies(path), "whose job may still be running")
+
+    def test_an_output_in_the_output_of_a_running_job_is_left_out_with_it(self):
+        running = self.instance("started")
+        theirs = self.instance("finishedSuccessfully")
+        moved = ChrisFolder.objects.create(
+            path=f"{running.get_output_path()}/moved/data", owner=self.user
+        )
+        PluginInstance.objects.filter(pk=theirs.pk).update(output_folder=moved)
+        self.storage.upload_obj(f"{moved.path}/x.txt", b"x")
+        feed = "/".join(running.get_output_path().split("/")[:4])
+        logging.disable(logging.INFO)  # setUp disables WARNING and below
+
+        with self.assertLogs("plugininstances.services", "WARNING") as logs:
+            assemble(self.job(), self.copies(feed))
+
+        self.assertIn(running.get_output_path(), logs.output[0])
+        self.assertFalse(self.rows().exists())
+
+    def test_the_warning_names_five_running_outputs_and_counts_the_others(self):
+        theirs = self.instance("finishedSuccessfully")
+        children = [self.instance("started", previous=theirs) for _ in range(7)]
+        folder = os.path.dirname(theirs.get_output_path())
+        logging.disable(logging.INFO)  # setUp disables WARNING and below
+
+        with self.assertLogs("plugininstances.services", "WARNING") as logs:
+            assemble(self.job(), self.copies(folder))
+
+        self.assertEqual(len(logs.output), 1)
+        self.assertTrue(logs.output[0].endswith(" and 2 more"))
+        self.assertEqual(
+            sum(child.get_output_path() in logs.output[0] for child in children), 5
+        )
+
+    def test_an_output_whose_path_only_starts_like_the_folders_is_not_under_it(self):
+        theirs = self.instance("finishedSuccessfully")
+        self.storage.upload_obj(f"{theirs.get_output_path()}/x.txt", b"x")
+        folder = os.path.dirname(theirs.get_output_path())
+        running = self.instance("started")
+        PluginInstance.objects.filter(pk=running.pk).update(
+            output_folder=ChrisFolder.objects.create(
+                path=f"{folder}_old/data", owner=self.user
+            )
+        )
+        logging.disable(logging.INFO)  # setUp disables WARNING and below
+
+        with self.assertNoLogs("plugininstances.services", "WARNING"):
+            assemble(self.job(), self.copies(folder))
+
+        self.assertEqual(
+            list(self.rows().values_list("fname", flat=True)),
+            [f"{self.output}/{folder.replace('/', '_')}/data/x.txt"],
+        )
+
+    def test_the_output_of_a_cancelled_job_whose_cleanup_failed_is_read(self):
+        theirs = self.instance("cancelled")
+        PluginInstance.objects.filter(pk=theirs.pk).update(
+            remote_cleanup_status="failed"
+        )
+        self.storage.upload_obj(f"{theirs.get_output_path()}/x.txt", b"x")
+        feed = "/".join(theirs.get_output_path().split("/")[:4])
+
+        assemble(self.job(), self.copies(feed))
+
+        relative = theirs.get_output_path()[len(feed) + 1 :]
+        self.assertEqual(
+            list(self.rows().values_list("fname", flat=True)),
+            [f"{self.output}/{feed.replace('/', '_')}/{relative}/x.txt"],
         )
 
 
@@ -1324,7 +1456,10 @@ class MergeTests(MergeFixture, TestCase):
         first = self.parent(["a.txt"])
         old = first.get_output_path() + "_old"
         self.storage.upload_obj(f"{old}/z.txt", b"z")
-        ChrisFolder.objects.get_or_create(path=old, defaults={"owner": self.user})
+        # the output folder of another instance, which is read whole
+        PluginInstance.objects.filter(
+            pk=self.instance("finishedSuccessfully").pk
+        ).update(output_folder=ChrisFolder.objects.create(path=old, owner=self.user))
         self.link(first, "old", old)
         self.merge([first], group=False)
 
@@ -1334,6 +1469,24 @@ class MergeTests(MergeFixture, TestCase):
             sorted(path for path in self.merged() if not path.endswith(".chrislink")),
             ["a.txt", f"{old}/z.txt"],
         )
+
+    def test_a_link_to_a_feed_whose_outputs_all_may_run_adds_nothing_from_it(self):
+        first = self.parent(["a.txt"])
+        running = self.instance("started")
+        self.storage.upload_obj(f"{running.get_output_path()}/x.txt", b"x")
+        self.link(first, "f", "/".join(running.get_output_path().split("/")[:4]))
+        self.merge([first], group=False)
+        logging.disable(logging.INFO)  # setUp disables WARNING and below
+
+        with self.assertLogs("plugininstances.services", "WARNING") as logs:
+            self.register()
+
+        self.assertIn(running.get_output_path(), logs.output[0])
+        self.assertEqual(
+            sorted(path for path in self.merged() if not path.endswith(".chrislink")),
+            ["a.txt"],
+        )
+        self.assertEqual(self.status()[0], "finishedSuccessfully")
 
     def test_a_missing_input_fails_the_merge_with_code05_before_any_copy(self):
         first = self.parent(["a.txt"])

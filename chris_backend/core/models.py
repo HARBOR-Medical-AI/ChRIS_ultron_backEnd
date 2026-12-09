@@ -625,6 +625,15 @@ def path_in_use(path):
     )
 
 
+def in_output(path):
+    """
+    Whether ``path`` is the output folder of a plugin instance, or a path in it.
+    """
+    return ChrisFolder.objects.filter(
+        plugin_inst__isnull=False, path__in=_path_and_above(path)
+    ).exists()
+
+
 def in_running_output(path):
     """
     Whether ``path`` is the output folder of a plugin instance whose plugin may still

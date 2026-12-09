@@ -45,6 +45,7 @@ from core.models import (
     ChrisFolder,
     PathAccessError,
     holds_running_output,
+    in_output,
     in_running_output,
     validate_path_access,
 )
@@ -57,6 +58,27 @@ logger = logging.getLogger(__name__)
 
 #: what a failing step reports: the error code of the instance, and the message logged
 Fail = Callable[[str, str], None]
+
+#: a feed's folder and what is in it, where its plugin instances have their output
+#: folders (``PluginInstance._save_output_folder``)
+FEED_FOLDER = re.compile(r"home/[^/]+/feeds/feed_[0-9]+(/|$)")
+
+
+def _in_feed_folder(path: str) -> bool:
+    """
+    Whether ``path`` is a feed's folder or a path in it (``FEED_FOLDER``).
+    """
+    return FEED_FOLDER.match(path) is not None
+
+
+def _held_by(path: str, folders: Set[str]) -> Optional[str]:
+    """
+    The folder of ``folders`` above ``path``, if there is one.
+    """
+    above = path.rpartition("/")[0]
+    while above and above not in folders:
+        above = above.rpartition("/")[0]
+    return above or None
 
 
 class InputObject(NamedTuple):
@@ -86,14 +108,16 @@ class LinkTargets:
     A path whose objects are read is also refused when it is in the output folder of a
     plugin instance whose plugin may still write it (``in_running_output``): while it
     runs, the plugin can put a symbolic link in place of any folder of its output, which
-    a copy would follow. When output folders of plugin instances are under the path (a
-    feed's folder, or a plugin instance's), only those output folders are read, as its
-    check found them: neither the output of an instance created there later nor anything
-    else stored there, such as a file uploaded to the feed's folder, is read (``trees``).
-    Of those, the ones whose plugin may still write them are left out, with a warning,
-    and an output folder read that holds one of them is refused. The output folder of an
-    input instance is refused when it holds one (``check_input``). Whether a path is
-    there (``exists``) is found once too.
+    a copy would follow. Plugin instances created later have their output folders in a
+    feed's folder (``home/<user>/feeds/feed_<id>``), so a path in one is read only within
+    the output folders under it that its check found (``trees``). Of those, the ones
+    whose plugin may still write them are left out, with what they hold and a warning,
+    and the path is refused when an output folder it would read holds one of them. Any
+    other path, such as an output folder or a folder a feed's folder was moved into, is
+    read whole, and refused when it holds the output folder of a plugin instance whose
+    plugin may still write it (``holds_running_output``), as is the output folder of an
+    input instance (``check_input``). Whether a path is there (``exists``) is found once
+    too.
     """
 
     def __init__(self, storage: StorageManager, output: str, owner, fail: Fail):
@@ -143,7 +167,7 @@ class LinkTargets:
         """
         Check ``target`` as a path whose objects are read (``check``, then the refusal of
         a path in an output that may still be written), and return its path with the
-        folders whose walks list its objects (``_outputs``).
+        folders whose walks list its objects (``_read_trees``).
         """
         path = self.check(target)
         trees = self._trees.get(path)
@@ -155,17 +179,34 @@ class LinkTargets:
                     f"Found invalid input path {target} in the output dir of a plugin "
                     f"instance whose job may still be running",
                 )
-            trees = self._trees[path] = self._outputs(target, path)
+            trees = self._trees[path] = self._read_trees(target, path)
         return path, trees
+
+    def _read_trees(self, target: str, path: str) -> List[str]:
+        """
+        The folders whose walks list the objects of ``path``, the checked path of
+        ``target``: the output folders found under a path in a feed's folder, unless the
+        path is in an output folder (``_outputs``), else the path itself, once its tree
+        is known to hold no output that may still be written. No path above feeds'
+        folders gets here: the access rule refuses ``home``, a user's home folder and its
+        ``feeds`` folder.
+        """
+        if _in_feed_folder(path) and not in_output(path):
+            return self._outputs(target, path)
+        if holds_running_output(path):
+            self._refuse(
+                target,
+                f"Found invalid input path {target} holding the output dir of a plugin "
+                f"instance whose job may still be running",
+            )
+        return [path]
 
     def _outputs(self, target: str, path: str) -> List[str]:
         """
-        The folders whose walks list the objects of ``path``, the checked path of
-        ``target``: the output folders of the plugin instances under it whose plugins no
-        longer write them, in path order, when any plugin instance has its output folder
-        there (none, when every one of them may still be written), else the path itself.
-        The output folders left out are logged as a warning, and one in an output folder
-        that is read is refused.
+        The output folders under ``path``, the checked path of ``target``, in path order,
+        but for those whose plugins may still write them and what they hold, which are
+        left out with a warning. ``target`` is refused, with CODE17, when an output folder
+        left in holds one of those.
         """
         outputs = (
             PluginInstance.objects.filter(output_folder__path__startswith=path + "/")
@@ -182,15 +223,12 @@ class LinkTargets:
         for folder, writes in outputs:
             (running if writes else ended).append(folder)
 
-        if not ended and not running:
-            return [path]
-
-        read = set(ended)
+        held = set(running)
+        read = [folder for folder in ended if _held_by(folder, held) is None]
+        kept = set(read)
         for folder in running:
-            above = folder.rpartition("/")[0]
-            while above and above not in read:
-                above = above.rpartition("/")[0]
-            if above:
+            above = _held_by(folder, kept)
+            if above is not None:
                 self._refuse(
                     target,
                     f"Found invalid input path {target} whose output dir {above} holds "
@@ -200,13 +238,14 @@ class LinkTargets:
             shown = ", ".join(running[:5])
             more = f" and {len(running) - 5} more" if len(running) > 5 else ""
             logger.warning(
-                "Reading %s without the output dirs of plugin instances whose job may "
-                "still be running: %s%s",
-                target,
+                "Reading %s for the output dir %s without the output dirs of plugin "
+                "instances whose job may still be running: %s%s",
+                path,
+                self._output,
                 shown,
                 more,
             )
-        return ended
+        return read
 
     def check_input(self, path: str) -> None:
         """
@@ -403,10 +442,10 @@ class OutputAssembly:
         """
         Copy the object at the path ``path`` leads to, or the objects under the folder
         there, into a folder of the output named after that folder (for an object, the
-        folder it is in), its slashes replaced by underscores. Under a feed's or a plugin
-        instance's folder only the objects in the output folders of its instances are
-        copied (``LinkTargets.trees``). Link files are neither followed nor copied
-        (``registered_path`` gives them no copy).
+        folder it is in), its slashes replaced by underscores. In a feed's folder only the
+        objects in the output folders of its instances are copied (``LinkTargets.trees``).
+        Link files are neither followed nor copied (``registered_path`` gives them no
+        copy).
         """
         path, trees = self.targets.trees(path)
         objs = chain.from_iterable(self.walker.listed(tree) for tree in trees)
