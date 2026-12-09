@@ -14,14 +14,32 @@ variable and function names use Swift terminology.
 """
 from typing import Dict
 
-from .storagemanager import (StorageManager, StorageObject, IrregularFile, in_tree,
-                             is_plain_path, sanitized_path)
+from .storagemanager import (
+    StorageManager,
+    StorageObject,
+    IrregularFile,
+    in_tree,
+    is_plain_path,
+    sanitized_path,
+    tree_relative,
+)
 from .swiftmanager import SwiftManager
 from .s3manager import S3Manager
 from .plain_fs import FilesystemManager
 from .helpers import connect_storage, verify_storage_connection
 
 
-__all__ = ['StorageManager', 'StorageObject', 'IrregularFile', 'in_tree',
-           'is_plain_path', 'sanitized_path', 'SwiftManager', 'S3Manager',
-           'FilesystemManager', 'connect_storage', 'verify_storage_connection']
+__all__ = [
+    "StorageManager",
+    "StorageObject",
+    "IrregularFile",
+    "in_tree",
+    "is_plain_path",
+    "sanitized_path",
+    "tree_relative",
+    "SwiftManager",
+    "S3Manager",
+    "FilesystemManager",
+    "connect_storage",
+    "verify_storage_connection",
+]

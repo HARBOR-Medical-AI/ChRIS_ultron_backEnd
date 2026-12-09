@@ -33,7 +33,7 @@ from core.registration import (
     parent_path,
     registered_path,
 )
-from core.storage import IrregularFile, sanitized_path
+from core.storage import IrregularFile, sanitized_path, tree_relative
 from plugininstances.models import PluginInstance, PluginInstanceLock
 from userfiles.models import UserFile
 from .abstractjobs import ARM_REMOTE_CLEANUP, PluginInstanceJob
@@ -370,7 +370,8 @@ class PluginInstanceAppJob(PluginInstanceJob):
                 for obj in walker.objects(storage_path):
                     if obj.path in zipped:  # add a file to the zip only once
                         continue
-                    zip_path = obj.path.replace(storage_path, "", 1).lstrip("/")
+                    relative = tree_relative(obj.path, storage_path)
+                    zip_path = obj.path.lstrip("/") if relative is None else relative
                     job_data_zip.writestr(zip_path, walker.read(obj.path))
                     zipped.add(obj.path)
 

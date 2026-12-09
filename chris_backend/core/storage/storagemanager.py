@@ -67,6 +67,16 @@ def in_tree(path: str, folder: str) -> bool:
     return path.rstrip('/') == folder or path.startswith(folder + '/')
 
 
+def tree_relative(path: str, folder: str) -> Optional[str]:
+    """
+    ``path`` relative to the folder ``folder`` when it is under it (``in_tree``):
+    ``x/y`` for ``a/data/x/y`` in ``a/data``. None for the folder itself and for a path
+    outside its tree, such as ``a/data_old/x``.
+    """
+    folder = folder.rstrip("/")
+    return path[len(folder) + 1 :] if path.startswith(folder + "/") else None
+
+
 def sanitized_path(path: str) -> str:
     """
     ``path`` (relative to the folder whose objects are sanitized) as ChRIS names it: each

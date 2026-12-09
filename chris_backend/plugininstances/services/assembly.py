@@ -49,7 +49,7 @@ from core.models import (
     validate_path_access,
 )
 from core.registration import FileRegistrar, LinkFileRegistrar, Stopped, registered_path
-from core.storage import StorageManager, StorageObject, in_tree
+from core.storage import StorageManager, StorageObject, in_tree, tree_relative
 from plugininstances.enums import may_write_output
 from plugininstances.models import PluginInstance
 
@@ -576,8 +576,9 @@ class TopologicalMerge:
                 if regex is not None and not regex.search(obj.path):
                     continue
 
+                relative = tree_relative(obj.path, source)  # None for a linked object
                 destination = os.path.join(
-                    folder, obj.path.replace(source, "", 1).lstrip("/")
+                    folder, obj.path.lstrip("/") if relative is None else relative
                 )
 
                 if obj.link is None:

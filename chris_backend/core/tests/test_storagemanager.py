@@ -15,7 +15,13 @@ from unittest import mock
 from celery.exceptions import SoftTimeLimitExceeded
 from django.test import SimpleTestCase
 
-from core.storage import StorageObject, in_tree, is_plain_path, sanitized_path
+from core.storage import (
+    StorageObject,
+    in_tree,
+    is_plain_path,
+    sanitized_path,
+    tree_relative,
+)
 from core.storage.storagemanager import (
     ObjectStorageManager,
     each_at_once,
@@ -108,6 +114,17 @@ class InTreeTests(SimpleTestCase):
                                        ('a', 'a/data', False)):
             with self.subTest(path=path, folder=folder):
                 self.assertEqual(in_tree(path, folder), expected)
+
+    def test_a_path_under_a_folder_is_relative_to_it_and_none_other_is(self):
+        for path, folder, expected in (
+            ("a/data/x", "a/data", "x"),
+            ("a/data/x/y", "a/data/", "x/y"),
+            ("a/data", "a/data", None),
+            ("a/data_old/x", "a/data", None),
+            ("b/a/data/x", "a/data", None),
+        ):
+            with self.subTest(path=path, folder=folder):
+                self.assertEqual(tree_relative(path, folder), expected)
 
 
 class IsPlainPathTests(SimpleTestCase):

@@ -745,6 +745,25 @@ class InputZipTests(OutputRegistrationFixture, TestCase):
         )
         self.assertEqual(archive.read("o.chrislink"), b"home/foo/uploads/other")
 
+    def test_a_linked_path_that_starts_like_the_inputs_is_zipped_at_its_whole_path(
+        self,
+    ):
+        self.storage.upload_obj("home/foo/uploads/in/a.txt", b"x")
+        self.storage.upload_obj("home/foo/uploads/in_old/z.txt", b"z")
+        self.storage.upload_obj(
+            "home/foo/uploads/in/o.chrislink", b"home/foo/uploads/in_old"
+        )
+        ChrisFolder.objects.get_or_create(
+            path="home/foo/uploads/in_old", defaults={"owner": self.user}
+        )
+
+        archive = zipfile.ZipFile(self.job().create_zip_file(["home/foo/uploads/in"]))
+
+        self.assertEqual(
+            sorted(archive.namelist()),
+            ["a.txt", "home/foo/uploads/in_old/z.txt", "o.chrislink"],
+        )
+
 
 class InputPathTests(OutputRegistrationFixture, TestCase):
     """
@@ -1298,6 +1317,23 @@ class MergeTests(MergeFixture, TestCase):
             obj.path[len(self.output) + 1 :] for obj in self.storage.walk(self.output)
         }
         self.assertEqual(stored, set(merged))
+
+    def test_a_linked_path_that_starts_like_the_inputs_is_copied_at_its_whole_path(
+        self,
+    ):
+        first = self.parent(["a.txt"])
+        old = first.get_output_path() + "_old"
+        self.storage.upload_obj(f"{old}/z.txt", b"z")
+        ChrisFolder.objects.get_or_create(path=old, defaults={"owner": self.user})
+        self.link(first, "old", old)
+        self.merge([first], group=False)
+
+        self.register()
+
+        self.assertEqual(
+            sorted(path for path in self.merged() if not path.endswith(".chrislink")),
+            ["a.txt", f"{old}/z.txt"],
+        )
 
     def test_a_missing_input_fails_the_merge_with_code05_before_any_copy(self):
         first = self.parent(["a.txt"])
