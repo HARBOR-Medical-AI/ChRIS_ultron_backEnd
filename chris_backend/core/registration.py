@@ -189,7 +189,8 @@ class FileRegistrar:
     answers true, so the registration writes nothing more. With ``resume`` each batch
     leaves out the files that have a row already, which an earlier registration of the
     tree that did not finish inserted. Only the files whose caller did not say whether
-    they have a row (``add``'s ``row``) are asked about, in one query a batch.
+    they have a row (``add``'s ``row``) are asked about, in one query a batch. A file
+    whose caller says it has a row is left out, resumed or not.
 
     ``files`` and ``bytes`` count the files of the batches written, registered by this
     registration or an earlier one.

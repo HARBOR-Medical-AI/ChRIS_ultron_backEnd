@@ -82,10 +82,10 @@ class FilesystemManager(StorageManager):
         self.__base_name = str(self.__base)
         # the folders found to have no symbolic link at them or above, each checked once
         # in the life of the manager (a job's, a request's), sources and destinations
-        # alike. This relies on no such folder changing: a plugin writes links in its own
-        # output only, which its registration reads once the plugin has ended, and an
-        # assembly reads no output whose plugin CUBE counts as possibly running
-        # (may_write_output, LinkTargets)
+        # alike. This relies on none of them being swapped for a symbolic link later: a
+        # plugin writes links in its own output only, which its registration reads once
+        # the plugin has ended, and an assembly reads no output whose plugin CUBE counts
+        # as possibly running (may_write_output, LinkTargets)
         self.__unlinked_folders: Set[str] = set()
 
     def create_container(self) -> None:
@@ -339,8 +339,9 @@ class FilesystemManager(StorageManager):
         ``os.link``, like the ``lstat`` of the copy, would follow a symbolic link put in
         place of one of them later. The copies rely on that not happening: only a running
         plugin writes symbolic links in storage, in its own output; a registration copies
-        into the output of a plugin that has ended; and an assembly reads no output whose
-        plugin CUBE counts as possibly running (``may_write_output``, ``LinkTargets``).
+        into the output of a plugin that has ended; an assembly reads no output whose
+        plugin CUBE counts as possibly running (``may_write_output``, ``LinkTargets``);
+        and a move goes to no path in use (``path_in_use``).
         With ``copy_objs`` an object costs its hard link and one ``lstat`` of the copy,
         plus one ``lstat`` per source folder and one ``mkdir`` per destination folder the
         first time each is met.

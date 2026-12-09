@@ -536,7 +536,9 @@ class OutputAssembly:
 
         self.copies += len(pairs)
         for _, destination, size in chunk:
-            self._files.add(destination, size, row=destination in registered)
+            # without resume nothing was asked: whether there is a row is not known
+            row = destination in registered if self._files.resume else None
+            self._files.add(destination, size, row=row)
 
 
 class TopologicalMerge:

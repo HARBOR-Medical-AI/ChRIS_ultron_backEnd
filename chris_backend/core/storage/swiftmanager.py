@@ -173,10 +173,11 @@ class SwiftManager(ObjectStorageManager):
         makes its own at its first copy, and all are closed when the copies end. They
         start with the storage URL and the token of the manager's connection, so that
         the threads do not each ask Swift for one. A manager's connection with no token
-        gets one with a HEAD of the account: swiftclient tries a request again when it,
-        or the authentication before it, fails, which it does not for a bare
-        ``get_auth``. When Swift refuses an expired token, swiftclient authenticates that
-        connection again and makes the request once more.
+        gets one with a HEAD of the account: swiftclient tries a request again, with
+        backoff, when it or the authentication before it meets a connection error or a
+        5xx answer (with the v1 authentication CUBE's settings use), which it does not
+        for a bare ``get_auth``. When Swift refuses an expired token, swiftclient
+        authenticates that connection again and makes the request once more.
         """
         conn = self.__get_connection()
         if not (conn.url and conn.token):
