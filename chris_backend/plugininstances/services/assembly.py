@@ -344,9 +344,9 @@ class OutputAssembly:
     (``StorageManager.copy_objs``), then its files are given to ``files`` with the sizes
     of their sources. A copy is always made before its row, so every row that a run
     resuming another (``files.resume``) finds has its object, and such a run copies only
-    what has no row (one query a chunk). A copy an earlier run made without its row is
-    made again: on a filesystem the hard link there is kept, and on object storage the
-    same bytes are written again.
+    what has no row (one query a chunk, which ``files`` then does not make again). A
+    copy an earlier run made without its row is made again: on a filesystem the hard
+    link there is kept, and on object storage the same bytes are written again.
     """
 
     #: how many copies go out at once
@@ -490,7 +490,7 @@ class OutputAssembly:
 
         self.copies += len(pairs)
         for _, destination, size in chunk:
-            self._files.add(destination, size)
+            self._files.add(destination, size, row=destination in registered)
 
 
 class TopologicalMerge:

@@ -331,10 +331,15 @@ class FilesystemManager(StorageManager):
         ``FileExistsError``. The copy must be a regular file: when ``src`` is a symbolic
         link, or was swapped for one after it was listed, the hard link is to the
         symbolic link itself, so the copy is deleted and ValueError raised. Checking the
-        copy, not the source, leaves no race, since the type of a file never changes.
-        With ``copy_objs`` an object costs its hard link and one ``lstat`` of the copy,
-        plus one ``lstat`` per source folder and one ``mkdir`` per destination folder the
-        first time each is met.
+        copy, not the source, leaves no race for that last name of ``src``, since the
+        type of a file never changes. The folders above it are checked once in the life
+        of the manager (``__checked``), and ``os.link`` follows a symbolic link put in
+        place of one of them after its check: the copies rely on no such folder
+        changing, as only a running plugin writes symbolic links in storage, in its own
+        output, and an assembly reads no output whose plugin may still be running
+        (``LinkTargets``). With ``copy_objs`` an object costs its hard link and one
+        ``lstat`` of the copy, plus one ``lstat`` per source folder and one ``mkdir`` per
+        destination folder the first time each is met.
         """
         src_name = self.__checked(src)
         self.__check_inside(dst)

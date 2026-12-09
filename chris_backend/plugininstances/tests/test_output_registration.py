@@ -1578,6 +1578,11 @@ class MergeRunAgainTests(MergeFixture, TestCase):
             fixed_batches(400),
             mock.patch.object(assembly.OutputAssembly, "CHUNK", 400),
             mock.patch.object(FilesystemManager, "copy_objs", counted),
+            mock.patch.object(
+                registration.FileRegistrar,
+                "registered",
+                wraps=registration.FileRegistrar.registered,
+            ) as asked,
         ):
             job = self.register()  # the task redelivered
 
@@ -1587,6 +1592,8 @@ class MergeRunAgainTests(MergeFixture, TestCase):
         # the copies whose rows the first run inserted are not made again: those of the
         # chunk whose rows it did not insert are
         self.assertEqual(len(copied), 800)
+        # which rows there are is asked once a chunk, not again by its batch of rows
+        self.assertEqual(asked.call_count, 3)
 
     def test_an_overtaken_merge_copies_no_more_and_writes_no_more_rows(self):
         job = self.job()

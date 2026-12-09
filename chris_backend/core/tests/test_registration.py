@@ -243,6 +243,38 @@ class FileRegistrarTests(RegistrationFixture):
         self.assertEqual(len(inserts), 1)
         self.assertFalse([sql for sql in inserts if 'ON CONFLICT' in sql])
 
+    def test_a_resumed_registration_asks_only_about_the_files_it_was_not_told_of(self):
+        paths = self.paths(folders=1, files=6)
+        first = self.registrar(100)
+        for path in paths[:3]:
+            first.add(path, 1)
+        first.close()
+
+        again = self.registrar(100, resume=True)
+        with CaptureQueriesContext(connection) as queries:
+            again.add(paths[0], 2, row=True)  # known to have one: no insert
+            again.add(paths[3], 2, row=False)  # known to have none: inserted
+            again.add(paths[1], 2)  # not known: asked
+            again.add(paths[4], 2)
+            again.close()
+
+        selects = [
+            sql for sql in statements(queries, "SELECT") if '"core_chrisfile"' in sql
+        ]
+        self.assertEqual(len(selects), 1)
+        self.assertIn(paths[1], selects[0])
+        self.assertNotIn(paths[0], selects[0])
+        self.assertNotIn(paths[3], selects[0])
+        self.assertEqual(
+            sorted(
+                ChrisFile.objects.filter(fname__in=paths).values_list(
+                    "fname", flat=True
+                )
+            ),
+            paths[:5],
+        )
+        self.assertEqual((again.files, again.bytes), (4, 8))
+
     def test_rows_another_run_inserted_are_skipped_without_resume(self):
         paths = self.paths(folders=1, files=10)
         registrar = self.registrar(100)

@@ -188,7 +188,8 @@ class FileRegistrar:
     ``should_stop`` is asked before each batch, which raises ``Stopped`` instead when it
     answers true, so the registration writes nothing more. With ``resume`` each batch
     leaves out the files that have a row already, which an earlier registration of the
-    tree that did not finish inserted.
+    tree that did not finish inserted: a query finds those of the files whose caller
+    did not say whether they have one (``add``).
 
     ``files`` and ``bytes`` count the files of the batches written, registered by this
     registration or an earlier one.
@@ -203,11 +204,12 @@ class FileRegistrar:
         self.files = self.bytes = 0
         self._batch: list = []
 
-    def add(self, path: str, size: int) -> None:
+    def add(self, path: str, size: int, row: Optional[bool] = None) -> None:
         """
-        Register the file at ``path`` of ``size`` bytes, with the batch it fills.
+        Register the file at ``path`` of ``size`` bytes, with the batch it fills. ``row``
+        is whether the file has a row already, when the caller knows.
         """
-        self._batch.append((path, size))
+        self._batch.append((path, size, row))
 
         if len(self._batch) >= self.sizer.size:
             self.flush()
@@ -225,15 +227,16 @@ class FileRegistrar:
         if not self._batch:
             return
 
-        batch, self._batch = sorted(self._batch), []
+        batch, self._batch = sorted(self._batch, key=lambda entry: entry[0]), []
         if self.should_stop is not None and self.should_stop():
             raise Stopped()
 
-        self.folders.ensure({parent_path(path) for path, _ in batch})
-        paths = [path for path, _ in batch]
+        self.folders.ensure({parent_path(path) for path, _, _ in batch})
+        paths = [path for path, _, row in batch if not row]
 
         if self.resume:
-            registered = self.registered(paths)
+            unknown = [path for path, _, row in batch if row is None]
+            registered = self.registered(unknown) if unknown else set()
             paths = [path for path in paths if path not in registered]
 
         if paths:
@@ -243,7 +246,7 @@ class FileRegistrar:
             insert_rows(self.model, rows, self.sizer)
 
         self.files += len(batch)
-        self.bytes += sum(size for _, size in batch)
+        self.bytes += sum(size for _, size, _ in batch)
 
     @staticmethod
     def registered(paths: List[str]) -> Set[str]:

@@ -162,9 +162,8 @@ class BenchmarkRunner:
     def _run_scenario(self, params: ScenarioParams, waits: WaitSampler) -> ScenarioResult:
         self._sink = MetricSink()                      # isolate this scenario's events
         topo = topologies.build(params.topology, params)
-        settled = (
-            self.settled
-        )  # as the last scenario left it; this one's cleanup updates it
+        # as the last scenario left it; this one's cleanup updates it
+        settled = self.settled
         before_counts = self._global_counts()
         if settled:
             self.quiet_counts = before_counts

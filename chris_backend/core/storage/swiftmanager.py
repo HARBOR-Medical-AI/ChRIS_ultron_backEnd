@@ -171,14 +171,16 @@ class SwiftManager(ObjectStorageManager):
         """
         Threads may not share a swiftclient ``Connection``: each thread of ``copy_objs``
         makes its own at its first copy, and all are closed when the copies end. They
-        start with the storage URL and the token of the manager's connection (which
-        authenticates first if it has no token), so that the threads do not each ask
-        Swift for one. When Swift refuses an expired token, swiftclient authenticates
-        that connection again and makes the request once more.
+        start with the storage URL and the token of the manager's connection, so that
+        the threads do not each ask Swift for one. A manager's connection with no token
+        gets one through a request, which swiftclient makes again when it fails, as it
+        does the request for the token (``get_auth`` alone is not tried again). When
+        Swift refuses an expired token, swiftclient authenticates that connection again
+        and makes the request once more.
         """
         conn = self.__get_connection()
         if not (conn.url and conn.token):
-            conn.get_auth()
+            conn.head_account()
         auth = {"preauthurl": conn.url, "preauthtoken": conn.token}
         local, connections = threading.local(), []
 

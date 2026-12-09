@@ -21,6 +21,8 @@ from unittest import mock
 from django.conf import settings
 from django.test import SimpleTestCase, TestCase, tag
 
+from requests.exceptions import ConnectionError as RequestsConnectionError
+from swiftclient.client import Connection
 from swiftclient.exceptions import ClientException
 
 from core.storage.swiftmanager import SwiftManager
@@ -224,17 +226,42 @@ class SwiftManagerListingTests(SimpleTestCase):
         main = self.manager._conn
         main.url = main.token = None
 
-        def get_auth():
+        def head_account():
             main.url, main.token = "http://swift/v1/AUTH_x", "token"
-            return main.url, main.token
+            return {}
 
-        main.get_auth.side_effect = get_auth
+        main.head_account.side_effect = head_account
         self.manager.copy_objs([("a/1", "b/1")])
 
-        main.get_auth.assert_called_once_with()
+        main.head_account.assert_called_once_with()
+        main.get_auth.assert_not_called()  # a request, which swiftclient tries again
         self.assertEqual(
             connections[0].params,
             {"preauthurl": "http://swift/v1/AUTH_x", "preauthtoken": "token"},
+        )
+
+    def test_a_token_swift_does_not_give_at_first_is_asked_for_again(self):
+        self.manager._conn = Connection(
+            authurl="http://auth/v1.0", user="u", key="k", retries=2, starting_backoff=0
+        )
+        connections = self.connections()
+        token = ("http://swift/v1/AUTH_x", "token")
+
+        with (
+            mock.patch(
+                "swiftclient.client.get_auth",
+                side_effect=[RequestsConnectionError("auth down"), token],
+            ) as get_auth,
+            mock.patch("swiftclient.client.head_account", return_value={}),
+            mock.patch.object(
+                Connection, "http_connection", return_value=(None, mock.Mock())
+            ),
+        ):
+            self.manager.copy_objs([("a/1", "b/1")])
+
+        self.assertEqual(get_auth.call_count, 2)
+        self.assertEqual(
+            connections[0].params, {"preauthurl": token[0], "preauthtoken": token[1]}
         )
 
     def test_a_copy_that_fails_in_a_thread_raises_with_every_connection_closed(self):
