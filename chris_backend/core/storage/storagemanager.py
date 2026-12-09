@@ -61,7 +61,7 @@ def is_plain_path(path: str) -> bool:
 def in_tree(path: str, folder: str) -> bool:
     """
     Whether ``path`` is the folder ``folder`` or under it: ``a/data/x`` is in the tree of
-    ``a/data``, ``a/data_2/x`` is not.
+    ``a/data`` but ``a/data_2/x`` is not.
     """
     folder = folder.rstrip('/')
     return path.rstrip('/') == folder or path.startswith(folder + '/')
@@ -71,9 +71,9 @@ def tree_relative(path: str, folder: str) -> Optional[str]:
     """
     ``path`` relative to the folder ``folder`` when it is below it: ``x/y`` for
     ``a/data/x/y`` in ``a/data``. None for the folder itself and for a path outside its
-    tree (``in_tree``), such as ``a/data_old/x``.
+    tree such as ``a/data_old/x``.
     """
-    folder = folder.rstrip("/")
+    folder, path = folder.rstrip("/"), path.rstrip("/")
     return path[len(folder) + 1 :] if path.startswith(folder + "/") else None
 
 

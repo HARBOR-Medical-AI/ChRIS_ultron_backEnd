@@ -3,6 +3,7 @@ import logging
 import uuid
 import os
 import pathlib
+import re
 from contextlib import contextmanager
 
 from celery.exceptions import SoftTimeLimitExceeded
@@ -625,9 +626,22 @@ def path_in_use(path):
     )
 
 
+#: a feed's folder and what is in it (``PluginInstance._save_output_folder``)
+FEED_FOLDER = re.compile(r"home/[^/]+/feeds/feed_[0-9]+(/|$)")
+
+
+def in_feed_folder(path):
+    """
+    Whether ``path`` is a feed's folder (``home/<user>/feeds/feed_<id>``) or a path in
+    it: the only place where plugin instances get their output folders, the ones created
+    later included (``PluginInstance._save_output_folder``).
+    """
+    return FEED_FOLDER.match(path) is not None
+
+
 def in_output(path):
     """
-    Whether ``path`` is the output folder of a plugin instance, or a path in it.
+    Whether ``path`` is the output folder of a plugin instance or a path in it.
     """
     return ChrisFolder.objects.filter(
         plugin_inst__isnull=False, path__in=_path_and_above(path)

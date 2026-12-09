@@ -357,8 +357,10 @@ class PluginInstanceAppJob(PluginInstanceJob):
         Create job zip file ready for transmission to the remote from a list of storage
         paths: the objects of each path and of the paths its link files lead to
         (``InputWalker``), each once. An object under the path is at its path relative to
-        it, the object the path names at its name, as a pfcon in-network puts them, and
-        one reached through a link file at its whole path.
+        it, and the object the path names at its name, as an in-network pfcon on fslink
+        storage puts them; one reached through a link file is at its whole path. Two
+        objects at one name are both written, and extraction keeps the last one, as that
+        pfcon's copies do.
         """
         memory_zip_file = io.BytesIO()
         walker = InputWalker(self.storage_manager, self._link_targets(), self.fail)
@@ -368,17 +370,21 @@ class PluginInstanceAppJob(PluginInstanceJob):
             memory_zip_file, "w", zipfile.ZIP_DEFLATED
         ) as job_data_zip:
             for storage_path in storage_paths:
-                top = storage_path.strip().strip("/")  # as the walk's check reads it
-                for obj in walker.objects(storage_path):
+                # as validate_paths stores it: white space and slashes stripped
+                top = storage_path.strip().strip("/")
+
+                for obj in walker.objects(top):
                     if obj.path in zipped:  # add a file to the zip only once
                         continue
                     relative = tree_relative(obj.path, top)
+
                     if relative is not None:
                         zip_path = relative
                     elif obj.path == top:
                         zip_path = os.path.basename(obj.path)
                     else:
                         zip_path = obj.path.lstrip("/")
+
                     job_data_zip.writestr(zip_path, walker.read(obj.path))
                     zipped.add(obj.path)
 

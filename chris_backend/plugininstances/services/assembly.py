@@ -45,6 +45,7 @@ from core.models import (
     ChrisFolder,
     PathAccessError,
     holds_running_output,
+    in_feed_folder,
     in_output,
     in_running_output,
     validate_path_access,
@@ -58,17 +59,6 @@ logger = logging.getLogger(__name__)
 
 #: what a failing step reports: the error code of the instance, and the message logged
 Fail = Callable[[str, str], None]
-
-#: a feed's folder and what is in it, where its plugin instances have their output
-#: folders (``PluginInstance._save_output_folder``)
-FEED_FOLDER = re.compile(r"home/[^/]+/feeds/feed_[0-9]+(/|$)")
-
-
-def _in_feed_folder(path: str) -> bool:
-    """
-    Whether ``path`` is a feed's folder or a path in it (``FEED_FOLDER``).
-    """
-    return FEED_FOLDER.match(path) is not None
 
 
 def _held_by(path: str, folders: Set[str]) -> Optional[str]:
@@ -109,15 +99,15 @@ class LinkTargets:
     plugin instance whose plugin may still write it (``in_running_output``): while it
     runs, the plugin can put a symbolic link in place of any folder of its output, which
     a copy would follow. Plugin instances created later have their output folders in a
-    feed's folder (``home/<user>/feeds/feed_<id>``), so a path in one is read only within
-    the output folders under it that its check found (``trees``). Of those, the ones
-    whose plugin may still write them are left out, with what they hold and a warning,
-    and the path is refused when an output folder it would read holds one of them. Any
-    other path, such as an output folder or a folder a feed's folder was moved into, is
-    read whole, and refused when it holds the output folder of a plugin instance whose
-    plugin may still write it (``holds_running_output``), as is the output folder of an
-    input instance (``check_input``). Whether a path is there (``exists``) is found once
-    too.
+    feed's folder (``in_feed_folder``), so a path in one, but in no output folder, is
+    read only within the output folders under it that its check found (``trees``), and
+    as nothing, with a warning, when there is none. Of those, the ones whose plugin may
+    still write them are left out, with what they hold and a warning, and the path is
+    refused when an output folder it would read holds one of them. Any other path, such
+    as an output folder or a folder a feed's folder was moved into, is read whole, and
+    refused when it holds the output folder of a plugin instance whose plugin may still
+    write it (``holds_running_output``), as is the output folder of an input instance
+    (``check_input``). Whether a path is there (``exists``) is found once too.
     """
 
     def __init__(self, storage: StorageManager, output: str, owner, fail: Fail):
@@ -184,21 +174,17 @@ class LinkTargets:
 
     def _read_trees(self, target: str, path: str) -> List[str]:
         """
-        The folders whose walks list the objects of ``path``, the checked path of
-        ``target``: the output folders found under a path in a feed's folder, unless the
-        path is in an output folder (``_outputs``), else the path itself, once its tree
-        is known to hold no output that may still be written. No path above feeds'
+        The folders to walk for the objects of ``path``, the checked path of ``target``.
+        For a path in a feed's folder and in no output folder, they are the output
+        folders found under it (``_outputs``). Any other path is walked whole, and
+        refused when it holds an output that may still be written. No path above feeds'
         folders gets here: the access rule refuses ``home``, a user's home folder and its
         ``feeds`` folder.
         """
-        if _in_feed_folder(path) and not in_output(path):
+        if in_feed_folder(path) and not in_output(path):
             return self._outputs(target, path)
-        if holds_running_output(path):
-            self._refuse(
-                target,
-                f"Found invalid input path {target} holding the output dir of a plugin "
-                f"instance whose job may still be running",
-            )
+
+        self._refuse_holding(target, path)
         return [path]
 
     def _outputs(self, target: str, path: str) -> List[str]:
@@ -206,7 +192,8 @@ class LinkTargets:
         The output folders under ``path``, the checked path of ``target``, in path order,
         but for those whose plugins may still write them and what they hold, which are
         left out with a warning. ``target`` is refused, with CODE17, when an output folder
-        left in holds one of those.
+        left in holds one of those. A path with no output folder under it gives none,
+        with a warning too.
         """
         outputs = (
             PluginInstance.objects.filter(output_folder__path__startswith=path + "/")
@@ -220,12 +207,23 @@ class LinkTargets:
         )
         ended: List[str] = []
         running: List[str] = []
+
         for folder, writes in outputs:
             (running if writes else ended).append(folder)
+
+        if not ended and not running:
+            logger.warning(
+                "Reading nothing of %s for the output dir %s: in a feed's folder only "
+                "output dirs are read, and there is none under it",
+                path,
+                self._output,
+            )
+            return []
 
         held = set(running)
         read = [folder for folder in ended if _held_by(folder, held) is None]
         kept = set(read)
+
         for folder in running:
             above = _held_by(folder, kept)
             if above is not None:
@@ -234,6 +232,7 @@ class LinkTargets:
                     f"Found invalid input path {target} whose output dir {above} holds "
                     f"the output dir of a plugin instance whose job may still be running",
                 )
+
         if running:
             shown = ", ".join(running[:5])
             more = f" and {len(running) - 5} more" if len(running) > 5 else ""
@@ -253,10 +252,18 @@ class LinkTargets:
         it is refused, with CODE17, when it holds the output folder of a plugin instance
         whose plugin may still write it (``holds_running_output``).
         """
+        self._refuse_holding(path, path)
+
+    def _refuse_holding(self, target: str, path: str) -> None:
+        """
+        Refuse ``target``, with CODE17, when its checked path ``path`` holds the output
+        folder of a plugin instance whose plugin may still write it
+        (``holds_running_output``).
+        """
         if holds_running_output(path):
             self._refuse(
-                path,
-                f"Found invalid input path {path} holding the output dir of a plugin "
+                target,
+                f"Found invalid input path {target} holding the output dir of a plugin "
                 f"instance whose job may still be running",
             )
 
@@ -442,10 +449,10 @@ class OutputAssembly:
         """
         Copy the object at the path ``path`` leads to, or the objects under the folder
         there, into a folder of the output named after that folder (for an object, the
-        folder it is in), its slashes replaced by underscores. In a feed's folder only the
-        objects in the output folders of its instances are copied (``LinkTargets.trees``).
-        Link files are neither followed nor copied (``registered_path`` gives them no
-        copy).
+        folder it is in), its slashes replaced by underscores. For a path in a feed's
+        folder but in no output folder, only the objects of the output folders under it
+        are copied, less those whose job may still run (``LinkTargets.trees``). Link files
+        are neither followed nor copied (``registered_path`` gives them no copy).
         """
         path, trees = self.targets.trees(path)
         objs = chain.from_iterable(self.walker.listed(tree) for tree in trees)

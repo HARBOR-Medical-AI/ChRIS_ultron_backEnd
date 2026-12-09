@@ -120,6 +120,7 @@ class InTreeTests(SimpleTestCase):
             ("a/data/x", "a/data", "x"),
             ("a/data/x/y", "a/data/", "x/y"),
             ("a/data", "a/data", None),
+            ("a/data/", "a/data", None),
             ("a/data_old/x", "a/data", None),
             ("b/a/data/x", "a/data", None),
         ):

@@ -764,6 +764,24 @@ class InputZipTests(OutputRegistrationFixture, TestCase):
             ["a.txt", "home/foo/uploads/in_old/z.txt", "o.chrislink"],
         )
 
+    def test_two_objects_at_one_name_are_both_zipped_and_the_last_one_extracted(self):
+        for path, data in (
+            ("home/foo/uploads/x/a.txt", b"x"),
+            ("home/foo/uploads/y/a.txt", b"y"),
+        ):
+            self.storage.upload_obj(path, data)
+
+        with self.assertWarns(UserWarning):  # zipfile's "Duplicate name"
+            archive = zipfile.ZipFile(
+                self.job().create_zip_file(
+                    ["home/foo/uploads/x/a.txt", "home/foo/uploads/y/a.txt"]
+                )
+            )
+
+        # as an in-network pfcon's copies, which overwrite one another
+        self.assertEqual(archive.namelist(), ["a.txt", "a.txt"])
+        self.assertEqual(archive.read(archive.infolist()[-1]), b"y")
+
     def test_a_path_that_names_a_file_is_zipped_at_its_name(self):
         self.storage.upload_obj("home/foo/uploads/in/a.txt", b"x")
 
@@ -1005,9 +1023,12 @@ class InputPathTests(OutputRegistrationFixture, TestCase):
         theirs = self.instance("finishedSuccessfully")
         folder = self.folder(f"{os.path.dirname(theirs.get_output_path())}/later_999")
         self.storage.upload_obj(f"{folder}/z.txt", b"z")
+        logging.disable(logging.INFO)  # setUp disables WARNING and below
 
-        assemble(self.job(), self.copies(folder))
+        with self.assertLogs("plugininstances.services", "WARNING") as logs:
+            assemble(self.job(), self.copies(folder))
 
+        self.assertIn(f"Reading nothing of {folder}", logs.output[0])
         self.assertFalse(self.rows().exists())
 
     def test_an_output_that_holds_the_output_of_a_running_job_is_refused_when_linked(
@@ -1469,6 +1490,27 @@ class MergeTests(MergeFixture, TestCase):
             sorted(path for path in self.merged() if not path.endswith(".chrislink")),
             ["a.txt", f"{old}/z.txt"],
         )
+
+    def test_a_linked_folder_beside_an_inputs_output_adds_nothing(self):
+        # the layout of the review of PR #755: a folder beside the input's output, in
+        # its instance's folder and in no output, which a later output may come under
+        first = self.parent(["a.txt"])
+        old = first.get_output_path() + "_old"
+        ChrisFolder.objects.create(path=old, owner=self.user)
+        self.storage.upload_obj(f"{old}/z.txt", b"z")
+        self.link(first, "old", old)
+        self.merge([first], group=False)
+        logging.disable(logging.INFO)  # setUp disables WARNING and below
+
+        with self.assertLogs("plugininstances.services", "WARNING") as logs:
+            self.register()
+
+        self.assertIn(f"Reading nothing of {old}", logs.output[0])
+        self.assertEqual(
+            sorted(path for path in self.merged() if not path.endswith(".chrislink")),
+            ["a.txt"],
+        )
+        self.assertEqual(self.status()[0], "finishedSuccessfully")
 
     def test_a_link_to_a_feed_whose_outputs_all_may_run_adds_nothing_from_it(self):
         first = self.parent(["a.txt"])
