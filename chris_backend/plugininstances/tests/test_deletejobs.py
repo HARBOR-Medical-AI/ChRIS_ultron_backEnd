@@ -1119,3 +1119,38 @@ class RemoteCleanupGiveUpTests(PluginInstanceFixture, TestCase):
         self.assertEqual(inst.remote_cleanup_retry_count, 0)
         self.assertFalse(job.count_failure())
         self.assertEqual(self.cleanup(inst), "deletingContainers")
+
+    def test_a_containers_try_that_gets_no_answer_makes_one_request(self):
+        inst = self.cleaning("cancelled", "deletingContainers", self.MAX)
+        cls = deletejobs.PluginInstanceDeleteJob
+        no_answer = PfconRequestException("Read timed out. (read timeout=200)")
+
+        with (
+            mock.patch.object(cls, "_delete", side_effect=no_answer) as delete,
+            mock.patch.object(cls, "_get_status", side_effect=no_answer) as status,
+            mock.patch.object(cls, "_grant_feed_permissions"),
+            mock.patch.object(cls, "_cleanup_plugin_instance_output_dir"),
+            self.assertLogs("plugininstances.services", "ERROR"),
+        ):
+            tasks.delete_plugin_instance_containers_from_remote(inst.pk)
+
+        # neither the other containers nor whether the plugin job runs is asked
+        self.assertEqual((delete.call_count, status.call_count), (1, 0))
+        self.assertEqual(self.cleanup(inst), "deletingContainers")  # it waits
+        self.assertEqual(inst.remote_cleanup_retry_count, self.MAX + 1)
+
+    def test_a_containers_try_that_gets_an_error_answer_deletes_the_others(self):
+        inst = self.cleaning("cancelled", "deletingContainers", 0)
+        cls = deletejobs.PluginInstanceDeleteJob
+
+        with (
+            mock.patch.object(
+                cls, "_delete", side_effect=PfconRequestException("no", code=500)
+            ) as delete,
+            self.assertLogs("plugininstances.services", "ERROR"),
+        ):
+            tasks.delete_plugin_instance_containers_from_remote(inst.pk)
+
+        self.assertEqual(delete.call_count, 3)  # copy, plugin and delete containers
+        self.assertEqual(self.cleanup(inst), "deletingContainers")
+        self.assertEqual(inst.remote_cleanup_retry_count, 1)
