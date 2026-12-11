@@ -368,11 +368,11 @@ def delete_plugin_instance_containers_from_remote(plg_inst_id):
         return  # another task has moved it on
 
     job = PluginInstanceDeleteJob(plugin_inst)
-    if job.delete_all_remote_containers():
+    deleted = job.delete_all_remote_containers()
+    if deleted:
         job.complete('complete')
-    elif (plugin_inst.increment('remote_cleanup_retry_count') >
-          PluginInstance.MAX_REMOTE_CLEANUP_RETRIES):
-        job.complete('failed')
+    else:  # with no answer the plugin job may still be running, as the remote can't say
+        job.count_failure(job_active=True if deleted is None else None)
 
 
 @shared_task

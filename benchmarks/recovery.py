@@ -52,19 +52,27 @@ def wait_for_health(api: ChrisApi, timeout: float, interval: float = 2.0) -> boo
     return False
 
 
-def wait_for_quiescence(get_counts: Callable[[], dict], before: dict, timeout_s: float,
-                        interval_s: float = 2.0) -> bool:
+def wait_for_quiescence(
+    get_counts: Callable[[], Optional[dict]],
+    before: dict,
+    timeout_s: float,
+    interval_s: float = 2.0,
+) -> bool:
     """
     Wait until global feed/instance counts settle back to (or below) the
-    pre-scenario baseline; returns False on timeout. Counts are checked at least once.
+    pre-scenario baseline; returns False on timeout. Counts are checked at least once,
+    and a reading of None (a count request that failed) is no settled count.
     """
     deadline = time.monotonic() + timeout_s
 
     while True:
         counts = get_counts()
 
-        if (counts["feeds"] <= before["feeds"]
-                and counts["instances"] <= before["instances"]):
+        if (
+            counts is not None
+            and counts["feeds"] <= before["feeds"]
+            and counts["instances"] <= before["instances"]
+        ):
             return True
         
         if time.monotonic() >= deadline:

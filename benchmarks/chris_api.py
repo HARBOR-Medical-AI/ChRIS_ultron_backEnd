@@ -218,6 +218,23 @@ class ChrisApi:
         return _total(self._call("list", "GET", self.base + "userfiles/",
                                  params={"limit": 1}).payload)
 
+    def totals(self) -> Optional[dict]:
+        """
+        The numbers of feeds and of plugin instances, or None when a request for either
+        fails, which ``feed_count`` and ``instance_count`` read as 0.
+        """
+        counts = {}
+        for key, url in (
+            ("feeds", self.base),
+            ("instances", self.base + "plugins/instances/"),
+        ):
+            result = self._call("list", "GET", url, params={"limit": 1})
+            total = ((result.payload or {}).get("collection") or {}).get("total")
+            if not result.ok or total is None:
+                return None
+            counts[key] = int(total)
+        return counts
+
     def get_plugin(self, name: str) -> dict:
         """
         Resolve a plugin by name and return the selected version's provenance.

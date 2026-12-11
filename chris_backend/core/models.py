@@ -3,6 +3,7 @@ import logging
 import uuid
 import os
 import pathlib
+import re
 from contextlib import contextmanager
 
 from celery.exceptions import SoftTimeLimitExceeded
@@ -20,7 +21,7 @@ from django.contrib.auth.models import User, Group
 import django_filters
 from django_filters.rest_framework import FilterSet
 
-from plugininstances.enums import ACTIVE_STATUSES
+from plugininstances.enums import may_write_output
 
 from .storage import connect_storage, is_plain_path
 # from django.core.files.base import ContentFile
@@ -241,7 +242,10 @@ class ChrisFolder(AsyncDeletableModel):
         Move the folder's tree to ``new_path``: its objects in storage, then the rows of
         the folders, files and link files in it, in one transaction; when that fails the
         objects move back (best effort) and the folder keeps its path. A path in use
-        (``path_in_use``) is refused, and the folder's own path is nothing to do.
+        (``path_in_use``) is refused, and so is a folder that holds the output of a
+        plugin instance whose job may still be running (``holds_running_output``): the
+        running plugin would go on writing into the folder where it lands. The folder's
+        own path is nothing to do.
         """
         new_path = new_path.strip('/')
         path = str(self.path)
@@ -250,6 +254,11 @@ class ChrisFolder(AsyncDeletableModel):
             return
         if path_in_use(new_path):
             raise ValueError(f"Path '{new_path}' is in use.")
+        if holds_running_output(path):
+            raise ValueError(
+                f"Folder '{path}' holds the output of a plugin instance whose job may "
+                f"still be running."
+            )
 
         storage_manager = connect_storage(settings)
         storage_manager.move_path(path + '/', new_path + '/')  # the folder's tree, only
@@ -600,20 +609,75 @@ def path_in_use(path):
     Whether a file, a link file or a folder has ``path``, or a file or a link file has a
     path above it, where a folder would have to be: a file moved or uploaded there, or a
     folder made there, would take an object's place or make a folder of a file's path.
-    So is a path in the output folder of a plugin instance that has not ended: until its
-    registration deletes them, the plugin's output can hold symbolic links, which the
-    plugin may swap for a folder above what is stored there at any time. Nor may a
-    symbolic link be at the path or above it, on filesystem storage (``crosses_link``):
-    what is stored there would land where the link points, such as another user's folder.
+    So is a path in the output folder of a plugin instance whose plugin may still write
+    it (``in_running_output``): what is stored there could land wherever a symbolic link
+    the plugin put in place of a folder above it points. Nor may a symbolic link be at
+    the path or above it, on filesystem storage (``crosses_link``): what is stored there
+    would land where the link points, such as another user's folder.
     """
-    parts = path.split('/')
-    paths = ['/'.join(parts[:i]) for i in range(1, len(parts) + 1)]  # path and above
-    return (ChrisFile.objects.filter(fname__in=paths).exists()
-            or ChrisLinkFile.objects.filter(fname__in=paths).exists()
-            or ChrisFolder.objects.filter(path=path).exists()
-            or ChrisFolder.objects.filter(
-                path__in=paths, plugin_inst__status__in=ACTIVE_STATUSES).exists()
-            or connect_storage(settings).crosses_link(path))
+    paths = _path_and_above(path)
+
+    return (
+        ChrisFile.objects.filter(fname__in=paths).exists()
+        or ChrisLinkFile.objects.filter(fname__in=paths).exists()
+        or ChrisFolder.objects.filter(path=path).exists()
+        or in_running_output(path)
+        or connect_storage(settings).crosses_link(path)
+    )
+
+
+#: a feed's folder and what is in it (``PluginInstance._save_output_folder``)
+FEED_FOLDER = re.compile(r"home/[^/]+/feeds/feed_[0-9]+(/|$)")
+
+
+def in_feed_folder(path):
+    """
+    Whether ``path`` is a feed's folder (``home/<user>/feeds/feed_<id>``) or a path in
+    it: the only place where plugin instances get their output folders, the ones created
+    later included (``PluginInstance._save_output_folder``).
+    """
+    return FEED_FOLDER.match(path) is not None
+
+
+def in_output(path):
+    """
+    Whether ``path`` is the output folder of a plugin instance or a path in it.
+    """
+    return ChrisFolder.objects.filter(
+        plugin_inst__isnull=False, path__in=_path_and_above(path)
+    ).exists()
+
+
+def in_running_output(path):
+    """
+    Whether ``path`` is the output folder of a plugin instance whose plugin may still
+    write it (``may_write_output``), or a path in it. While it runs, the plugin can put a
+    symbolic link in place of any folder of its output, so nothing may be stored there
+    or read from there.
+    """
+    return ChrisFolder.objects.filter(
+        may_write_output("plugin_inst__"), path__in=_path_and_above(path)
+    ).exists()
+
+
+def holds_running_output(path):
+    """
+    Whether the folder at ``path`` is, or holds, the output folder of a plugin instance
+    whose plugin may still write it (``may_write_output``): moving the folder, or reading
+    its tree, would take in what the running plugin writes (``in_running_output``).
+    """
+    return ChrisFolder.objects.filter(
+        models.Q(path=path) | models.Q(path__startswith=path + "/"),
+        may_write_output("plugin_inst__"),
+    ).exists()
+
+
+def _path_and_above(path):
+    """
+    ``path`` and the path of every folder above it.
+    """
+    parts = path.split("/")
+    return ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
 
 
 def _stored(field_file):
@@ -1157,14 +1221,19 @@ class ChrisLinkFile(models.Model):
 
     def _write_object(self, link_file_path):
         """
-        Write the link file's object, the path it links, at ``link_file_path``: a new
-        object, not one written over, as on a filesystem the object there may be a hard
-        link (a copy) that another path shares.
+        Write the link file's object at ``link_file_path`` (``write_object``).
         """
-        storage_manager = connect_storage(settings)
+        self.write_object(connect_storage(settings), link_file_path, f"{self.path}")
+
+    @staticmethod
+    def write_object(storage_manager, link_file_path, path):
+        """
+        Write the object of a link file at ``link_file_path``, the path it links
+        (``path``): a new object, not one written over, as on a filesystem the object
+        there may be a hard link (a copy) that another path shares.
+        """
         storage_manager.delete_obj(link_file_path)
-        storage_manager.upload_obj(link_file_path, f'{self.path}',
-                                   content_type='text/plain')
+        storage_manager.upload_obj(link_file_path, path, content_type="text/plain")
 
     def move(self, new_path):
         """

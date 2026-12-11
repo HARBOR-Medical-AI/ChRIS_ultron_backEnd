@@ -14,12 +14,15 @@ SwiftManagerListingTests checks what ``ls`` and ``walk`` ask a mocked connection
 runs in every mode.
 """
 
+import threading
 import unittest
 from unittest import mock
 
 from django.conf import settings
 from django.test import SimpleTestCase, TestCase, tag
 
+from requests.exceptions import ConnectionError as RequestsConnectionError
+from swiftclient.client import Connection
 from swiftclient.exceptions import ClientException
 
 from core.storage.swiftmanager import SwiftManager
@@ -160,6 +163,135 @@ class SwiftManagerListingTests(SimpleTestCase):
 
         self.assertTrue(self.manager.is_missing(raised.exception))
         copy.assert_called_once_with('container', 'a/1', '/container/b/1')  # not made again
+
+    def connections(self, copy_object=None):
+        """
+        Have the manager make mocks for connections, which it returns as it makes them,
+        each with the thread that made it and the parameters it was given, and copying
+        with ``copy_object`` when given.
+        """
+        connections = []
+
+        def connect(**params):
+            conn = mock.Mock(thread=threading.get_ident(), params=params)
+            conn.copy_object.side_effect = copy_object
+            connections.append(conn)
+            return conn
+
+        self.manager._new_connection = connect
+        return connections
+
+    def test_a_new_connection_has_the_managers_parameters_and_those_given(self):
+        manager = SwiftManager(
+            "container", {"authurl": "http://auth/v1.0", "user": "u", "key": "k"}
+        )
+
+        conn = manager._new_connection(
+            preauthurl="http://swift/v1/AUTH_x", preauthtoken="token"
+        )
+
+        # what swiftclient needs to authenticate again when Swift refuses the token
+        self.assertEqual(
+            (conn.authurl, conn.user, conn.key, conn.url, conn.token),
+            ("http://auth/v1.0", "u", "k", "http://swift/v1/AUTH_x", "token"),
+        )
+
+    def test_many_copies_go_out_with_a_connection_of_each_thread_closed_after(self):
+        connections = self.connections()
+        main = self.manager._conn
+
+        self.manager.copy_objs((f"a/{i}", f"b/{i}") for i in range(40))
+
+        copied = sorted(
+            call.args[1]
+            for conn in connections
+            for call in conn.copy_object.call_args_list
+        )
+        self.assertEqual(copied, sorted(f"a/{i}" for i in range(40)))
+        self.assertLessEqual(len(connections), SwiftManager.COPY_THREADS)
+        self.assertEqual(len({conn.thread for conn in connections}), len(connections))
+        self.assertTrue(all(conn.close.called for conn in connections))
+        main.copy_object.assert_not_called()  # not shared by the threads
+        # each starts with the token of the manager's, which had one: none asked for
+        self.assertTrue(
+            all(
+                conn.params == {"preauthurl": main.url, "preauthtoken": main.token}
+                for conn in connections
+            )
+        )
+        main.head_account.assert_not_called()
+
+    def test_the_manager_gets_a_token_for_the_copies_when_it_has_none(self):
+        connections = self.connections()
+        main = self.manager._conn
+        main.url = main.token = None
+
+        def head_account():
+            main.url, main.token = "http://swift/v1/AUTH_x", "token"
+            return {}
+
+        main.head_account.side_effect = head_account
+        self.manager.copy_objs([("a/1", "b/1")])
+
+        main.head_account.assert_called_once_with()
+        main.get_auth.assert_not_called()  # a request, which swiftclient tries again
+        self.assertEqual(
+            connections[0].params,
+            {"preauthurl": "http://swift/v1/AUTH_x", "preauthtoken": "token"},
+        )
+
+    def test_the_copies_fail_with_no_connection_made_when_swift_gives_no_token(self):
+        connections = self.connections()
+        main = self.manager._conn
+        main.url = main.token = None
+        down = ClientException("auth down", http_status=503)
+        main.head_account.side_effect = down
+
+        with self.assertRaises(ClientException) as raised:
+            self.manager.copy_objs([("a/1", "b/1")])
+
+        self.assertIs(raised.exception, down)
+        self.assertEqual(connections, [])
+
+    def test_a_token_swift_does_not_give_at_first_is_asked_for_again(self):
+        self.manager._conn = Connection(
+            authurl="http://auth/v1.0", user="u", key="k", retries=2, starting_backoff=0
+        )
+        connections = self.connections()
+        token = ("http://swift/v1/AUTH_x", "token")
+
+        with (
+            mock.patch(
+                "swiftclient.client.get_auth",
+                side_effect=[RequestsConnectionError("auth down"), token],
+            ) as get_auth,
+            mock.patch("swiftclient.client.head_account", return_value={}),
+            mock.patch.object(
+                Connection, "http_connection", return_value=(None, mock.Mock())
+            ),
+        ):
+            self.manager.copy_objs([("a/1", "b/1")])
+
+        self.assertEqual(get_auth.call_count, 2)
+        self.assertEqual(
+            connections[0].params, {"preauthurl": token[0], "preauthtoken": token[1]}
+        )
+
+    def test_a_copy_that_fails_in_a_thread_raises_with_every_connection_closed(self):
+        missing = ClientException("not found", http_status=404)
+
+        def copy_object(container, source, destination):
+            if source == "a/7":
+                raise missing
+
+        connections = self.connections(copy_object)
+
+        with self.assertRaises(ClientException) as raised:
+            self.manager.copy_objs((f"a/{i}", f"b/{i}") for i in range(40))
+
+        self.assertIs(raised.exception, missing)
+        self.assertTrue(connections)
+        self.assertTrue(all(conn.close.called for conn in connections))
 
 
 @tag('integration')

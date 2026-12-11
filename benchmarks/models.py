@@ -65,18 +65,29 @@ class NodeSpec:
     ``params`` carries only plugin-specific parameters (e.g. dbg-bigfiles total/size,
     simpledsapp sleepLength). Linkage params (``previous_id`` / ``plugininstances``)
     are derived by the executor from ``parents`` once real instance ids are known.
+    ``output_files`` is how many files CUBE registers in the node's output once it
+    finished successfully.
     """
     key: str
     role: PluginRole
     params: dict
-    parents: tuple[str, ...] = ()   # logical keys; () for the FS root
+    parents: tuple[str, ...] = ()  # logical keys; () for the FS root
+    output_files: int = 0
 
 
 @dataclass(frozen=True)
 class Topology:
-    kind: str                       # "linear" | "fanout_fanin" | "diamond"
-    nodes: tuple[NodeSpec, ...]     # topological order: parents precede children
-    params: dict                    # shape params that generated it (for recording)
+    kind: str  # "linear" | "fanout_fanin" | "diamond" | "diamond_constant"
+    nodes: tuple[NodeSpec, ...]  # topological order: parents precede children
+    params: dict  # shape params that generated it (for recording)
+
+    @property
+    def expected_files(self) -> int:
+        """
+        The files CUBE registers for one feed of this topology once every instance
+        finished successfully.
+        """
+        return sum(node.output_files for node in self.nodes)
 
 
 # --- instantiated references ----------------------------------------------------------

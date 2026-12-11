@@ -97,3 +97,41 @@ class PathContractTests:
         for path in ('test/irr', 'test/irr/', 'test/irr/a.txt', 'test/none/x', ''):
             with self.subTest(path=path):
                 self.assertFalse(self.manager.crosses_link(path))
+
+    def test_a_tree_lists_what_ls_lists_with_the_sizes(self):
+        self.upload("test/tree/a.txt", "test/tree/sub/b.txt", "test/tree-x.txt")
+
+        self.assertEqual(
+            sorted(self.manager.tree("test/tree")),
+            [("test/tree/a.txt", 15), ("test/tree/sub/b.txt", 19)],
+        )
+        self.assertEqual(
+            sorted(self.manager.tree("test/tree/")),
+            [("test/tree/a.txt", 15), ("test/tree/sub/b.txt", 19)],
+        )
+        self.assertEqual(
+            list(self.manager.tree("test/tree/a.txt")), [("test/tree/a.txt", 15)]
+        )
+        for path in ("test/tree/a.txt/", "test/none", ""):
+            with self.subTest(path=path):
+                self.assertEqual(list(self.manager.tree(path)), [])
+
+    def test_copies_of_objects_are_made_as_each_would_be(self):
+        self.upload("test/cps/a.txt", "test/cps/sub/b.txt")
+
+        self.manager.copy_objs(
+            [
+                ("test/cps/a.txt", "test/cpd/x/a.txt"),
+                ("test/cps/sub/b.txt", "test/cpd/x/y/b.txt"),
+            ]
+        )
+
+        self.assertEqual(
+            self.manager.download_obj("test/cpd/x/a.txt"), b"test/cps/a.txt"
+        )
+        self.assertEqual(
+            self.manager.download_obj("test/cpd/x/y/b.txt"), b"test/cps/sub/b.txt"
+        )
+        with self.assertRaises(Exception) as missing:
+            self.manager.copy_objs([("test/cps/none.txt", "test/cpd/none.txt")])
+        self.assertTrue(self.manager.is_missing(missing.exception))

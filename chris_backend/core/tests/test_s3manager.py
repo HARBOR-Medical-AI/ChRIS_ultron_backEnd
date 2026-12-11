@@ -13,6 +13,7 @@ S3ManagerListingTests checks what ``ls`` and ``walk`` ask a mocked client, and r
 mode.
 """
 
+import threading
 import unittest
 from unittest import mock
 
@@ -180,6 +181,40 @@ class S3ManagerListingTests(SimpleTestCase):
         self.assertTrue(self.manager.is_missing(raised.exception))
         copy.assert_called_once_with(Bucket='bucket', Key='b/1',  # not made again
                                      CopySource={'Bucket': 'bucket', 'Key': 'a/1'})
+
+    def test_many_copies_share_one_client_made_before_them(self):
+        self.manager._client = None
+        made_in = []
+
+        with mock.patch("core.storage.s3manager.boto3.client") as client:
+            client.side_effect = lambda *args, **kwargs: (
+                made_in.append(threading.get_ident()) or mock.DEFAULT
+            )
+            self.manager.copy_objs((f"a/{i}", f"b/{i}") for i in range(40))
+
+        # in the calling thread: boto3's default session may not make two at once
+        self.assertEqual(made_in, [threading.get_ident()])
+        self.assertEqual(
+            sorted(
+                call.kwargs["Key"]
+                for call in client.return_value.copy_object.call_args_list
+            ),
+            sorted(f"b/{i}" for i in range(40)),
+        )
+
+    def test_a_copy_that_fails_in_a_thread_raises_its_error(self):
+        missing = ClientError({"Error": {"Code": "NoSuchKey"}}, "CopyObject")
+
+        def copy_object(**kwargs):
+            if kwargs["Key"] == "b/7":
+                raise missing
+
+        self.manager._client.copy_object.side_effect = copy_object
+
+        with self.assertRaises(ClientError) as raised:
+            self.manager.copy_objs((f"a/{i}", f"b/{i}") for i in range(40))
+
+        self.assertIs(raised.exception, missing)  # not made again: it is missing
 
 
 @tag('integration')

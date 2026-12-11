@@ -167,7 +167,8 @@ Python tools are dev dependencies for `just lint`. `[tool.mypy]` in `pyproject.t
   one pointing anywhere): listings leave symbolic links out, a path through one names
   nothing or raises (`crosses_link`), and a registration deletes what in an output is
   neither a regular file nor a folder. `path_in_use` refuses such a path, and one in the
-  output folder of a plugin instance that has not ended.
+  output folder of a plugin instance whose job may still run (`in_running_output`); a
+  folder that holds such an output cannot be moved (`holds_running_output`).
 
 ### Shared cache (`core/cache.py`)
 - `CACHES['default']` is Django's `RedisCache` on a Dragonfly of its own, `chris-cache`,
@@ -232,6 +233,21 @@ Python tools are dev dependencies for `just lint`. `[tool.mypy]` in `pyproject.t
   publish_or_cancel`, which cancels it with CODE01 when the task cannot be published. Other
   fields go through `update_if_status`, the remote cleanup through
   `move_remote_cleanup`/`arm_remote_cleanup`; never save an instance whole.
+- CUBE builds a `ts` instance's output itself (its container is not given its inputs),
+  in the registration, once the walk has found the files the plugin wrote, which keep
+  their paths (`plugininstances/services/assembly.py`). `TopologicalMerge` walks each input's output and the paths its
+  link files lead to (`InputWalker`). `LinkTargets` checks each distinct path once and
+  refuses (CODE17) one the owner may not access or whose tree meets the output; one whose
+  objects are read is also refused when it is in the output of an instance whose job may
+  still run (`plugininstances.enums.may_write_output`, which `path_in_use` shares), and
+  so is an input's output that holds one. A path in a feed's folder (`in_feed_folder`),
+  but not in an output, is read only within the output folders found when it was
+  checked, without those whose job may still run (left out with what they hold, and a
+  warning), and is refused when one it reads holds such an output; any other path is
+  read whole and refused when it holds one. `OutputAssembly` copies a chunk at a time
+  (`StorageManager.copy_objs`) and writes link files
+  (`core.registration.LinkFileRegistrar`); both are registered with the plugin's own
+  files. The 'unextpath' parameters' copies and links go through `OutputAssembly` too.
 - Remote execution goes through pfcon via `plugininstances/services/`: `abstractjobs.
   PluginInstanceJob` handles auth-token refresh and job id prefixing; `PluginInstanceAppJob`,
   `PluginInstanceCopyJob`, `PluginInstanceUploadJob`, `PluginInstanceDeleteJob` are the

@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
-from django.test import TestCase, tag
+from django.test import SimpleTestCase, TestCase, tag
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
@@ -14,8 +14,16 @@ from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 from psycopg.errors import UniqueViolation
 
-from core.models import (ChrisFolder, ChrisFile, ChrisLinkFile, PathAccessError,
-                         path_in_use, validate_path_access, user_can_access_obj)
+from core.models import (
+    ChrisFolder,
+    ChrisFile,
+    ChrisLinkFile,
+    PathAccessError,
+    in_feed_folder,
+    path_in_use,
+    validate_path_access,
+    user_can_access_obj,
+)
 from core.serializers import public_link_follows
 from core.storage import connect_storage
 from core.storage.helpers import mock_storage
@@ -97,6 +105,29 @@ class ChrisFileModelTests(ModelTests):
                 mock.call.delete_obj(new_path),  # an object no row names
                 mock.call.copy_obj(self.upload_path, new_path),
                 mock.call.delete_obj(self.upload_path)])
+
+
+class FeedFolderTests(SimpleTestCase):
+    def test_a_feeds_folder_and_what_is_in_it_are_in_it(self):
+        for path in (
+            "home/u/feeds/feed_1",
+            "home/u/feeds/feed_12/pl-a_3/data/x.txt",
+            "home/feeds/feeds/feed_1",  # a user named 'feeds'
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(in_feed_folder(path))
+
+    def test_other_paths_are_not(self):
+        for path in (
+            "home/u/feeds",
+            "home/u/feeds/feed_",
+            "home/u/feeds/feed_1x",
+            "home/u/feeds/notes",
+            "home/u/uploads/feed_1",
+            "SHARED/feed_1",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(in_feed_folder(path))
 
 
 class PlainPathTests(ModelTests):

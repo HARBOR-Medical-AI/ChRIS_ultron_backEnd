@@ -6,7 +6,6 @@ environment (ChRIS / pfcon interface) as well as deleting them when finished.
 
 import logging
 import os
-import re
 import io
 import secrets
 import time
@@ -21,17 +20,24 @@ from pfconclient.exceptions import (PfconRequestException,
 
 from django.utils import timezone
 from django.conf import settings
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from rest_framework.authtoken.models import Token
 
 from core.utils import json_zip2str
-from core.models import (ChrisFolder, ChrisLinkFile, PathAccessError,
-                         validate_path_access)
-from core.registration import FileRegistrar, FolderIndex, Stopped, parent_path
-from core.storage import IrregularFile, in_tree, is_plain_path, sanitized_path
+from core.models import ChrisLinkFile
+from core.registration import (
+    FileRegistrar,
+    FolderIndex,
+    LinkFileRegistrar,
+    Stopped,
+    parent_path,
+    registered_path,
+)
+from core.storage import IrregularFile, sanitized_path, tree_relative
 from plugininstances.models import PluginInstance, PluginInstanceLock
 from userfiles.models import UserFile
 from .abstractjobs import ARM_REMOTE_CLEANUP, PluginInstanceJob
+from .assembly import InputWalker, LinkTargets, OutputAssembly, TopologicalMerge
 
 
 logger = logging.getLogger(__name__)
@@ -50,12 +56,12 @@ class PluginInstanceAppJob(PluginInstanceJob):
         self.l_plugin_inst_param_instances = self.c_plugin_inst.get_parameter_instances()
         # the token of the registration this object runs, whether it resumes an earlier
         # run's, the output files it expects (their paths in the output folder, sanitized),
-        # the link files it wrote and how many output files it registered
+        # and how many output files and link files it registered
         self._registration_token = None
         self._resume = False
         self._expected = set()
-        self._links_written = set()
         self._files_registered = 0
+        self._links_registered = 0
 
     def run(self):
         """
@@ -196,7 +202,7 @@ class PluginInstanceAppJob(PluginInstanceJob):
         Check a plugin instance app job's execution status. If the job has timed out then
         the job is cancelled. Otherwise the job's execution status is fetched from the
         remote and, once the job has ended (with or without errors), the instance moves
-        on: an upload job, or a task of its own that registers the output files.
+        on: either an upload job or a task of its own that registers the output files.
         """
         if self.c_plugin_inst.status == 'started':
             job_id = self.str_job_id
@@ -315,44 +321,6 @@ class PluginInstanceAppJob(PluginInstanceJob):
                     group_by_instance = param_inst.value
         return plg_inst_ids, regexs, group_by_instance
 
-    def get_ts_plugin_instance_input_objs(self):
-        """
-        Get a tuple whose first element is a dictionary with keys that are the ids of
-        each input plugin instance to this 'ts' plugin instance. The values of
-        this dictionary are also dictionaries containing the output dir of the plugin
-        instances and the list of all the objects under the output dir that match a
-        regular expression. The second element of the tuple indicates the value of the
-        'groupByInstance' flag for this 'ts' plugin instance.
-        """
-        job_id = self.str_job_id
-        plg_inst_ids, regexs, group_by_instance = self.get_ts_plugin_instance_parameters()
-
-        d_objs = {}
-        for i, inst_id in enumerate(plg_inst_ids):
-            try:
-                plg_inst = PluginInstance.objects.get(pk=int(inst_id))
-            except PluginInstance.DoesNotExist:
-                logger.error(f"[CODE05,{job_id}]: Couldn't find any plugin instance with "
-                             f"id {inst_id} while processing input instances to 'ts' "
-                             f"plugin instance with id {self.c_plugin_inst.id}")
-                self.c_plugin_inst.error_code = 'CODE05'
-                raise
-
-            output_path = plg_inst.get_output_path()
-            all_obj_paths = set()
-            visited_paths = set()
-            self.find_all_storage_object_paths(output_path, all_obj_paths, visited_paths)
-
-            if (i < len(regexs)) and regexs[i]:
-                r = re.compile(regexs[i])
-                d_objs[plg_inst.id] = {'output_path': output_path,
-                                       'objs': [obj for obj in all_obj_paths if
-                                                r.search(obj)]}
-            else:
-                d_objs[plg_inst.id] = {'output_path': output_path,
-                                       'objs': list(all_obj_paths)}
-        return d_objs, group_by_instance
-
     def manage_empty_inputdir(self):
         """
         This method is responsible for managing the 'inputdir' in the case of
@@ -384,107 +352,41 @@ class PluginInstanceAppJob(PluginInstanceJob):
             raise
         return str_inputdir
 
-    def _check_path_access(self, linked_path):
-        """
-        Raise a ``ValueError`` (and set the CODE17 error code) if the plugin
-        instance owner is not allowed to access the given path. Authorization is
-        delegated to ``core.models.validate_path_access`` so the exact
-        same rule enforced at job submission time is re-enforced at runtime when
-        ChRIS link files are followed or created (link files can point anywhere,
-        so they must be re-checked).
-        """
-        try:
-            validate_path_access(self.c_plugin_inst.owner, linked_path)
-        except PathAccessError:
-            job_id = self.str_job_id
-            logger.error(
-                f'[CODE17,{job_id}]: Found unauthorized input path {linked_path} '
-                f'that the plugin instance owner is not allowed to access')
-            self.c_plugin_inst.error_code = 'CODE17'
-            raise ValueError(f'Invalid input path: {linked_path}')
-
-    def find_all_storage_object_paths(self, storage_path, obj_paths, visited_paths):
-        """
-        Find all object storage paths from the passed storage path (a file or a folder)
-        by recursively following ChRIS links. The resulting set of object paths is given
-        by the obj_paths set argument. A path in the tree of one listed already is not
-        listed again, which ends a loop of links.
-        """
-        if not any(in_tree(storage_path, visited) for visited in visited_paths):
-            visited_paths.add(storage_path.rstrip('/'))
-            job_id = self.str_job_id
-            output_dir = self.c_plugin_inst.get_output_path()
-
-            try:
-                l_ls = self.storage_manager.ls(storage_path)
-            except SoftTimeLimitExceeded:
-                raise
-            except Exception as e:
-                logger.error(f'[CODE06,{job_id}]: Error while listing storage files '
-                             f'in {storage_path}, detail: {str(e)}')
-                self.c_plugin_inst.error_code = 'CODE06'
-                raise
-
-            for obj_path in l_ls:
-                if obj_path.endswith('.chrislink'):
-                    try:
-                        linked_path = self.storage_manager.download_obj(
-                            obj_path).decode().strip()
-                    except SoftTimeLimitExceeded:
-                        raise
-                    except Exception as e:
-                        logger.error(f'[CODE08,{job_id}]: Error while downloading file '
-                                     f'{obj_path} from storage, detail: {str(e)}')
-                        self.c_plugin_inst.error_code = 'CODE08'
-                        raise
-
-                    if f'{output_dir}/'.startswith(linked_path.rstrip('/') + '/'):
-                        # link files are not allowed to point to the output dir or any
-                        # of its ancestors
-                        logger.error(
-                            f'[CODE17,{job_id}]: Found invalid input path {linked_path} '
-                            f'pointing to an ancestor of the output dir: '
-                            f'{output_dir}')
-                        self.c_plugin_inst.error_code = 'CODE17'
-                        raise ValueError(f'Invalid input path: {linked_path}')
-
-                    # link files can point anywhere, so re-enforce the access rule
-                    # to prevent following links into unauthorized data
-                    self._check_path_access(linked_path)
-
-                    self.find_all_storage_object_paths(linked_path, obj_paths,
-                                                       visited_paths)  # recursive call
-                obj_paths.add(obj_path)
-
     def create_zip_file(self, storage_paths):
         """
         Create job zip file ready for transmission to the remote from a list of storage
-        paths (prefixes).
+        paths: the objects of each path and of the paths its link files lead to
+        (``InputWalker``), each once. An object under the path is at its path relative to
+        it, and the object the path names at its name, as an in-network pfcon on fslink
+        storage puts them; one reached through a link file is at its whole path. Two
+        objects at one name are both written, and extraction keeps the last one, as that
+        pfcon's copies do.
         """
-        job_id = self.str_job_id
         memory_zip_file = io.BytesIO()
-        all_obj_paths = set()
+        walker = InputWalker(self.storage_manager, self._link_targets(), self.fail)
+        zipped = set()
 
-        with zipfile.ZipFile(memory_zip_file, 'w', zipfile.ZIP_DEFLATED) as job_data_zip:
+        with zipfile.ZipFile(
+            memory_zip_file, "w", zipfile.ZIP_DEFLATED
+        ) as job_data_zip:
             for storage_path in storage_paths:
-                obj_paths = set()
-                visited_paths = set()
+                # as validate_paths stores it: white space and slashes stripped
+                top = storage_path.strip().strip("/")
 
-                self.find_all_storage_object_paths(storage_path, obj_paths,
-                                                   visited_paths)
-                for obj_path in obj_paths:
-                    if obj_path not in all_obj_paths:  # add a file to the zip only once
-                        try:
-                            contents = self.storage_manager.download_obj(obj_path)
-                        except Exception as e:
-                            logger.error(f'[CODE08,{job_id}]: Error while downloading file '
-                                         f'{obj_path} from storage, detail: {str(e)}')
-                            self.c_plugin_inst.error_code = 'CODE08'
-                            raise
-                        
-                        zip_path = obj_path.replace(storage_path, '', 1).lstrip('/')
-                        job_data_zip.writestr(zip_path, contents)
-                        all_obj_paths.add(obj_path)
+                for obj in walker.objects(top):
+                    if obj.path in zipped:  # add a file to the zip only once
+                        continue
+                    relative = tree_relative(obj.path, top)
+
+                    if relative is not None:
+                        zip_path = relative
+                    elif obj.path == top:
+                        zip_path = os.path.basename(obj.path)
+                    else:
+                        zip_path = obj.path.lstrip("/")
+
+                    job_data_zip.writestr(zip_path, walker.read(obj.path))
+                    zipped.add(obj.path)
 
         memory_zip_file.seek(0)
         return memory_zip_file
@@ -545,245 +447,36 @@ class PluginInstanceAppJob(PluginInstanceJob):
     def _expect(self, path):
         """
         Have the registration register the file at ``path`` in the output folder, under
-        the path ``sanitize_obj_names`` gives it. Not a file whose name has nothing but
-        commas and white space (that renaming deletes it), nor a link file (a plugin may
-        not write one: the registration deletes it), nor a path with a '.' or '..' name
-        in it (``is_plain_path``), which no row may have: the rows are inserted in bulk,
-        without the check of ``ChrisFile.save``.
+        the path ``sanitize_obj_names`` gives it, unless that file gets no row
+        (``registered_path``).
         """
-        path = sanitized_path(path)
-        if path and is_plain_path(path) and not path.endswith('.chrislink'):
+        path = registered_path(path)
+        if path:
             self._expected.add(path)
 
-    def _handle_unextpath_parameters(self, unextpath_parameters_dict):
+    def _link_targets(self):
         """
-        Internal method to handle parameters of type 'unextpath' passed to the
-        plugin instance app job.
+        The ``LinkTargets`` of this job, which check the paths its link files lead to and
+        the paths it copies against its owner's access, the instance's output folder, and
+        the outputs of plugin instances whose job may still be running. A refusal at the
+        submission (``create_zip_file``) logs CODE17, but ``run`` then cancels the
+        instance with CODE01, as for any failure of the zip.
         """
-        output_dir: str = self.c_plugin_inst.get_output_path()
-        owner = self.c_plugin_inst.owner
+        return LinkTargets(
+            self.storage_manager,
+            self.c_plugin_inst.get_output_path(),
+            self.c_plugin_inst.owner,
+            self.fail,
+        )
 
-        (link_parent_folder, _) = ChrisFolder.objects.get_or_create(
-            path=output_dir, owner=owner)
-
-        for param_flag in unextpath_parameters_dict:
-            # each parameter value is a string of one or more paths separated by comma
-            path_list = unextpath_parameters_dict[param_flag].split(',')
-
-            for path in path_list:
-                self._create_chris_link_file(path, link_parent_folder)
-
-    def _create_chris_link_file(self, linked_path, parent_folder):
+    def fail(self, code, message):
         """
-        Internal method to create output ChRIS link files generated for the plugin
-        instance.
-
-        NOTE:
-        Full storage path names are given to the link file names, allowing
-        for each copy argument to have its own link file in the output directory.
-
-        NB: This preservation could exhaust DB string lengths!
+        Log ``message`` under the error ``code`` of this job (``[CODEnn,<job id>]:
+        ...``) and set the code on the instance, which it ends with unless a later step
+        sets another.
         """
-        job_id: str = self.str_job_id
-        output_dir: str = self.c_plugin_inst.get_output_path()
-        owner = self.c_plugin_inst.owner
-        path = linked_path.rstrip('/')
-
-        if f'{output_dir}/'.startswith(path + '/'):
-            # paths are not allowed to point to the output dir or any
-            # of its ancestors
-            logger.error(f'[CODE17,{job_id}]: Found invalid input path {linked_path} '
-                         f'pointing to an ancestor of the output dir: '
-                         f'{output_dir}')
-            self.c_plugin_inst.error_code = 'CODE17'
-            raise ValueError(f'Invalid input path: {linked_path}')
-
-        # re-enforce the access rule: only paths the plugin instance owner is
-        # authorized to access may be turned into output link files
-        self._check_path_access(path)
-
-        # another link to the same path in the same folder (from two parents' outputs) is
-        # this one: written and counted once
-        if (path, parent_folder.path) in self._links_written:
-            return
-        self._links_written.add((path, parent_folder.path))
-
-        name = path.replace('/', '_')
-        try:
-            # a folder, or a file: a path that is neither gets no link file
-            if (ChrisFolder.objects.filter(path=path).exists()
-                    or self.storage_manager.obj_exists(path)):
-                link_file = self._save_link_file(
-                    self._link_file(path, owner, parent_folder, name), name)
-                logger.debug(f'Creating link file -->'
-                             f'{link_file.fname.name}<-- for job {job_id}')
-                # what it holds is the path it links
-                self.c_plugin_inst.size += len(link_file.path.encode())
-        except SoftTimeLimitExceeded:
-            raise
-        except Exception as e:
-            logger.error(f'[CODE09,{job_id}]: Error while creating link file '
-                         f'to {path} from {parent_folder.path} in storage, '
-                         f'detail: {str(e)}')
-            self.c_plugin_inst.error_code = 'CODE09'
-            raise
-
-    @staticmethod
-    def _link_file(path, owner, parent_folder, name):
-        """
-        The link file named ``name`` in ``parent_folder`` to ``path``: the one an earlier
-        run of the registration created, whose storage object saving it writes again
-        (pfcon's fslink storage removes every link file from an output folder it lists),
-        or a new one. Raises when that name links another path: two paths whose names
-        come out the same.
-        """
-        fname = os.path.join(parent_folder.path, f'{name}.chrislink')
-        link_file = ChrisLinkFile.objects.filter(fname=fname).first()
-
-        if link_file is None:
-            return ChrisLinkFile(path=path, owner=owner, parent_folder=parent_folder)
-
-        if link_file.path != path:
-            raise ValueError(f'{fname} links {link_file.path}, not {path}')
-        return link_file
-
-    @staticmethod
-    def _save_link_file(link_file, name):
-        """
-        Save ``link_file``, named ``name``, which writes its storage object, and return
-        it; or the row another run of the registration inserted since ``_link_file``
-        looked, when that row links the same path (raises when it links another).
-        """
-        try:
-            with transaction.atomic():
-                link_file.save(name=name)
-        except IntegrityError:
-            other = ChrisLinkFile.objects.get(fname=link_file.fname.name)
-            if other.path != link_file.path:
-                raise ValueError(f'{other.fname.name} links {other.path}, '
-                                 f'not {link_file.path}') from None
-            return other
-        return link_file
-
-    def _handle_unextpath_parameters_innetwork_filesystem(self, unextpath_parameters_dict):
-        """
-        Internal method to handle parameters of type 'unextpath' passed to the
-        plugin instance app job.
-
-        NOTE:
-        Full storage path names are now preserved in the copy process, allowing
-        for each copy argument to be preserved in its own directory tree in the
-        destination.
-
-        NB: This preservation could exhaust DB string lengths!
-        """
-        job_id: str = self.str_job_id
-        outputdir: str = self.c_plugin_inst.get_output_path()
-
-        for param_flag in unextpath_parameters_dict:
-            # each parameter value is a string of one or more paths separated by comma
-            path_list = unextpath_parameters_dict[param_flag].split(',')
-
-            for path in path_list:
-                try:
-                    obj_list = self.storage_manager.ls(path)
-                except SoftTimeLimitExceeded:
-                    raise
-                except Exception as e:
-                    logger.error(f'[CODE06,{job_id}]: Error while listing storage files '
-                                 f'in {path}, detail: {str(e)}')
-                    self.c_plugin_inst.error_code = 'CODE06'
-                    raise
-
-                if len(obj_list) == 1 and obj_list[0] == path:  # path was a file
-                    path = os.path.dirname(path)
-                    str_source_trace_dir = path.replace('/', '_')
-                else:
-                    str_source_trace_dir = path.rstrip('/').replace('/', '_')
-
-                obj_output_path_prefix = outputdir + '/' + str_source_trace_dir
-
-                for obj in obj_list:
-                    # Uncomment the following to fire up a trace event, accessible via
-                    #                   telnet localhot 6900
-                    # Note, you might need to change the term_size on an ad-hoc manner
-                    # set_trace(host = "0.0.0.0", port = 6900, term_size = (223, 60))
-                    obj_output_path = obj_output_path_prefix + '/' + obj.replace(
-                        path, '', 1).lstrip('/')
-                    self._copy_to_output(obj, obj_output_path)
-
-    def _handle_ts_unextracted_input_objs(self, d_ts_input_objs, group_by_instance):
-        """
-        Internal method to handle a 'ts' plugin's input instances' filtered objects
-        (which are not extracted from object storage).
-        """
-        job_id = self.str_job_id
-        outputdir = self.c_plugin_inst.get_output_path()
-        owner = self.c_plugin_inst.owner
-        link_folders = {}
-
-        for plg_inst_id in d_ts_input_objs:
-            plg_inst_output_path = d_ts_input_objs[plg_inst_id]['output_path']
-            obj_list = d_ts_input_objs[plg_inst_id]['objs']
-            plg_inst_outputdir = outputdir
-
-            if group_by_instance:
-                plg_inst_outputdir = os.path.join(outputdir, str(plg_inst_id))
-
-            for obj in obj_list:
-                obj_output_path = os.path.join(plg_inst_outputdir, obj.replace(
-                    plg_inst_output_path, '', 1).lstrip('/'))
-
-                if obj.endswith('.chrislink'):
-                    try:
-                        path = self.storage_manager.download_obj(obj).decode().strip()
-                    except SoftTimeLimitExceeded:
-                        raise
-                    except Exception as e:
-                        logger.error(f'[CODE08,{job_id}]: Error while downloading file '
-                                     f'{obj} from storage, detail: {str(e)}')
-                        self.c_plugin_inst.error_code = 'CODE08'
-                        raise
-
-                    folder_path = os.path.dirname(obj_output_path)
-                    parent_folder = link_folders.get(folder_path)
-
-                    if parent_folder is None:
-                        (parent_folder, _) = ChrisFolder.objects.get_or_create(
-                            path=folder_path,
-                            owner=owner)
-                        link_folders[folder_path] = parent_folder
-
-                    # also the one an earlier run created: the remote removed its file
-                    self._create_chris_link_file(path, parent_folder)
-                else:
-                    self._copy_to_output(obj, obj_output_path)
-
-    def _copy_to_output(self, obj, obj_output_path):
-        """
-        Copy the object at ``obj`` in storage to ``obj_output_path`` in the output folder,
-        which the registration then expects, unless an earlier run of the registration
-        copied it there (and renamed it, if its name has commas). A copy that fails is
-        logged and raised, with CODE09.
-        """
-        job_id = self.str_job_id
-        outputdir = self.c_plugin_inst.get_output_path()
-        path = obj_output_path[len(outputdir) + 1:]
-        renamed = f'{outputdir}/{sanitized_path(path)}'
-        try:
-            if not (self.storage_manager.obj_exists(obj_output_path)
-                    or (renamed != obj_output_path
-                        and self.storage_manager.obj_exists(renamed))):
-                self.storage_manager.copy_obj(obj, obj_output_path)
-        except SoftTimeLimitExceeded:
-            raise
-        except Exception as e:
-            logger.error(f'[CODE09,{job_id}]: Error while copying file '
-                         f'from {obj} to {obj_output_path} in storage, '
-                         f'detail: {str(e)}')
-            self.c_plugin_inst.error_code = 'CODE09'
-            raise
-        self._expect(path)
+        logger.error(f"[{code},{self.str_job_id}]: {message}")
+        self.c_plugin_inst.error_code = code
 
     def handle_finished_successfully_status(self):
         """
@@ -799,9 +492,9 @@ class PluginInstanceAppJob(PluginInstanceJob):
 
     def _job_ended(self):
         """
-        The remote job has ended, whichever way: the task that moves the instance on, out of
-        'started', has its output uploaded (an upload job, on the queue of submissions) or
-        registered (the registration asks the remote how the job ended).
+        The remote job has ended, whichever way: the task that moves the instance on, out
+        of 'started', has its output uploaded (an upload job, on the queue of submissions)
+        or registered (the registration asks the remote how the job ended).
         """
         now = timezone.now()
 
@@ -834,7 +527,7 @@ class PluginInstanceAppJob(PluginInstanceJob):
         Whether registering the output registers ``max_files`` files at most, as far as
         storage tells before the registration fetches anything from the remote. It
         counts the files the plugin wrote (an in-network remote's are in storage already)
-        and those the registration adds to them (see register_output_files_on_success):
+        and those the registration adds to them (see ``_assemble``):
         for each path of the 'unextpath' parameters, a copy of every object under it or
         one link file (copies_unextpath_objects), and for a 'ts' plugin a copy of every
         object of its input instances' outputs (its filters can only leave some out). It
@@ -846,9 +539,7 @@ class PluginInstanceAppJob(PluginInstanceJob):
         if not self.pfcon_client.pfcon_innetwork:
             return False
 
-        unextpath_parameters_dict, _ = self.get_plugin_instance_path_parameters()
-        unextpaths = [path for value in unextpath_parameters_dict.values()
-                      for path in value.split(',')]
+        unextpaths = self._unextpaths()
         plg_inst_ids, _, _ = self.get_ts_plugin_instance_parameters()
         inputs = PluginInstance.objects.filter(
             pk__in=[int(inst_id) for inst_id in plg_inst_ids]).select_related(
@@ -895,8 +586,7 @@ class PluginInstanceAppJob(PluginInstanceJob):
         # the total of what this run registers: a run again counts every file again
         self.c_plugin_inst.size = 0
         self._expected = set()
-        self._links_written = set()
-        self._files_registered = 0
+        self._files_registered = self._links_registered = 0
         remote_status = self._remote_job_status()
 
         if self.registration_overtaken():
@@ -921,10 +611,16 @@ class PluginInstanceAppJob(PluginInstanceJob):
         else:
             outcome = (f'it ends {final}' if ended
                        else f'it is {ended.status} already, which stays')
-        logger.info('Registered %d output files and %d link files (%d bytes) of job %s in '
-                    '%.1f s: %s', self._files_registered,
-                    len(self._links_written), self.c_plugin_inst.size, self.str_job_id,
-                    time.monotonic() - started, outcome)
+        logger.info(
+            "Registered %d output files and %d link files (%d bytes) of job %s in "
+            "%.1f s: %s",
+            self._files_registered,
+            self._links_registered,
+            self.c_plugin_inst.size,
+            self.str_job_id,
+            time.monotonic() - started,
+            outcome,
+        )
 
     def give_up_registration(self, error_code):
         """
@@ -1047,30 +743,15 @@ class PluginInstanceAppJob(PluginInstanceJob):
             if self.registration_overtaken():
                 return 'cancelled'  # what follows writes links and copies
 
-            logger.info('Copying local output files for job %s in file '
-                        'storage', job_id)
-            # upload files from unextracted path parameters
-            d_unextpath_params, _ = self.get_plugin_instance_path_parameters()
-            if d_unextpath_params:
-                if self.copies_unextpath_objects():
-                    self._handle_unextpath_parameters_innetwork_filesystem(
-                        d_unextpath_params)
-                else:
-                    self._handle_unextpath_parameters(d_unextpath_params)
-
-            # upload files from filtered input instance paths ('ts' plugins)
-            if self.c_plugin_inst.plugin.meta.type == 'ts':
-                d_ts_input_objs, tf = self.get_ts_plugin_instance_input_objs()
-                self._handle_ts_unextracted_input_objs(d_ts_input_objs, tf)
-
-            self._register_output_files()  # register output files in the DB
+            # register output files in the DB, with what the parameters add to them
+            self._register_output_files(self._assemble if self._assembles() else None)
         except Stopped:
-            return 'cancelled'  # overtaken: the final status is another's to write
+            return "cancelled"  # overtaken: the final status is another's to write
         except SoftTimeLimitExceeded:
             raise
         except Exception:
             self._log_unreported_failure()
-            return 'cancelled'  # giving up
+            return "cancelled"  # giving up
         return 'finishedSuccessfully'
 
     def _receive_output(self, job_file_content):
@@ -1179,14 +860,17 @@ class PluginInstanceAppJob(PluginInstanceJob):
         # from the status the status check checked
         self.cancel_exec('CODE10', self.c_plugin_inst.status)
 
-    def _register_output_files(self):
+    def _register_output_files(self, assemble=None):
         """
         Register the output files the registration expects (those the remote wrote or
-        sent, and the copies this run made), with their sizes, in batches of rows
-        (core.registration), as one walk of the output folder in storage finds them:
+        sent), with their sizes, in batches of rows (core.registration), as one walk of
+        the output folder in storage finds them:
             - CUBE's own link files, which have rows already, are left as they are;
             - any other link file is refused and deleted (CODE07 when that fails): a
-              plugin may not write one, which a later job would follow;
+              plugin may not write one, which a later job would follow. So is a link
+              file that an earlier run wrote but did not insert the row of, which this
+              run writes again (unless it has lost the registration to a newer run,
+              whose link file it may be: it then stops);
             - on filesystem storage, anything that is neither a regular file nor a
               folder (a symbolic link, a FIFO...) is refused and deleted the same way: a
               link can point anywhere, another user's files included. A file expected
@@ -1198,9 +882,11 @@ class PluginInstanceAppJob(PluginInstanceJob):
         apart (listing_tries: a listing of object storage, or of a network filesystem,
         may lag the writes), for a minute after the first. Files missing after the last
         walk fail the registration, with CODE14; a listing that fails ends it with
-        CODE15. A run that resumes an earlier one inserts only the
-        files without a row. The size of the files registered is added to the
-        instance's.
+        CODE15. Only once every file expected is found does ``assemble``, when given,
+        add what it takes from elsewhere in storage (``_assemble_output``): its copies
+        are registered in the same batches as the plugin's files, its link files in
+        batches of their own. A run that resumes an earlier one inserts only the files
+        without a row. The size of the files registered is added to the instance's.
         """
         job_id = self.str_job_id
         logger.info('Registering output files with job %s', job_id)
@@ -1213,8 +899,14 @@ class PluginInstanceAppJob(PluginInstanceJob):
         registrar = FileRegistrar(UserFile, owner, FolderIndex(output, owner),
                                   resume=self._resume,
                                   should_stop=self.registration_overtaken)
+        # where the plugin wrote files, which no copy replaces
+        plugin_files = (
+            frozenset(self._expected) if assemble is not None else frozenset()
+        )
         try:
             self._find_expected_files(output, registrar)
+            if assemble is not None and not self._expected:
+                self._assemble_output(assemble, registrar, plugin_files)
             registrar.close()
         finally:
             self._files_registered = registrar.files
@@ -1226,6 +918,91 @@ class PluginInstanceAppJob(PluginInstanceJob):
                          f'output and storage, detail: {err_msg}')
             self.c_plugin_inst.error_code = 'CODE14'
             raise ValueError(err_msg)
+
+    def _assemble_output(self, assemble, registrar, plugin_files):
+        """
+        Run ``assemble`` with an ``OutputAssembly`` that adds to the output what it takes
+        from elsewhere in storage, never in place of a file the plugin wrote
+        (``plugin_files``): ``registrar`` registers its copies, and a
+        ``LinkFileRegistrar`` on the registrar's folders registers its link files, whose
+        bytes are added to the instance's size.
+        """
+        output = self.c_plugin_inst.get_output_path()
+        owner = self.c_plugin_inst.owner
+        links = LinkFileRegistrar(
+            owner,
+            registrar.folders,
+            self.storage_manager,
+            should_stop=self.registration_overtaken,
+        )
+        assembly = OutputAssembly(
+            self.storage_manager,
+            output,
+            registrar,
+            links,
+            self._link_targets(),
+            plugin_files,
+            self.registration_overtaken,
+            self.fail,
+        )
+        started = time.monotonic()
+        try:
+            assemble(assembly)
+            assembly.close()
+        finally:
+            self._links_registered = links.files
+            self.c_plugin_inst.size += links.bytes
+
+        logger.info(
+            "Assembled the output of job %s from %d copies and %d link files in %.1f s",
+            self.str_job_id,
+            assembly.copies,
+            links.files,
+            time.monotonic() - started,
+        )
+
+    def _assembles(self):
+        """
+        Whether the registration adds to the output what is elsewhere in storage
+        (``_assemble``): for 'unextpath' parameters, or for a 'ts' plugin.
+        """
+        return bool(self._unextpaths()) or self.c_plugin_inst.plugin.meta.type == "ts"
+
+    def _assemble(self, assembly):
+        """
+        Add to the output what is elsewhere in storage: for each path of the 'unextpath'
+        parameters a link file in the output folder, or a copy of each of its objects
+        (``copies_unextpath_objects``, ``OutputAssembly.copy_tree``); and for a 'ts'
+        plugin the objects of its input instances' outputs (``TopologicalMerge``).
+        """
+        unextpaths = self._unextpaths()
+
+        if unextpaths:
+            logger.info(
+                "Copying local output files for job %s in file storage", self.str_job_id
+            )
+        for path in unextpaths:
+            if self.copies_unextpath_objects():
+                assembly.copy_tree(path)
+            else:
+                assembly.link(path, assembly.output)
+
+        if self.c_plugin_inst.plugin.meta.type == "ts":
+            ids, regexes, group_by_instance = self.get_ts_plugin_instance_parameters()
+            TopologicalMerge.of(
+                ids, regexes, group_by_instance, assembly, self.fail
+            ).run()
+
+    def _unextpaths(self):
+        """
+        The paths of the plugin's 'unextpath' parameters.
+        """
+        unextpath_parameters_dict, _ = self.get_plugin_instance_path_parameters()
+        return [
+            path
+            for value in unextpath_parameters_dict.values()
+            for path in value.split(",")
+        ]
 
     def _find_expected_files(self, output, registrar):
         """
@@ -1257,8 +1034,10 @@ class PluginInstanceAppJob(PluginInstanceJob):
         and out of the files expected, a link file that is not CUBE's (``links``) is
         refused, and so is what is neither a regular file nor a folder. The files
         expected at or under such a path are no longer expected (``_skip_refused``),
-        but for a name that renaming gives a file the walk met. Returns whether it met
-        names that renaming would change.
+        but for a name that renaming gives a file the walk met. A run that another has
+        taken over, or a cancel, refuses no link file: it stops (``Stopped``), as the
+        link file may be the newer run's. Returns whether it met names that renaming
+        would change.
         """
         start, refused, renamed = len(output) + 1, set(), set()
 
@@ -1271,6 +1050,8 @@ class PluginInstanceAppJob(PluginInstanceJob):
             elif obj.path in links:
                 continue
             elif path.endswith('.chrislink'):
+                if self.registration_overtaken():  # it may be a newer run's
+                    raise Stopped()
                 self._refuse(obj.path, 'link file')
             elif sanitized_path(path) != path:
                 renamed.add(sanitized_path(path))

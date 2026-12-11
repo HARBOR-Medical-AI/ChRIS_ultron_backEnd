@@ -132,6 +132,23 @@ def test_token_refused_stops_asking():
     assert api.auth_mode == "basic"
 
 
+def test_totals_tell_a_count_that_failed_from_zero():
+    session = FakeSession(
+        responses=[FakeResponse(200, cj(total=2)), FakeResponse(200, cj(total=0))]
+    )
+    assert make_api(session).totals() == {"feeds": 2, "instances": 0}  # nosec B101 - pytest assertion
+
+    # a server error, a timeout, and a list that holds no total
+    for failure in (
+        FakeResponse(503, text="busy"),
+        requests.Timeout("slow"),
+        FakeResponse(200, cj()),
+    ):
+        session = FakeSession(responses=[FakeResponse(200, cj(total=2)), failure])
+        api = make_api(session)
+        assert api.totals() is None  # nosec B101 - pytest assertion
+
+
 # -- measured call -----------------------------------------------------------------------
 
 def test_call_records_error_status_and_observer():

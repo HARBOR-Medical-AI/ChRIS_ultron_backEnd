@@ -95,11 +95,11 @@ Both planes share `chris_api.py` (the Collection+JSON adapter): the data-plane e
 
 **Note:** `--sleepLength` produces two workload classes — storage/registration pressure at `0`, scheduling/long-active-job pressure at `>0`.
 
-**Note on the merge:** the `pl-topologicalcopy` *container* is a no-op (it only logs) — CUBE itself assembles the merge output server-side (`plugininstances/services/pluginjobs.py`, `get_ts_plugin_instance_input_objs`). For a CUBE benchmark this is a feature, not a caveat: the fan-in topology measures pure CUBE-side merge cost (storage walks, symlink/registration under `fslink`) with zero plugin-compute noise. The harness runs it with `--groupByInstance` (the usual way), which gives each parent its own subdir in the merged output and prevents same-named files from sibling branches colliding. CUBE zips `--filter` regexes positionally with `--plugininstances` and copies everything for parents beyond the regex list, so a single `.*` covers all parents.
+**Note on the merge:** the `pl-topologicalcopy` *container* is a no-op (it only logs) — CUBE itself assembles the merge output server-side, in the registration of the merge (`plugininstances/services/assembly.py`, `TopologicalMerge`). For a CUBE benchmark this is a feature, not a caveat: the fan-in topology measures pure CUBE-side merge cost (storage walks, hard links and registration under `fslink`) with zero plugin-compute noise. The harness runs it with `--groupByInstance` (the usual way), which gives each parent its own subdir in the merged output and prevents same-named files from sibling branches colliding. CUBE zips `--filter` regexes positionally with `--plugininstances` and copies everything for parents beyond the regex list, so a single `.*` covers all parents.
 
 ## 6. Topologies
 
-Three topologies satisfy the issue's "three different topologies" requirement and exercise distinct scheduler paths.
+Three topologies satisfy the issue's "three different topologies" requirement and exercise distinct scheduler paths; the layered diamond comes in two variants (§6.3, §6.4).
 
 ### 6.1 Linear
 
@@ -127,6 +127,14 @@ root -> fan-out -> merge -> fan-out -> merge   (repeated)
 
 Repeated split/merge waves, graph-size effects. Primary axes: **branch count**, **layer count**.
 
+This is a **data-multiplication workload**: each branch copies its whole input and each merge collects every branch, so a merge outputs `branches` times its layer's input. With the full-tier baseline (4 branches, 10 files) the merges output 40, 160, 640 … files, 655,360 at layer 8, and the feed ends with 1,747,610 files. Its makespan therefore grows geometrically with the layer count whatever CUBE's per-file cost; the constant-data variant (§6.4) measures what a layer costs at constant data.
+
+### 6.4 Layered Diamond at Constant Data (`diamond_constant`)
+
+The same DAG, with one `--filter` regex per branch of each merge: branch `b` keeps the files whose index ends in a digit `d` with `d mod branches = b` (`dbg-bigfiles` names its files `file-<n>.dat` and `pl-simpledsapp` only prefixes them), so a merge keeps one of the `branches` copies of each file and outputs `file_count` files at every layer. The `layers` axis then measures what each added layer (its branches and its merge) costs at constant data. Branches past the tenth keep nothing (`(?!)`).
+
+Its paths grow with the layers and with the digits of the instance ids. At `layers: 16` the deepest file path is about 880 characters with 3-digit ids, about 980 with 5-digit ids and 1,030 with 6-digit ids, past the 1,024 a ChRIS path may have. Run it on a stack whose instance ids are below 100,000, such as the fresh stack of a campaign.
+
 ## 7. The Escalation Engine
 
 Because the goal is *find the breaking point*, the runner is an auto-escalating **OFAT** engine, not a Cartesian matrix: hold every dimension at a baseline, escalate one axis in binary steps until a hard failure, record the breaking point, recover, move on.
@@ -134,7 +142,7 @@ Because the goal is *find the breaking point*, the runner is an auto-escalating 
 ### 7.1 Algorithm
 
 ```python
-for topology in (linear, fanout_fanin, diamond):
+for topology in (linear, fanout_fanin, diamond, diamond_constant):
     for axis in axes_of(topology):
         level = 1
         while level <= cap:
@@ -150,7 +158,7 @@ for topology in (linear, fanout_fanin, diamond):
 
 - **PASS** — keep escalating.
 - **DEGRADED** — an SLO (service-level objective) breach (p95 over threshold, throughput collapse, makespan knee): record and **keep escalating**; the aim is the hard wall, noting where bending begins.
-- **FAIL** (any 5xx, `finishedWithError`/`cancelled`, no-progress timeout, scenario timeout, DAG build error, service crash) — breaking point for the axis; recover and continue.
+- **FAIL** (any 5xx, `finishedWithError`/`cancelled`, no-progress timeout, scenario timeout, DAG build error, service crash, a number of registered files other than the topology's) — breaking point for the axis; recover and continue.
 
 Treating a latency-threshold breach as a stop would halt escalation early and hide the real wall — hence DEGRADED ≠ FAIL. Repeats at a level short-circuit on the first FAIL: re-running an already-broken stack proves nothing and costs up to a scenario timeout each.
 
@@ -161,6 +169,7 @@ Treating a latency-threshold breach as a stop would halt escalation early and hi
 | linear | depth, concurrent_feeds, file_count | size=1KiB, count=10, depth=4, feeds=1, poll=2s |
 | fanout_fanin | branch_count, merge_count, concurrent_feeds, file_count | merges=1, others as above |
 | diamond | branch_count, layer_count, concurrent_feeds | as above |
+| diamond_constant | layer_count | as above |
 
 - **file_count** escalates hard — `1, 10, 100, 1000, 10000, …` — the real `fslink` control-plane stressor.
 - **file_size** is a 2-point sanity check — `{1KiB, 1MiB}` — with the non-`fslink` caveat.
@@ -230,7 +239,7 @@ The most valuable output is not pass/fail — it is the **approach-to-failure cu
 
 ## 10. Failure Criteria & Recovery
 
-**Hard failure (stops the axis, records the breaking point):** any instance ends `finishedWithError`/`cancelled`; any 5xx or request timeout; healthcheck timeout or any service unreachable/exited; no-progress timeout; scenario timeout; a DAG that could not be fully created.
+**Hard failure (stops the axis, records the breaking point):** any instance ends `finishedWithError`/`cancelled`; any 5xx or request timeout; healthcheck timeout or any service unreachable/exited; no-progress timeout; scenario timeout; a DAG that could not be fully created; a scenario whose feeds registered a different number of files than its topology produces (`files_registered:<registered>/<expected>`; each builder states how many files each node outputs, and `db_deltas` records `files_delta` and `files_expected`): without this check, lost or duplicated output would pass. A scenario is not checked (its notes say `files_registered_unchecked`) while CUBE may still be removing or adding an earlier scenario's files. With cleanup, that is after a cleanup that did not quiesce within `quiesce_timeout_s`, until a later cleanup finds the feed and instance counts back at those read when the last checked scenario started (a count request that fails counts as not back). With `--no-cleanup`, it is every scenario after one that failed, as its instances may still be running. A run assumes CUBE is idle when it starts, so the first scenario is always checked: after an interrupted run, wait for its deletions to end, or `just bench-nuke`.
 
 "No progress" means no status transition *and no secondary evidence of work*: instances in CUBE-internal work states (`registeringFiles`/`uploading`/`copying`) or `started` with a live job container count as progressing — a single long phase (10k-file registration, a long `sleepLength`) must not read as a stall.
 

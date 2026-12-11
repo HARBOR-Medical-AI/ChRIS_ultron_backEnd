@@ -1,3 +1,6 @@
+from django.db.models import Q
+
+
 STATUS_CHOICES = [("created", "Default initial"),
                   ("waiting", "Waiting to be scheduled"),
                   ("copying", "Copying files to compute env"),  # when supported
@@ -35,3 +38,36 @@ REMOTE_CLEANUP_STATUSES = frozenset(status for status, _ in REMOTE_CLEANUP_STATU
 # handle_remote_cleanup drives every instance in 'deletingData')
 ARM_REMOTE_CLEANUP = {'remote_cleanup_status': 'deletingData',
                       'remote_cleanup_retry_count': 0}
+
+# the statuses of a remote cleanup that has not ended: it ends from either
+REMOTE_CLEANUP_RUNNING = ["deletingData", "deletingContainers"]
+
+# the remote cleanup statuses of a cancelled instance whose remote job may still be
+# running: those of a cleanup that has not ended. A cancel does not stop the job, and
+# pfcon refuses the cleanup's data delete while it runs, but not on 'filesystem' storage,
+# where the cleanup may already be deleting containers. 'failed' is not one of them: a
+# cancelled instance's cleanup fails only once the remote says that the job has ended or
+# does not know it, or after MAX_REMOTE_CLEANUP_WAIT_RETRIES more failures past
+# MAX_REMOTE_CLEANUP_RETRIES while it says neither (``PluginInstanceDeleteJob._give_up``).
+# A job that pfcon starts once the cleanup has ended is counted again only when the
+# cleanup is armed again (``PluginInstanceJob.submitted``).
+RUNNING_JOB_CLEANUP_STATUSES = REMOTE_CLEANUP_RUNNING
+
+
+def may_write_output(prefix: str = "") -> Q:
+    """
+    A ``Q`` for the plugin instances whose plugin may still write into their output
+    folder: those in an active status, and the cancelled ones whose remote job may still
+    be running (``RUNNING_JOB_CLEANUP_STATUSES``). While it runs, a plugin can put a
+    symbolic link in place of any folder of its output, so nothing may be stored there or
+    read from there. ``prefix`` is the lookup path from the filtered model to the plugin
+    instance, such as 'plugin_inst__' for ``ChrisFolder``.
+    """
+    active = Q(**{f"{prefix}status__in": ACTIVE_STATUSES})
+    cancelled = Q(
+        **{
+            f"{prefix}status": "cancelled",
+            f"{prefix}remote_cleanup_status__in": RUNNING_JOB_CLEANUP_STATUSES,
+        }
+    )
+    return active | cancelled

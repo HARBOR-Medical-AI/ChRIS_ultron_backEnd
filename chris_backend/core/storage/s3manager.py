@@ -10,10 +10,11 @@ S3-compatible services (MinIO, Ceph, S3Proxy, etc.) because their ETags are not
 MD5 hashes. We disable this via botocore.config.Config below.
 """
 
+import contextlib
 import logging
 import time
 from itertools import batched
-from typing import AnyStr, Iterator, List, Optional
+from typing import AnyStr, Callable, Iterator, List, Optional
 
 import boto3
 from botocore.config import Config
@@ -219,6 +220,15 @@ class S3Manager(ObjectStorageManager):
                 time.sleep(0.4)
             else:
                 break
+
+    @contextlib.contextmanager
+    def _copier(self) -> Iterator[Callable[[str, str], None]]:
+        """
+        ``copy_obj``: a boto3 client may be shared by threads, but not made by several at
+        once, so it is made here, in the calling thread, before any copy.
+        """
+        self.__get_client()
+        yield self.copy_obj
 
     def delete_obj(self, file_path: str) -> None:
         """

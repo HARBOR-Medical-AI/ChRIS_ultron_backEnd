@@ -62,9 +62,10 @@ tiers:
       scenario_timeout_s: 1200
       quiesce_timeout_s: 300
     topologies:
-      linear:        {axes: {depth: 16, file_count: 1000, feeds: 8}}
-      fanout_fanin:  {axes: {branches: 16, feeds: 8}}
-      diamond:       {axes: {branches: 8, layers: 4}}
+      linear:           {axes: {depth: 16, file_count: 1000, feeds: 8}}
+      fanout_fanin:     {axes: {branches: 16, feeds: 8}}
+      diamond:          {axes: {branches: 8, layers: 4}}
+      diamond_constant: {axes: {layers: 4}}
 
   # Overnight on the dedicated Linux box; pushes each axis toward the breaking point.
   # The linear `feeds` axis is the combined-stress "marquee number" (how many concurrent
@@ -91,9 +92,11 @@ tiers:
       scenario_timeout_s: 3600
       quiesce_timeout_s: 900
     topologies:
-      linear:        {axes: {depth: 64, file_count: 100000, feeds: 128}}
-      fanout_fanin:  {axes: {branches: 64, feeds: 64, file_count: 10000, merges: 8}}
-      diamond:       {axes: {branches: 32, layers: 16, feeds: 32}}
+      linear:           {axes: {depth: 64, file_count: 100000, feeds: 128}}
+      fanout_fanin:     {axes: {branches: 64, feeds: 64, file_count: 10000, merges: 8}}
+      diamond:          {axes: {branches: 32, layers: 16, feeds: 32}}
+      # the same DAG with each merge keeping file_count files: layers add work, not data
+      diamond_constant: {axes: {layers: 16}}
 
   # State-aging measurement — run as alternating pairs in a loop:
   #   aging-grow:  ALWAYS with --no-cleanup; accumulates DB rows (~56k file rows

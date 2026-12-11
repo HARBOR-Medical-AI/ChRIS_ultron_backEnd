@@ -22,7 +22,7 @@ import itertools
 import json
 import re
 import time
-from typing import Iterator
+from typing import Iterator, Optional
 
 from celery.exceptions import SoftTimeLimitExceeded
 from pfconclient import client as pfcon
@@ -440,11 +440,12 @@ class PluginInstanceJob(abc.ABC):
         logger.info(f'Scheduling remote cleanup for job {self.str_job_id}')
         self.enqueue_run('PluginInstanceDeleteJob')
 
-    def delete_all_remote_containers(self) -> bool:
+    def delete_all_remote_containers(self) -> Optional[bool]:
         """
         Delete all remote containers (copy, plugin, upload, delete) for this plugin
         instance's job from the remote compute environment. Returns True if all
-        deletions succeeded, False if any failed.
+        deletions succeeded, False if any failed, and None at the first one the remote
+        does not answer, without trying the others.
         """
         job_id = self.str_job_id
         cr = self.c_plugin_inst.compute_resource
@@ -464,9 +465,13 @@ class PluginInstanceJob(abc.ABC):
         for job_type in job_types:
             try:
                 self._delete(job_type, job_id)
-            except PfconRequestException:
-                logger.error(f'[CODE12,{job_id}]: Error deleting {job_type} container '
-                             f'from pfcon at url -->{self.pfcon_client.url}<--')
+            except PfconRequestException as e:
+                logger.error(
+                    f"[CODE12,{job_id}]: Error deleting {job_type} container "
+                    f"from pfcon at url -->{self.pfcon_client.url}<--"
+                )
+                if e.code is None:  # nor would the remote answer the next deletions
+                    return None
                 all_succeeded = False
         return all_succeeded
     

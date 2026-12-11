@@ -3,11 +3,12 @@ Tests for benchmarks.run_bench — scenario params, tier filtering, level rollup
 """
 
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
-from benchmarks import run_bench
+from benchmarks import run_bench, topologies
 from benchmarks.config import PluginPin, PluginPins, load_pins, load_tier
 from benchmarks.metrics import MetricSink
 from benchmarks.models import (Classification, LevelResult, PluginRole, PollResult,
@@ -15,11 +16,21 @@ from benchmarks.models import (Classification, LevelResult, PluginRole, PollResu
                                ScenarioParams, ScenarioResult, StatusTimeline, Verdict)
 from benchmarks.results import ResultsStore
 from benchmarks.chris_api import ChrisApiError, HttpResult
-from benchmarks.run_bench import (RUN_STATS_SETTLE_S, BenchmarkRunner, _filter_tier,
-                                  _level_row, _override_baseline, apply_build_errors,
-                                  build_workload_manifest, effective_poll_cadence,
-                                  make_scenario_params, pin_mismatch_message,
-                                  pin_mismatches, resolve_plugin)
+from benchmarks.run_bench import (
+    RUN_STATS_SETTLE_S,
+    BenchmarkRunner,
+    _filter_tier,
+    _level_row,
+    _override_baseline,
+    apply_build_errors,
+    apply_file_count,
+    build_workload_manifest,
+    effective_poll_cadence,
+    make_scenario_params,
+    pin_mismatch_message,
+    pin_mismatches,
+    resolve_plugin,
+)
 from benchmarks.broker import CELERY_QUEUES
 from benchmarks.stats_sampler import sampler_record
 
@@ -53,7 +64,8 @@ def test_filter_tier_topology_and_cap_override():
 def test_filter_tier_axis_drops_topologies_without_it():
     f = _filter_tier(load_tier("full"), topology=None, axis="layers", cap=None,
                      repeat=None)
-    assert set(f.topology_axes) == {"diamond"}        # only diamond has a 'layers' axis
+    # only the diamonds have a 'layers' axis
+    assert set(f.topology_axes) == {"diamond", "diamond_constant"}  # nosec B101 - pytest assertion
 
 
 def test_filter_tier_rejects_unknown_topology_and_axis():
@@ -99,6 +111,41 @@ def test_apply_build_errors_escalates_to_fail():
     hard = Classification(Verdict.FAIL, ("no_progress",))
     assert apply_build_errors(hard, ["x"]) is hard
     assert apply_build_errors(clean, []) is clean
+
+
+def test_apply_file_count_fails_a_scenario_that_registered_other_files():
+    passed, degraded = (
+        Classification(Verdict.PASS),
+        Classification(Verdict.DEGRADED, ("p95",)),
+    )
+
+    for classification in (passed, degraded):
+        for registered in (40, 60):  # files lost, or files registered twice
+            wrong = apply_file_count(
+                classification, {"files_delta": registered, "files_expected": 50}
+            )
+            assert wrong.verdict is Verdict.FAIL  # nosec B101 - pytest assertion
+            assert wrong.criteria == (  # nosec B101 - pytest assertion
+                *classification.criteria,
+                f"files_registered:{registered}/50",
+            )
+        assert (
+            apply_file_count(  # nosec B101 - pytest assertion
+                classification, {"files_delta": 50, "files_expected": 50}
+            )
+            is classification
+        )
+
+    # a scenario that failed otherwise keeps its criteria: its count proves nothing more
+    hard = Classification(Verdict.FAIL, ("no_progress",))
+    assert apply_file_count(hard, {"files_delta": 0, "files_expected": 50}) is hard  # nosec B101 - pytest assertion
+    # nor does the count of one that started while the last cleanup's deletions went on
+    assert (
+        apply_file_count(  # nosec B101 - pytest assertion
+            passed, {"files_delta": 40, "files_expected": 50}, settled=False
+        )
+        is passed
+    )
 
 
 def test_effective_poll_cadence_scales_with_feeds():
@@ -303,6 +350,10 @@ class _Waits:
         return {"samples": 1}
 
 
+#: a snapshot of the database's counters, for a runner that runs several scenarios
+SNAPSHOT = {"at": 0.0, "server_start": "s", "wal_bytes": 0}
+
+
 def _scenario_runner(monkeypatch, tmp_path, *, cleanup):
     """
     A runner whose adapters are fakes that record, in order, what ``run_scenario`` does.
@@ -330,6 +381,7 @@ def _scenario_runner(monkeypatch, tmp_path, *, cleanup):
     runner = BenchmarkRunner.__new__(BenchmarkRunner)   # no API or Docker connection
     runner.tier = load_tier("smoke")
     runner.cleanup = cleanup
+    runner.settled, runner.quiet_counts = True, None
     runner.store = ResultsStore(tmp_path)
     runner.docker = runner.api = runner.broker = None
     runner.sampler_docker = SimpleNamespace(name="the sampler's client")
@@ -338,7 +390,17 @@ def _scenario_runner(monkeypatch, tmp_path, *, cleanup):
     runner.pg_stats = SimpleNamespace(reset=lambda: events.append("pg_stats reset"))
     runner._global_counts = lambda: {}
     runner._db_snapshot = snapshot
-    runner._db_deltas = lambda *a: events.append("db deltas") or {}
+    runner.files_lost = 0  # how many fewer the count finds
+
+    def db_deltas(before, feeds, files_expected):
+        events.append("db deltas")
+        runner.files_expected = files_expected
+        return {
+            "files_delta": files_expected - runner.files_lost,
+            "files_expected": files_expected,
+        }
+
+    runner._db_deltas = db_deltas
     runner._cleanup_and_quiesce = lambda *a: (events.append("cleanup"),
                                               runner._sink.record_resource(AFTER_WINDOW))
     runner._persist_scenario = lambda *a: events.append("persist") or events.append(a)
@@ -410,6 +472,170 @@ def test_a_scenario_rolls_up_and_persists_the_samples_of_its_workload_window(mon
     assert (resources, queues) == ([IN_WINDOW], [])  # nosec B101 - pytest assertion
     assert result.sampler == runner.fake_sampler.summary()  # nosec B101 - pytest assertion
     assert runner.fake_sampler.docker is runner.sampler_docker  # nosec B101 - pytest assertion
+
+
+def test_a_scenario_checks_the_files_its_topology_produces_for_all_its_feeds(
+    monkeypatch, tmp_path
+):
+    runner, _ = _scenario_runner(monkeypatch, tmp_path, cleanup=True)
+    params = make_scenario_params(runner.tier.baseline, 2.0, "linear", "feeds", 4, 0)
+    passed = runner.run_scenario(params)
+    runner, _ = _scenario_runner(monkeypatch, tmp_path, cleanup=True)
+    runner.files_lost = 1
+    lost = runner.run_scenario(params)
+
+    expected = topologies.build("linear", params).expected_files * 4
+    assert runner.files_expected == expected  # nosec B101 - pytest assertion
+    assert passed.classification.verdict is not Verdict.FAIL  # nosec B101 - pytest assertion
+    assert lost.classification.verdict is Verdict.FAIL  # nosec B101 - pytest assertion
+    assert lost.classification.criteria[-1] == (  # nosec B101 - pytest assertion
+        f"files_registered:{expected - 1}/{expected}"
+    )
+
+
+def test_a_scenario_after_a_cleanup_that_did_not_settle_leaves_its_count_unchecked(
+    monkeypatch, tmp_path
+):
+    runner, _ = _scenario_runner(monkeypatch, tmp_path, cleanup=True)
+    runner.settled, runner.files_lost = False, 1  # the last cleanup's deletions go on
+
+    result = runner.run_scenario(
+        make_scenario_params(runner.tier.baseline, 2.0, "linear", "depth", 1, 0)
+    )
+
+    assert result.classification.verdict is not Verdict.FAIL  # nosec B101 - pytest assertion
+    assert "files_registered_unchecked" in result.notes  # nosec B101 - pytest assertion
+
+
+def test_a_failed_scenario_that_keeps_its_feeds_leaves_the_next_unchecked(
+    monkeypatch, tmp_path
+):
+    runner, _ = _scenario_runner(monkeypatch, tmp_path, cleanup=False)
+    runner._db_snapshot = lambda: dict(SNAPSHOT)  # two scenarios
+    params = make_scenario_params(runner.tier.baseline, 2.0, "linear", "depth", 1, 0)
+    runner.files_lost = 1  # it fails, and may leave instances running
+
+    failed = runner.run_scenario(params)
+    after = runner.run_scenario(params)
+
+    assert failed.classification.verdict is Verdict.FAIL  # nosec B101 - pytest assertion
+    assert not runner.settled  # nosec B101 - pytest assertion
+    assert "files_registered_unchecked" in after.notes  # nosec B101 - pytest assertion
+
+
+def _quiescing_runner(*readings):
+    """
+    A runner whose cleanup is the real one, with no wait (``quiesce_timeout_s`` 0),
+    reading CUBE's feed and instance counts (``ChrisApi.totals``) from ``readings`` in
+    turn, each (feeds, instances) or None for a request that failed (the last again
+    once they run out), and a feed deletion that CUBE accepts.
+    """
+    runner = BenchmarkRunner.__new__(BenchmarkRunner)
+    tier = load_tier("smoke")
+    runner.tier = replace(
+        tier, thresholds=replace(tier.thresholds, quiesce_timeout_s=0)
+    )
+    runner.settled, runner.quiet_counts = True, None
+    counts = iter(readings)
+    last = [None]
+
+    def totals():
+        last[0] = next(counts, last[0])
+        if last[0] is None:
+            return None
+        feeds, instances = last[0]
+        return {"feeds": feeds, "instances": instances}
+
+    runner.api = SimpleNamespace(delete_feed=lambda feed_id: True, totals=totals)
+    return runner
+
+
+def test_a_cleanup_that_does_not_quiesce_leaves_cube_unsettled():
+    runner = _quiescing_runner((2, 7))  # the scenario's feed is still there
+    notes = []
+
+    runner._cleanup_and_quiesce(
+        [SimpleNamespace(feed_id=1)], {"feeds": 1, "instances": 1}, notes
+    )
+
+    assert not runner.settled  # nosec B101 - pytest assertion
+    assert notes == ["quiesce_incomplete_after_0s"]  # nosec B101 - pytest assertion
+
+
+def test_cube_settles_only_back_at_the_counts_of_the_last_settled_scenario():
+    # an earlier scenario's feed (5 instances) went on being deleted after its cleanup
+    # gave up, and is gone; this scenario's (1 feed, 2 instances) is not yet
+    runner = _quiescing_runner((1, 2))
+    runner.settled, runner.quiet_counts = False, {"feeds": 0, "instances": 0}
+    before = {"feeds": 1, "instances": 5}  # the earlier feed was still counted
+
+    runner._cleanup_and_quiesce([SimpleNamespace(feed_id=2)], before, [])
+    assert not runner.settled  # nosec B101 - pytest assertion
+
+    # a scenario that built no feed settles once the counts are back there
+    runner = _quiescing_runner((0, 0))
+    runner.settled, runner.quiet_counts = False, {"feeds": 0, "instances": 0}
+    runner._cleanup_and_quiesce([], {"feeds": 1, "instances": 5}, [])
+    assert runner.settled  # nosec B101 - pytest assertion
+
+
+def test_a_count_that_fails_in_the_cleanup_leaves_cube_unsettled():
+    # read as 0, it would pass for settled while the deletions go on
+    runner = _quiescing_runner(None)
+    notes = []
+    runner._cleanup_and_quiesce(
+        [SimpleNamespace(feed_id=1)], {"feeds": 1, "instances": 1}, notes
+    )
+    assert not runner.settled  # nosec B101 - pytest assertion
+    assert notes == ["quiesce_incomplete_after_0s"]  # nosec B101 - pytest assertion
+
+    runner = _quiescing_runner(None)
+    runner.settled, runner.quiet_counts = False, {"feeds": 0, "instances": 0}
+    runner._cleanup_and_quiesce([], {"feeds": 0, "instances": 0}, [])
+    assert not runner.settled  # nosec B101 - pytest assertion
+
+
+def test_a_passing_scenario_that_keeps_its_feeds_leaves_cube_settled(
+    monkeypatch, tmp_path
+):
+    runner, _ = _scenario_runner(monkeypatch, tmp_path, cleanup=False)
+
+    result = runner.run_scenario(
+        make_scenario_params(runner.tier.baseline, 2.0, "linear", "depth", 1, 0)
+    )
+
+    assert result.classification.verdict is not Verdict.FAIL  # nosec B101 - pytest assertion
+    assert runner.settled  # nosec B101 - pytest assertion
+
+
+def test_db_deltas_record_the_files_the_topology_produces():
+    runner = BenchmarkRunner.__new__(BenchmarkRunner)
+    runner._global_counts = lambda: {"feeds": 3, "instances": 9, "files": 70}
+    runner.api = SimpleNamespace(get_feed_instances=lambda feed_id: [{"size": 5}])
+
+    deltas = runner._db_deltas(
+        {"feeds": 2, "instances": 4, "files": 10}, [SimpleNamespace(feed_id=1)], 60
+    )
+
+    assert (deltas["files_delta"], deltas["files_expected"]) == (60, 60)  # nosec B101 - pytest assertion
+    assert deltas["registered_output_bytes"] == 5  # nosec B101 - pytest assertion
+
+
+def test_a_scenario_that_starts_unsettled_keeps_the_last_settled_counts(
+    monkeypatch, tmp_path
+):
+    runner, _ = _scenario_runner(monkeypatch, tmp_path, cleanup=True)
+    runner._db_snapshot = lambda: dict(SNAPSHOT)  # two scenarios
+    params = make_scenario_params(runner.tier.baseline, 2.0, "linear", "depth", 1, 0)
+    runner.settled, runner.quiet_counts = False, {"feeds": 0, "instances": 0}
+    runner._global_counts = lambda: {"feeds": 3, "instances": 9, "files": 0}
+
+    runner.run_scenario(params)
+    assert runner.quiet_counts == {"feeds": 0, "instances": 0}  # nosec B101 - pytest assertion
+
+    runner.settled = True
+    runner.run_scenario(params)
+    assert runner.quiet_counts == {"feeds": 3, "instances": 9, "files": 0}  # nosec B101 - pytest assertion
 
 
 def test_a_scenario_that_keeps_its_feeds_has_no_cleanup_window(monkeypatch, tmp_path):

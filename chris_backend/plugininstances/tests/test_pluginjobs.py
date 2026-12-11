@@ -17,6 +17,7 @@ from pfconclient import client as pfcon
 from pfconclient.exceptions import PfconRequestException
 
 from core.models import ChrisInstance, ChrisFolder, ChrisLinkFile
+from core.registration import FileRegistrar, FolderIndex
 from userfiles.models import UserFile
 from core.storage import StorageObject, connect_storage
 from plugins.models import PluginMeta, Plugin
@@ -25,6 +26,7 @@ from plugininstances.models import (BoolParameter, ComputeResource, PathParamete
                                     PluginInstance, StrParameter)
 from plugininstances.services import abstractjobs, pluginjobs, copyjobs
 from plugininstances.services.abstractjobs import PluginInstanceJob
+from plugininstances.services.assembly import InputObject, InputWalker
 from plugininstances.services.uploadjobs import PluginInstanceUploadJob
 from plugininstances.tests.test_abstractjobs import Clock
 from plugininstances.tests.test_transitions import PluginInstanceFixture
@@ -32,6 +34,26 @@ from plugininstances.tests.test_transitions import PluginInstanceFixture
 
 COMPUTE_RESOURCE_URL = settings.COMPUTE_RESOURCE_URL
 CHRIS_SUPERUSER_PASSWORD = settings.CHRIS_SUPERUSER_PASSWORD
+
+
+def assemble(job, step, plugin_files=frozenset()):
+    """
+    Run ``step(assembly)`` as the registration of ``job`` runs its assembly of the output
+    (``_assemble_output``), and insert the rows still due. Returns the file registrar.
+    """
+    output = job.c_plugin_inst.get_output_path()
+    owner = job.c_plugin_inst.owner
+    registrar = FileRegistrar(UserFile, owner, FolderIndex(output, owner))
+    job._assemble_output(step, registrar, plugin_files)
+    registrar.close()
+    return registrar
+
+
+def input_walker(job):
+    """
+    The ``InputWalker`` that ``job`` walks its inputs with.
+    """
+    return InputWalker(job.storage_manager, job._link_targets(), job.fail)
 
 
 class PluginInstanceAppJobTests(TestCase):
@@ -423,7 +445,8 @@ class PluginInstanceAppJobTests(TestCase):
         job.expect_json_files = mock.Mock()
         job.enqueue_run = mock.Mock()
         job._register_output_files = mock.Mock(
-            side_effect=lambda: setattr(pl_inst, 'size', pl_inst.size + size))
+            side_effect=lambda *args: setattr(pl_inst, "size", pl_inst.size + size)
+        )
         return job
 
     def test_register_output_on_success_persists_size(self):
@@ -475,7 +498,7 @@ class PluginInstanceAppJobTests(TestCase):
         pl_inst = self._create_plugin_inst()
         job = self._registering_job(pl_inst, 64)
 
-        def cancelled_meanwhile():
+        def cancelled_meanwhile(assemble=None):
             pl_inst.size += 64
             # the API cancels the instance while its files are being registered
             PluginInstance.objects.get(pk=pl_inst.pk).transition('cancelled',
@@ -688,45 +711,63 @@ class PluginInstanceAppJobTests(TestCase):
         # the second run resumes the first: it finds the rows there and inserts none
         self.assertEqual(inserts, [[False], []])
 
+    def _link(self, pl_inst, *targets):
+        """
+        Have a run of the registration of ``pl_inst`` write link files in its output
+        folder to ``targets``, its objects deleted at the end of the test.
+        """
+        job = pluginjobs.PluginInstanceAppJob(PluginInstance.objects.get(pk=pl_inst.pk))
+        self.addCleanup(self.storage_manager.delete_path, pl_inst.get_output_path())
+
+        def step(assembly):
+            for target in targets:
+                assembly.link(target, assembly.output)
+
+        assemble(job, step)
+        return job
+
     def test_a_link_file_written_again_keeps_its_row(self):
-        pl_inst = self._create_plugin_inst()
-        user = User.objects.get(username=self.username)
-        folder = pl_inst.output_folder
+        pl_inst = self._create_plugin_inst("registeringFiles")
         linked = f'home/{self.username}/uploads'
-        name = linked.replace('/', '_')
+        ChrisFolder.objects.get_or_create(path=linked, owner=pl_inst.owner)
+        fname = f"{pl_inst.get_output_path()}/{linked.replace('/', '_')}.chrislink"
 
-        first = pluginjobs.PluginInstanceAppJob._link_file(linked, user, folder, name)
-        first.save(name=name)
-        again = pluginjobs.PluginInstanceAppJob._link_file(linked, user, folder, name)
+        self._link(pl_inst, linked)
+        self.storage_manager.delete_obj(fname)  # a remote's listing deleted it
+        self._link(pl_inst, linked)  # a run again
 
-        self.assertEqual(again.pk, first.pk)
-        again.save(name=name)  # writes its storage object again, no second row
-        self.assertEqual(ChrisLinkFile.objects.filter(fname=first.fname.name).count(), 1)
+        self.assertEqual(ChrisLinkFile.objects.filter(fname=fname).count(), 1)
+        self.assertEqual(self.storage_manager.download_obj(fname), linked.encode())
 
     def test_a_link_file_name_that_links_another_path_is_refused(self):
-        pl_inst = self._create_plugin_inst()
-        user = User.objects.get(username=self.username)
-        folder = pl_inst.output_folder
-        # 'a/b_c' and 'a_b/c' both come out as 'a_b_c'
-        first = pluginjobs.PluginInstanceAppJob._link_file('a/b_c', user, folder, 'a_b_c')
-        first.save(name='a_b_c')
+        pl_inst = self._create_plugin_inst("registeringFiles")
+        # 'uploads/b_c' and 'uploads_b/c' both come out as 'uploads_b_c'
+        first, second = (
+            f"home/{self.username}/{path}" for path in ("uploads/b_c", "uploads_b/c")
+        )
+        for path in (first, second):
+            ChrisFolder.objects.get_or_create(path=path, owner=pl_inst.owner)
 
-        with self.assertRaisesRegex(ValueError, 'links a/b_c, not a_b/c'):
-            pluginjobs.PluginInstanceAppJob._link_file('a_b/c', user, folder, 'a_b_c')
+        with (
+            self.assertLogs("plugininstances.services.pluginjobs", "ERROR") as logs,
+            self.assertRaisesRegex(ValueError, f"links {first}, not {second}"),
+        ):
+            self._link(pl_inst, first, second)
+
+        self.assertIn("[CODE09,", logs.output[0])
 
     def test_two_links_to_one_path_in_one_run_are_written_and_counted_once(self):
         pl_inst = self._create_plugin_inst('registeringFiles')
-        job = pluginjobs.PluginInstanceAppJob(pl_inst)
-        folder = pl_inst.output_folder
         linked = f'home/{self.username}/uploads/data'
         ChrisFolder.objects.get_or_create(path=linked, owner=pl_inst.owner)
 
-        job._create_chris_link_file(linked, folder)
-        size = pl_inst.size
-        job._create_chris_link_file(linked + '/', folder)  # from another parent's output
+        job = self._link(pl_inst, linked, linked + "/")  # from another parent's output
 
-        self.assertEqual(pl_inst.size, size)
-        self.assertEqual(ChrisLinkFile.objects.filter(parent_folder=folder).count(), 1)
+        self.assertEqual(job.c_plugin_inst.size, len(linked))
+        self.assertEqual(job._links_registered, 1)
+        self.assertEqual(
+            ChrisLinkFile.objects.filter(parent_folder=pl_inst.output_folder).count(), 1
+        )
 
     def test_submitting_a_job_another_task_submitted_does_not_cancel_it(self):
         pl_inst = self._create_plugin_inst('scheduled')
@@ -790,34 +831,36 @@ class PluginInstanceAppJobTests(TestCase):
         self.assertEqual(db_inst.remote_cleanup_status, 'deletingData')
         job.enqueue_run.assert_called_once_with('PluginInstanceDeleteJob')
 
-    def test_create_chris_link_file_refuses_unauthorized_path(self):
+    def test_a_link_file_to_a_path_its_owner_may_not_access_is_refused(self):
         """
-        Test whether _create_chris_link_file refuses to create a link file to a
-        path the plugin instance owner is not allowed to access.
+        Test whether the registration refuses to write a link file to a path the plugin
+        instance owner is not allowed to access.
         """
-        pl_inst = self._create_plugin_inst('started')
+        pl_inst = self._create_plugin_inst("registeringFiles")
         job = pluginjobs.PluginInstanceAppJob(pl_inst)
-
         other = User.objects.create_user(username='other', password='other-pass')
         other_folder, _ = ChrisFolder.objects.get_or_create(
             path='home/other/uploads', owner=other)
-
-        parent_folder, _ = ChrisFolder.objects.get_or_create(
-            path=pl_inst.get_output_path(), owner=pl_inst.owner)
 
         # refusing the unauthorized path logs at ERROR (CODE17) before raising;
         # capture/suppress with assertLogs and verify the expected message fired
         with self.assertLogs('plugininstances.services.pluginjobs',
                               level='ERROR') as cm:
             with self.assertRaises(ValueError):
-                job._create_chris_link_file(other_folder.path, parent_folder)
+                assemble(
+                    job,
+                    lambda assembly: assembly.link(other_folder.path, assembly.output),
+                )
         self.assertEqual(pl_inst.error_code, 'CODE17')
         self.assertTrue(any('CODE17' in msg and 'home/other/uploads' in msg
                             for msg in cm.output))
+        self.assertFalse(
+            ChrisLinkFile.objects.filter(parent_folder=pl_inst.output_folder).exists()
+        )
 
-    def test_find_all_storage_object_paths_refuses_unauthorized_link(self):
+    def test_a_walk_of_an_input_refuses_an_unauthorized_link(self):
         """
-        Test whether find_all_storage_object_paths refuses to follow a ChRIS link
+        Test whether the walk of a plugin instance's input refuses to follow a ChRIS link
         file pointing to a path the plugin instance owner is not allowed to access.
         """
         pl_inst = self._create_plugin_inst('started')
@@ -830,27 +873,24 @@ class PluginInstanceAppJobTests(TestCase):
         link_obj = storage_path + '/secret.chrislink'
 
         job.storage_manager = mock.Mock()
-        job.storage_manager.ls = mock.Mock(return_value=[link_obj])
+        job.storage_manager.tree = mock.Mock(return_value=[StorageObject(link_obj, 18)])
         job.storage_manager.download_obj = mock.Mock(
             return_value=b'home/other/uploads')
 
-        obj_paths = set()
-        visited_paths = set()
         # refusing the unauthorized link logs at ERROR (CODE17) before raising;
         # capture/suppress with assertLogs and verify the expected message fired
         with self.assertLogs('plugininstances.services.pluginjobs',
                               level='ERROR') as cm:
             with self.assertRaises(ValueError):
-                job.find_all_storage_object_paths(storage_path, obj_paths,
-                                                  visited_paths)
+                list(input_walker(job).objects(storage_path))
         self.assertEqual(pl_inst.error_code, 'CODE17')
         self.assertTrue(any('CODE17' in msg and 'home/other/uploads' in msg
                             for msg in cm.output))
 
-    def test_find_all_storage_object_paths_follows_authorized_link(self):
+    def test_a_walk_of_an_input_follows_an_authorized_link(self):
         """
-        Test whether find_all_storage_object_paths still follows a ChRIS link file
-        pointing to a path the plugin instance owner is allowed to access.
+        Test whether the walk of a plugin instance's input still follows a ChRIS link
+        file pointing to a path the plugin instance owner is allowed to access.
         """
         user = User.objects.get(username=self.username)
         pl_inst = self._create_plugin_inst('started')
@@ -862,49 +902,70 @@ class PluginInstanceAppJobTests(TestCase):
         storage_path = 'home/%s/uploads_input' % self.username
         link_obj = storage_path + '/data.chrislink'
         linked_file = linked_path + '/file.txt'
-
-        def fake_ls(path):
-            if path == storage_path:
-                return [link_obj]
-            if path == linked_path:
-                return [linked_file]
-            return []
+        listings = {
+            storage_path: [StorageObject(link_obj, len(linked_path))],
+            linked_path: [StorageObject(linked_file, 3)],
+        }
 
         job.storage_manager = mock.Mock()
-        job.storage_manager.ls = mock.Mock(side_effect=fake_ls)
+        job.storage_manager.tree = mock.Mock(
+            side_effect=lambda path: listings.get(path, [])
+        )
         job.storage_manager.download_obj = mock.Mock(
             return_value=linked_path.encode())
 
-        obj_paths = set()
-        visited_paths = set()
-        job.find_all_storage_object_paths(storage_path, obj_paths, visited_paths)
+        objects = list(input_walker(job).objects(storage_path))
 
-        self.assertIn(link_obj, obj_paths)
-        self.assertIn(linked_file, obj_paths)
+        self.assertEqual(
+            objects,
+            [
+                InputObject(link_obj, len(linked_path), linked_path),
+                InputObject(linked_file, 3),
+            ],
+        )
         self.assertEqual(pl_inst.error_code, '')
 
-    def test_find_all_storage_object_paths_lists_a_sibling_whose_name_starts_alike(self):
+    def test_a_walk_lists_a_sibling_whose_name_starts_alike(self):
         """
-        Test whether find_all_storage_object_paths lists a linked folder whose name starts
-        with the name of a folder listed already (data_2 after data), but not again a
-        folder in the tree of one listed already.
+        Test whether the walk of an input lists a linked folder whose name starts with
+        the name of a folder listed already (data_2 after data), but not again a folder
+        in the tree of one listed already, and reads each link file once.
         """
         pl_inst = self._create_plugin_inst('started')
         job = pluginjobs.PluginInstanceAppJob(pl_inst)
+        user = User.objects.get(username=self.username)
         base = 'home/%s/uploads' % self.username
-        listings = {f'{base}/data': [f'{base}/data/x'],
-                    f'{base}/data_2': [f'{base}/data_2/y'],
-                    f'{base}/data/sub': [f'{base}/data/sub/z']}
+        links = {
+            f"{base}/in/{i}.chrislink": f"{base}/{path}"
+            for i, path in enumerate(("data", "data_2", "data/sub", "data/"))
+        }
+        listings = {
+            f"{base}/in": [StorageObject(link, 1) for link in links],
+            f"{base}/data": [
+                StorageObject(f"{base}/data/x", 1),
+                StorageObject(f"{base}/data/sub/z", 1),
+            ],
+            f"{base}/data_2": [StorageObject(f"{base}/data_2/y", 1)],
+        }
+        for path in ("data", "data_2", "data/sub"):
+            ChrisFolder.objects.get_or_create(path=f"{base}/{path}", owner=user)
         job.storage_manager = mock.Mock()
-        job.storage_manager.ls = mock.Mock(side_effect=lambda path: listings[path])
+        job.storage_manager.tree = mock.Mock(side_effect=lambda path: listings[path])
+        job.storage_manager.download_obj = mock.Mock(
+            side_effect=lambda path: links[path].encode()
+        )
 
-        obj_paths = set()
-        visited_paths = set()
-        for path in ('data', 'data_2', 'data/sub', 'data/'):
-            job.find_all_storage_object_paths(f'{base}/{path}', obj_paths, visited_paths)
+        objects = [
+            obj.path
+            for obj in input_walker(job).objects(f"{base}/in")
+            if obj.link is None
+        ]
 
-        self.assertEqual(obj_paths, {f'{base}/data/x', f'{base}/data_2/y'})
-        self.assertEqual(job.storage_manager.ls.call_count, 2)
+        self.assertEqual(
+            objects, [f"{base}/data/x", f"{base}/data/sub/z", f"{base}/data_2/y"]
+        )
+        self.assertEqual(job.storage_manager.tree.call_count, 3)
+        self.assertEqual(job.storage_manager.download_obj.call_count, 4)
 
     @tag('integration')
     def test_integration_register_output_files_refuses_remote_link_file(self):
@@ -979,7 +1040,7 @@ class PluginInstanceAppJobTests(TestCase):
     def test_integration_register_output_files_keeps_cube_generated_link_file(self):
         """
         Test whether _register_output_files preserves legit ChRIS link files
-        created by CUBE (via _create_chris_link_file) for 'unextpath'/'ts' flows,
+        created by CUBE for 'unextpath'/'ts' flows,
         i.e. the registration neither registers nor deletes them.
         """
         user = User.objects.get(username=self.username)
@@ -1005,7 +1066,9 @@ class PluginInstanceAppJobTests(TestCase):
         job = pluginjobs.PluginInstanceAppJob(pl_inst)
         parent_folder, _ = ChrisFolder.objects.get_or_create(
             path=outputdir, owner=user)
-        job._create_chris_link_file(target_folder.path, parent_folder)
+        ChrisLinkFile(
+            path=target_folder.path, owner=user, parent_folder=parent_folder
+        ).save(name=target_folder.path.replace("/", "_"))
 
         link_path = (outputdir + '/' +
                      target_folder.path.replace('/', '_') + '.chrislink')
@@ -1136,7 +1199,7 @@ class RegistrationSizeTests(PluginInstanceFixture, TestCase):
 
         self.assertEqual(PluginInstance.objects.get(pk=job.c_plugin_inst.pk).status,
                          'finishedSuccessfully')
-        return job._files_registered + len(job._links_written)
+        return job._files_registered + job._links_registered
 
     def _ts_plugin(self):
         (meta, _) = PluginMeta.objects.get_or_create(name='pl-topologicalcopy', type='ts')
