@@ -12,10 +12,12 @@ import contextlib
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Iterator
+from typing import Iterator, Literal, cast
 
 import docker
 from docker.errors import APIError, ImageNotFound, NotFound
+from docker.models.containers import Container
+from docker.models.images import Image
 
 from .models import ResourceSample
 
@@ -84,11 +86,16 @@ class DockerClient:
         self.project = project
         self.job_label = job_label
         self.exclude_services = exclude_services
-        self._docker = None
+        self._docker: docker.DockerClient | None = None
         self.unavailable_reason: str | None = None
 
         try:
-            client = docker.from_env(**({"timeout": timeout} if timeout else {}))
+            # docker-py takes a float, which its stubs leave out
+            client = (
+                docker.from_env(timeout=timeout)  # type: ignore[arg-type]
+                if timeout
+                else docker.from_env()
+            )
             client.ping()
             self._docker = client
         except Exception as exc:  # noqa: BLE001 - no engine, or one that does not answer
@@ -98,6 +105,13 @@ class DockerClient:
     def available(self) -> bool:
         return self._docker is not None
 
+    @property
+    def _client(self) -> docker.DockerClient:
+        """Return the engine's client, or raise when no engine answered."""
+        if self._docker is None:
+            raise RuntimeError(f"no container engine: {self.unavailable_reason}")
+        return self._docker
+
     # -- container discovery ---------------------------------------------------------
 
     def _service_filter(self) -> dict:
@@ -106,7 +120,7 @@ class DockerClient:
             return {"label": f"com.docker.compose.project={self.project}"}
         return {"label": "com.docker.compose.service"}
 
-    def service_containers(self, all_states: bool = False) -> list:
+    def service_containers(self, all_states: bool = False) -> list[Container]:
         """The stack's service containers that are running, or with ``all_states`` those
         that have stopped too (a worker that exited still has its log).
         """
@@ -123,14 +137,14 @@ class DockerClient:
             if c.labels.get("com.docker.compose.service") not in self.exclude_services
         ]
 
-    def job_containers(self, all_states: bool = False) -> list:
+    def job_containers(self, all_states: bool = False) -> list[Container]:
         if not self._docker:
             return []
         return self._docker.containers.list(
             all=all_states, ignore_removed=True, filters={"label": self.job_label}
         )
 
-    def find_service(self, service: str) -> object | None:
+    def find_service(self, service: str) -> Container | None:
         for c in self.service_containers():
             if c.labels.get("com.docker.compose.service") == service:
                 return c
@@ -143,7 +157,7 @@ class DockerClient:
         Docker's collector); never raises.
         """
         try:
-            frame = self._docker.api.stats(container_id, stream=False, one_shot=True)
+            frame = self._client.api.stats(container_id, stream=False, one_shot=True)
         except NotFound:
             return StatsRead(vanished=True)
         except APIError as exc:
@@ -196,25 +210,31 @@ class DockerClient:
         inspect fails or it has not started.
         """
         try:
-            state = self._docker.api.inspect_container(container_id).get("State") or {}
+            state = self._client.api.inspect_container(container_id).get("State") or {}
         except Exception:  # noqa: BLE001 - best effort
             return None
         return _rfc3339(state.get("StartedAt"))
 
     # -- ops -------------------------------------------------------------------------
 
-    def logs(self, container, tail: int | str = 200, since: float | None = None) -> str:
+    def logs(
+        self,
+        container: Container,
+        tail: int | Literal["all"] = 200,
+        since: float | None = None,
+    ) -> str:
         """The container's last ``tail`` log lines (``"all"`` for every one), only those
         written after the epoch time ``since`` when given.
         """
         try:
-            return container.logs(tail=tail, since=since).decode("utf-8", "replace")
+            log: bytes = container.logs(tail=tail, since=since)
+            return log.decode("utf-8", "replace")
         except Exception as exc:  # noqa: BLE001 - best effort
             return f"<could not read logs: {exc}>"
 
     def log_volume(
         self,
-        container,
+        container: Container,
         since: float,
         needle: bytes | None = None,
     ) -> tuple[int, list[bytes]]:
@@ -264,7 +284,8 @@ class DockerClient:
 
         if container is None:
             raise RuntimeError(f"service {service!r} not running")
-        return container.exec_run(cmd, stream=True).output
+        # with stream=True the output is an iterator, which the stubs cannot tell
+        return cast(Iterator[bytes], container.exec_run(cmd, stream=True).output)
 
     def cgroup_counters(self, service: str) -> dict:
         """Counters of a service container's cgroup since it started:
@@ -346,13 +367,15 @@ class DockerClient:
 
     def info(self) -> dict:
         try:
-            return self._docker.info()
+            info: dict = self._client.info()
+            return info
         except Exception:  # noqa: BLE001
             return {}
 
     def version(self) -> dict:
         try:
-            return self._docker.version()
+            version: dict = self._client.version()
+            return version
         except Exception:  # noqa: BLE001
             return {}
 
@@ -372,12 +395,13 @@ class DockerClient:
             return {"error": str(exc)}
 
 
-def service_name(container) -> str:
+def service_name(container: Container) -> str:
     """The compose service a container runs, or else its own name."""
-    return container.labels.get("com.docker.compose.service", container.name)
+    service: str | None = container.labels.get("com.docker.compose.service")
+    return service if service is not None else (container.name or "")
 
 
-def image_record(image) -> dict:
+def image_record(image: Image) -> dict:
     """What identifies a local image: its id, the digests it is known by (sorted) and its
     architecture. The id of one image differs between image stores (overlay2,
     containerd); the digest of a pulled image does not. On overlay2 only a pulled image
@@ -424,8 +448,12 @@ def resource_sample(
     anon = stats.get("anon", stats.get("rss"))  # cgroup v2, v1
     read, written = _blkio(frame)
 
+    # read_stats refuses a frame without a read time
+    t = _rfc3339(frame.get("read"))
+    if t is None:
+        raise ValueError("a stats frame without a read time")
     return ResourceSample(
-        t=_rfc3339(frame.get("read")),
+        t=t,
         container=ref.name,
         kind=ref.kind,
         cpu_pct=cpu,
@@ -500,10 +528,10 @@ def _cpu_total(frame: dict) -> int | None:
 def _throttled_s(frame: dict, previous: dict | None) -> float | None:
     """Seconds the container's CPU limit held it back since ``previous``."""
 
-    def throttled(f):
-        return ((f.get("cpu_stats") or {}).get("throttling_data") or {}).get(
-            "throttled_time"
-        )
+    def throttled(f: dict) -> int | None:
+        data = (f.get("cpu_stats") or {}).get("throttling_data") or {}
+        value = data.get("throttled_time")
+        return int(value) if value is not None else None
 
     if previous is None:
         return None
@@ -522,9 +550,10 @@ def _rfc3339(value: str | None) -> float | None:
     for the zero time, which Docker gives a container that is not running, or for
     anything else.
     """
-    match = _RFC3339.match(value or "")
+    text = value or ""
+    match = _RFC3339.match(text)
 
-    if not match or value.startswith("0001-01-01"):
+    if not match or text.startswith("0001-01-01"):
         return None
 
     whole, fraction, zone = match.groups()
@@ -532,10 +561,11 @@ def _rfc3339(value: str | None) -> float | None:
     return seconds.timestamp() + float(f"0.{fraction or 0}")
 
 
-def _exec(container, cmd: list) -> tuple[int, str]:
+def _exec(container: Container, cmd: list) -> tuple[int, str]:
     try:
         code, output = container.exec_run(cmd)
-        return code, output.decode("utf-8", "replace")
+        text = output.decode("utf-8", "replace") if isinstance(output, bytes) else ""
+        return (-1 if code is None else code), text
     except Exception as exc:  # noqa: BLE001 - best effort
         return -1, str(exc)
 
@@ -545,7 +575,7 @@ def _cpus(host: dict) -> float | None:
     same limit as a CFS quota over its period.
     """
     if host.get("NanoCpus"):
-        return host["NanoCpus"] / 1e9
+        return float(host["NanoCpus"]) / 1e9
 
     quota, period = host.get("CpuQuota") or 0, host.get("CpuPeriod") or 0
     return quota / period if quota > 0 and period > 0 else None

@@ -14,10 +14,11 @@ from typing import (
     TypeGuard,
     Any,
     Awaitable,
+    final,
 )
 
 import nats
-from nats import NATS
+from nats.aio.client import Client as NATS
 from nats.aio.subscription import Subscription
 from nats.aio.msg import Msg
 
@@ -54,6 +55,7 @@ def validate_unsubscription(data: Any) -> TypeGuard[UnsubscriptionRequest]:
     return data.get("action", None) == "unsubscribe"
 
 
+@final
 class LonkProgress(TypedDict):
     """LONK "done" message.
 
@@ -63,6 +65,7 @@ class LonkProgress(TypedDict):
     ndicom: int
 
 
+@final
 class LonkError(TypedDict):
     """LONK "error" message.
 
@@ -72,6 +75,7 @@ class LonkError(TypedDict):
     error: str
 
 
+@final
 class LonkDone(TypedDict):
     """LONK "done" message.
 
@@ -81,6 +85,7 @@ class LonkDone(TypedDict):
     done: bool
 
 
+@final
 class LonkWsSubscription(TypedDict):
     """LONK-WS "subscribed" message.
 
@@ -129,12 +134,12 @@ class LonkClient:
         pacs_name: str,
         series_instance_uid: str,
         cb: Callable[[Lonk], Awaitable[None]],
-    ):
+    ) -> Subscription:
         subject = subject_of(pacs_name, series_instance_uid)
         if (subscription := self._subscriptions.get(subject, None)) is not None:
             return subscription  # already subscribed
-        cb = _curry_message2json(pacs_name, series_instance_uid, cb)
-        subscription = await self._nc.subscribe(subject, cb=cb)
+        nats_cb = _curry_message2json(pacs_name, series_instance_uid, cb)
+        subscription = await self._nc.subscribe(subject, cb=nats_cb)
         self._subscriptions[subscription.subject] = subscription
         return subscription
 
@@ -177,8 +182,8 @@ def _curry_message2json(
     pacs_name: str,
     series_instance_uid: str,
     cb: Callable[[Lonk], Awaitable[None]],
-):
-    async def nats_callback(message: Msg):
+) -> Callable[[Msg], Awaitable[None]]:
+    async def nats_callback(message: Msg) -> None:
         lonk = _message2json(pacs_name, series_instance_uid, message)
         await cb(lonk)
 

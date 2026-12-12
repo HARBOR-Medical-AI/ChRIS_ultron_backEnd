@@ -4,18 +4,20 @@ import os
 import pathlib
 import re
 from contextlib import contextmanager
+from typing import override
 
 from celery.exceptions import SoftTimeLimitExceeded
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import IntegrityError, models, router, transaction
 from django.db.models.deletion import Collector
+from django.db.models.fields.files import FieldFile
 from django.db.models.functions import Length
 from django.db.models.signals import post_delete
 from django.utils import timezone
 from psycopg.errors import UniqueViolation
 from django.dispatch import receiver
 from django.conf import settings
-from django.contrib.auth.models import User, Group
+from django.contrib.auth.models import AnonymousUser, User, Group
 
 import django_filters
 from django_filters.rest_framework import FilterSet
@@ -68,7 +70,7 @@ class PathAccessError(Exception):
     pass
 
 
-def validate_path_access(user, path):
+def validate_path_access(user: User | AnonymousUser, path: str) -> str:
     """Check whether the given user is allowed to access the given storage path.
 
     Enforces the structural path rules, the PUBLIC/SHARED link-target restriction
@@ -102,6 +104,7 @@ def validate_path_access(user, path):
             f"This field may not reference a home's feeds folder path '{path}'."
         )
 
+    obj: ChrisFolder | ChrisFile | ChrisLinkFile
     try:
         obj = ChrisFolder.objects.get(path=path)
     except ChrisFolder.DoesNotExist:  # path is not a folder
@@ -156,10 +159,17 @@ class AsyncDeletableModel(models.Model):
         self.save(update_fields=["deletion_status", "deletion_requested_at"])
         return True
 
-    def mark_deletion_failed(self, error: Exception | str):
+    def mark_deletion_failed(self, error: Exception | str) -> None:
         self.deletion_status = self.DeletionStatus.FAILED
         self.deletion_error = str(error)
         self.save(update_fields=["deletion_status", "deletion_error"])
+
+
+def stored_name(field_file: FieldFile) -> str:
+    """Return the storage name of a file field, which every saved file has."""
+    if field_file.name is None:
+        raise ValueError("a file without a storage name: it was never saved")
+    return field_file.name
 
 
 class ChrisInstance(models.Model):
@@ -175,20 +185,24 @@ class ChrisInstance(models.Model):
         verbose_name = "ChRIS instance"
         verbose_name_plural = "ChRIS instance"
 
+    @override
     def __str__(self):
         return self.name
 
+    @override
     def save(self, *args, **kwargs):
         count = ChrisInstance.objects.all().count()
         if count > 0:
             self.id = 1
         super().save(*args, **kwargs)
 
+    @override
     def delete(self, *args, **kwargs):
         pass
 
     @classmethod
-    def load(cls):
+    def load(cls) -> "ChrisInstance":
+        obj: ChrisInstance
         try:
             obj = cls.objects.get(id=1)
         except cls.DoesNotExist:
@@ -215,9 +229,11 @@ class ChrisFolder(AsyncDeletableModel):
     class Meta:
         ordering = ("-path",)
 
+    @override
     def __str__(self):
         return self.path
 
+    @override
     def save(self, *args, **kwargs):
         """Overriden to recursively create parent folders when first saving the folder
         to the DB. A path (but the root's, the empty one) must be plain
@@ -290,12 +306,12 @@ class ChrisFolder(AsyncDeletableModel):
 
         files = list(ChrisFile.objects.filter(fname__startswith=prefix))
         for f in files:
-            f.fname.name = f.fname.name.replace(path, new_path, 1)
+            f.fname.name = stored_name(f.fname).replace(path, new_path, 1)
         ChrisFile.objects.bulk_update(files, ["fname"])
 
         link_files = list(ChrisLinkFile.objects.filter(fname__startswith=prefix))
         for lf in link_files:
-            lf.fname.name = lf.fname.name.replace(path, new_path, 1)
+            lf.fname.name = stored_name(lf.fname).replace(path, new_path, 1)
         ChrisLinkFile.objects.bulk_update(link_files, ["fname"])
 
         if os.path.dirname(new_path) != os.path.dirname(path):
@@ -718,9 +734,11 @@ class FolderGroupPermission(models.Model):
             "group",
         )
 
+    @override
     def __str__(self):
         return self.permission
 
+    @override
     def save(self, *args, **kwargs):
         """Overriden to grant the group permission to all the folders, files and link
         files within the folder.
@@ -733,45 +751,41 @@ class FolderGroupPermission(models.Model):
         prefix = path + "/"  # avoid sibling folders with paths that start with path
 
         folders = ChrisFolder.objects.filter(path__startswith=prefix)
-        objs = []
-        for folder in folders:
-            perm = FolderGroupPermission(
-                folder=folder, group=group, permission=permission
-            )
-            objs.append(perm)
         FolderGroupPermission.objects.bulk_create(
-            objs,
+            [
+                FolderGroupPermission(folder=folder, group=group, permission=permission)
+                for folder in folders
+            ],
             update_conflicts=True,
             update_fields=["permission"],
             unique_fields=["folder_id", "group_id"],
         )
 
         files = ChrisFile.objects.filter(fname__startswith=prefix)
-        objs = []
-        for f in files:
-            perm = FileGroupPermission(file=f, group=group, permission=permission)
-            objs.append(perm)
         FileGroupPermission.objects.bulk_create(
-            objs,
+            [
+                FileGroupPermission(file=f, group=group, permission=permission)
+                for f in files
+            ],
             update_conflicts=True,
             update_fields=["permission"],
             unique_fields=["file_id", "group_id"],
         )
 
         link_files = ChrisLinkFile.objects.filter(fname__startswith=prefix)
-        objs = []
-        for lf in link_files:
-            perm = LinkFileGroupPermission(
-                link_file=lf, group=group, permission=permission
-            )
-            objs.append(perm)
         LinkFileGroupPermission.objects.bulk_create(
-            objs,
+            [
+                LinkFileGroupPermission(
+                    link_file=lf, group=group, permission=permission
+                )
+                for lf in link_files
+            ],
             update_conflicts=True,
             update_fields=["permission"],
             unique_fields=["link_file_id", "group_id"],
         )
 
+    @override
     def delete(self, *args, **kwargs):
         """Overriden to remove the group permission to all the folders, files and
         link files within the folder.
@@ -817,9 +831,11 @@ class FolderUserPermission(models.Model):
             "user",
         )
 
+    @override
     def __str__(self):
         return self.permission
 
+    @override
     def save(self, *args, **kwargs):
         """Overriden to grant the user permission to all the folders, files and link
         files within the folder.
@@ -832,43 +848,39 @@ class FolderUserPermission(models.Model):
         prefix = path + "/"  # avoid sibling folders with paths that start with path
 
         folders = ChrisFolder.objects.filter(path__startswith=prefix)
-        objs = []
-        for folder in folders:
-            perm = FolderUserPermission(folder=folder, user=user, permission=permission)
-            objs.append(perm)
         FolderUserPermission.objects.bulk_create(
-            objs,
+            [
+                FolderUserPermission(folder=folder, user=user, permission=permission)
+                for folder in folders
+            ],
             update_conflicts=True,
             update_fields=["permission"],
             unique_fields=["folder_id", "user_id"],
         )
 
         files = ChrisFile.objects.filter(fname__startswith=prefix)
-        objs = []
-        for f in files:
-            perm = FileUserPermission(file=f, user=user, permission=permission)
-            objs.append(perm)
         FileUserPermission.objects.bulk_create(
-            objs,
+            [
+                FileUserPermission(file=f, user=user, permission=permission)
+                for f in files
+            ],
             update_conflicts=True,
             update_fields=["permission"],
             unique_fields=["file_id", "user_id"],
         )
 
         link_files = ChrisLinkFile.objects.filter(fname__startswith=prefix)
-        objs = []
-        for lf in link_files:
-            perm = LinkFileUserPermission(
-                link_file=lf, user=user, permission=permission
-            )
-            objs.append(perm)
         LinkFileUserPermission.objects.bulk_create(
-            objs,
+            [
+                LinkFileUserPermission(link_file=lf, user=user, permission=permission)
+                for lf in link_files
+            ],
             update_conflicts=True,
             update_fields=["permission"],
             unique_fields=["link_file_id", "user_id"],
         )
 
+    @override
     def delete(self, *args, **kwargs):
         """Overriden to remove the user permission to all the folders, files and
         link files within the folder.
@@ -921,9 +933,11 @@ class ChrisFile(models.Model):
     class Meta:
         ordering = ("-fname",)
 
+    @override
     def __str__(self):
         return self.fname.name
 
+    @override
     def save(self, *args, **kwargs):
         """Overriden to ensure file paths are plain (``is_plain_path``). Also, when the
         save stores the file's contents (an upload) and then its row fails, to delete
@@ -1078,7 +1092,7 @@ class ChrisFile(models.Model):
         """Custom method to get the link file in the SHARED folder pointing to
         this file if it exists.
         """
-        str_source_trace_dir = self.fname.name.replace("/", "_")
+        str_source_trace_dir = stored_name(self.fname).replace("/", "_")
         fname = "SHARED/" + str_source_trace_dir + ".chrislink"
 
         try:
@@ -1091,7 +1105,7 @@ class ChrisFile(models.Model):
         """Custom method to create a link file in the SHARED folder pointing to
         this file.
         """
-        path = self.fname.name
+        path = stored_name(self.fname)
         str_source_trace_dir = path.replace("/", "_")
         fname = "SHARED/" + str_source_trace_dir + ".chrislink"
 
@@ -1107,7 +1121,7 @@ class ChrisFile(models.Model):
         """Custom method to remove a link file in the SHARED folder pointing to
         this file if it exists.
         """
-        fname = "SHARED/" + self.fname.name.replace("/", "_") + ".chrislink"
+        fname = "SHARED/" + stored_name(self.fname).replace("/", "_") + ".chrislink"
         try:
             lf = ChrisLinkFile.objects.get(fname=fname)
         except ChrisLinkFile.DoesNotExist:
@@ -1119,7 +1133,7 @@ class ChrisFile(models.Model):
         """Custom method to create a public link file in the PUBLIC folder pointing to
         this file.
         """
-        path = self.fname.name
+        path = stored_name(self.fname)
         str_source_trace_dir = path.replace("/", "_")
         fname = "PUBLIC/" + str_source_trace_dir + ".chrislink"
 
@@ -1136,7 +1150,7 @@ class ChrisFile(models.Model):
         """Custom method to remove a public link file in the PUBLIC folder pointing to
         this file if it exists.
         """
-        fname = "PUBLIC/" + self.fname.name.replace("/", "_") + ".chrislink"
+        fname = "PUBLIC/" + stored_name(self.fname).replace("/", "_") + ".chrislink"
         try:
             lf = ChrisLinkFile.objects.get(fname=fname)
         except ChrisLinkFile.DoesNotExist:
@@ -1163,6 +1177,7 @@ class FileGroupPermission(models.Model):
             "group",
         )
 
+    @override
     def __str__(self):
         return self.permission
 
@@ -1188,6 +1203,7 @@ class FileUserPermission(models.Model):
             "user",
         )
 
+    @override
     def __str__(self):
         return self.permission
 
@@ -1218,9 +1234,11 @@ class ChrisLinkFile(models.Model):
         User, related_name="shared_link_files", through="LinkFileUserPermission"
     )
 
+    @override
     def __str__(self):
         return self.fname.name
 
+    @override
     def save(self, *args, **kwargs):
         """Overriden to create and save the associated link file when the link is
         saved.
@@ -1365,14 +1383,14 @@ class ChrisLinkFile(models.Model):
     def grant_public_access(self):
         """Custom method to grant public access to the link file."""
         self.public = True
-        path = self.fname.name
+        path = stored_name(self.fname)
         link_name = os.path.basename(path).rsplit(".chrislink", 1)[0]
         self.save(name=link_name)
 
     def remove_public_access(self):
         """Custom method to remove public access to the link file."""
         self.public = False
-        path = self.fname.name
+        path = stored_name(self.fname)
         link_name = os.path.basename(path).rsplit(".chrislink", 1)[0]
         self.save(name=link_name)
 
@@ -1380,7 +1398,7 @@ class ChrisLinkFile(models.Model):
         """Custom method to get the link file in the SHARED folder pointing to
         this file if it exists.
         """
-        str_source_trace_dir = self.fname.name.replace("/", "_")
+        str_source_trace_dir = stored_name(self.fname).replace("/", "_")
         fname = "SHARED/" + str_source_trace_dir + ".chrislink"
 
         try:
@@ -1393,7 +1411,7 @@ class ChrisLinkFile(models.Model):
         """Custom method to create a link file in the SHARED folder pointing to
         this file.
         """
-        path = self.fname.name
+        path = stored_name(self.fname)
         str_source_trace_dir = path.replace("/", "_")
         fname = "SHARED/" + str_source_trace_dir + ".chrislink"
 
@@ -1409,7 +1427,7 @@ class ChrisLinkFile(models.Model):
         """Custom method to remove a link file in the SHARED folder pointing to
         this link file if it exists.
         """
-        fname = "SHARED/" + self.fname.name.replace("/", "_") + ".chrislink"
+        fname = "SHARED/" + stored_name(self.fname).replace("/", "_") + ".chrislink"
         try:
             lf = ChrisLinkFile.objects.get(fname=fname)
         except ChrisLinkFile.DoesNotExist:
@@ -1421,7 +1439,7 @@ class ChrisLinkFile(models.Model):
         """Custom method to create a public link file in the PUBLIC folder pointing to
         this link file.
         """
-        path = self.fname.name
+        path = stored_name(self.fname)
         str_source_trace_dir = path.replace("/", "_")
         fname = "PUBLIC/" + str_source_trace_dir + ".chrislink"
 
@@ -1438,7 +1456,7 @@ class ChrisLinkFile(models.Model):
         """Custom method to remove a public link file in the PUBLIC folder pointing to
         this link file if it exists.
         """
-        fname = "PUBLIC/" + self.fname.name.replace("/", "_") + ".chrislink"
+        fname = "PUBLIC/" + stored_name(self.fname).replace("/", "_") + ".chrislink"
         try:
             lf = ChrisLinkFile.objects.get(fname=fname)
         except ChrisLinkFile.DoesNotExist:
@@ -1473,6 +1491,7 @@ class LinkFileGroupPermission(models.Model):
             "group",
         )
 
+    @override
     def __str__(self):
         return self.permission
 
@@ -1498,6 +1517,7 @@ class LinkFileUserPermission(models.Model):
             "user",
         )
 
+    @override
     def __str__(self):
         return self.permission
 
@@ -1520,6 +1540,7 @@ class FileDownloadToken(models.Model):
     class Meta:
         ordering = ("owner", "creation_date")
 
+    @override
     def __str__(self):
         return str(self.token)
 

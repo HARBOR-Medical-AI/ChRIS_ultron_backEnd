@@ -18,7 +18,7 @@ def postprocess_remove_collectionjson(result, **_kwargs):
     return result
 
 
-def _is_format_qs(parameter: dict[str, Any]):
+def _is_format_qs(parameter: dict[str, Any]) -> bool:
     return (
         parameter.get("in", None) == "query"
         and parameter.get("name", None) == "format"

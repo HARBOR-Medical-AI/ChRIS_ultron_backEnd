@@ -4,6 +4,7 @@ environment (ChRIS / pfcon interface) as well as deleting them when finished.
 """
 
 import logging
+from typing import override
 
 from pfconclient.client import JobType
 from pfconclient.exceptions import PfconRequestException
@@ -28,6 +29,7 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
     once; one whose request gets no answer only counts the failure.
     """
 
+    @override
     def run(self):
         """Run the plugin instance data delete job via a call to a remote pfcon service."""
         if self.c_plugin_inst.remote_cleanup_status != "deletingData":
@@ -74,6 +76,7 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
         if d_resp["compute"]["status"] == "finishedSuccessfully":
             self.handle_finished_successfully_status()
 
+    @override
     def check_exec_status(self):
         """Check a plugin instance data delete job's execution status. The job's execution
         status is fetched from the remote. Uses retry count instead of timeout to bound
@@ -141,6 +144,7 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
 
         return self.c_plugin_inst.remote_cleanup_status
 
+    @override
     def cancel_exec(self, error_code="", source=None):
         """Cancel a plugin instance data delete job execution: its cleanup fails at once,
         without the wait of ``_give_up`` for a plugin job that may still run. Nothing
@@ -149,6 +153,7 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
         """
         self.complete("failed")
 
+    @override
     def delete(self):
         """Delete a plugin instance data delete job from the remote compute. It connects to
         the remote service to delete the job.
@@ -174,6 +179,7 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
             if self.c_plugin_inst.error_code == "CODE12":
                 self.c_plugin_inst.error_code = ""
 
+    @override
     def handle_finished_successfully_status(self):
         """Handle the 'finishedSuccessfully' status returned by the remote compute.
         Transitions to 'deletingContainers' phase and attempts to delete all remote
@@ -192,6 +198,7 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
             self.complete("complete")
         # else: stays 'deletingContainers' for periodic task retry
 
+    @override
     def handle_finished_with_error_status(self):
         """Handle the 'finishedWithError' status returned by the remote compute: count a
         failure, and submit the delete job again unless the cleanup has ended
@@ -206,6 +213,7 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
         if not self.count_failure():
             self.run()
 
+    @override
     def handle_undefined_status(self):
         """Handle the 'undefined' status returned by the remote compute: count a failure,
         and submit the delete job again unless the cleanup has ended (``count_failure``).

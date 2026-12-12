@@ -1,3 +1,5 @@
+from typing import override
+
 from django.contrib.postgres.indexes import GinIndex
 from django.db import models
 
@@ -68,6 +70,7 @@ class PACSStudy(models.Model):
             ),
         ]
 
+    @override
     def __str__(self):
         return self.StudyInstanceUID
 
@@ -104,5 +107,6 @@ class PACSInstance(models.Model):
         unique_together = ("series", "SOPInstanceUID")
         ordering = ("series", "InstanceNumber", "SOPInstanceUID")
 
+    @override
     def __str__(self):
         return self.SOPInstanceUID

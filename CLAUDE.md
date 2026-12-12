@@ -105,7 +105,10 @@ Python tools are dev dependencies for `just lint`. `[tool.mypy]` in `pyproject.t
   hard-coded service hostnames that match compose network aliases: `chris_dev_db`,
   `pfcon.remote`, `nats`, `chris-broker`, `chris-cache`, `lldap`), `production.py`
   (everything via `get_secret` from env; missing vars raise `ImproperlyConfigured`),
-  `benchmark.py` (local + env-driven DB pool). Both `local` and `production` verify the storage
+  `benchmark.py` (local + env-driven DB pool), and `typecheck.py`, which only mypy's Django
+  plugin reads: it gives placeholders to the settings that CUBE reads from
+  `django.conf.settings` and only `local.py` and `production.py` set. A new one goes there
+  too. Both `local` and `production` verify the storage
   connection at import time, and the cache's with
   `core.cache.verify_cache_connection`, which raises only for a wrong configuration and only
   warns when the cache server does not answer or is a full Dragonfly, so CUBE starts without it.

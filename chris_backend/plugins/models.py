@@ -1,3 +1,6 @@
+from typing import override
+
+from django.contrib import admin
 from django.db import models
 
 import django_filters
@@ -27,9 +30,11 @@ class ComputeResource(models.Model):
     description = models.CharField(max_length=600, blank=True)
     max_job_exec_seconds = models.IntegerField(blank=True, default=-1)  # unlimited
 
+    @override
     def __str__(self):
         return self.name
 
+    @override
     def save(self, *args, **kwargs):
         """Overriden to save a default value for the auth url."""
         if not self.compute_auth_url:
@@ -38,6 +43,7 @@ class ComputeResource(models.Model):
             )  # set default
         super().save(*args, **kwargs)
 
+    @override
     def delete(self, *args, **kwargs):
         """Overriden to only allow the delete if no plugin would be left without a compute
         resource after the operation.
@@ -103,6 +109,7 @@ class PluginMeta(models.Model):
             "-creation_date",
         )
 
+    @override
     def __str__(self):
         return str(self.name)
 
@@ -214,6 +221,7 @@ class Plugin(models.Model):
             "-version",
         )
 
+    @override
     def __str__(self):
         return self.meta.name
 
@@ -221,11 +229,16 @@ class Plugin(models.Model):
         """Custom method to get the list of plugin parameter names."""
         return [param.name for param in self.parameters.all()]
 
-    def get_registered_compute_resources(self):
+    @admin.display(ordering="id", description="Associated compute resources")
+    def get_registered_compute_resources(self) -> list[str]:
         return [cr.name for cr in self.compute_resources.all()]
 
-    get_registered_compute_resources.admin_order_field = "id"
-    get_registered_compute_resources.short_description = "Associated compute resources"
+    def get_compute_resource(self, name: str | None = None) -> "ComputeResource | None":
+        """Return the plugin's compute resource of that name, or any one if unnamed."""
+        compute_resources = self.compute_resources.all()
+        if name:
+            compute_resources = compute_resources.filter(name=name)
+        return compute_resources.first()
 
 
 class PluginFilter(FilterSet):
@@ -312,6 +325,7 @@ class PluginParameter(models.Model):
     class Meta:
         ordering = ("plugin",)
 
+    @override
     def __str__(self):
         return self.name
 
@@ -329,6 +343,7 @@ class DefaultStrParameter(models.Model):
         PluginParameter, on_delete=models.CASCADE, related_name="string_default"
     )
 
+    @override
     def __str__(self):
         return self.value
 
@@ -341,6 +356,7 @@ class DefaultIntParameter(models.Model):
         PluginParameter, on_delete=models.CASCADE, related_name="integer_default"
     )
 
+    @override
     def __str__(self):
         return str(self.value)
 
@@ -353,6 +369,7 @@ class DefaultFloatParameter(models.Model):
         PluginParameter, on_delete=models.CASCADE, related_name="float_default"
     )
 
+    @override
     def __str__(self):
         return str(self.value)
 
@@ -365,5 +382,6 @@ class DefaultBoolParameter(models.Model):
         PluginParameter, on_delete=models.CASCADE, related_name="boolean_default"
     )
 
+    @override
     def __str__(self):
         return str(self.value)

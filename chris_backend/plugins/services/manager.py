@@ -3,6 +3,7 @@ through the CLI.
 """
 
 import os
+from typing import Any
 import sys
 
 if __name__ == "__main__":
@@ -300,7 +301,7 @@ class PluginManager(object):
             default = parameter.pop("default", None)
             parameter_serializer = PluginParameterSerializer(data=parameter)
             parameter_serializer.is_valid(raise_exception=True)
-            serializer_dict = {
+            serializer_dict: dict[str, Any] = {
                 "serializer": parameter_serializer,
                 "default_serializer": None,
             }

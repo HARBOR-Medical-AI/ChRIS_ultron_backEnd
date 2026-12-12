@@ -24,7 +24,10 @@ logger = logging.getLogger(__name__)
 
 
 # the remote cleanup's delete job has tasks of its own (run_plugin_instance_cleanup_job)
-JOB_CLASSES = {
+JOB_CLASSES: dict[
+    str,
+    type[PluginInstanceAppJob | PluginInstanceCopyJob | PluginInstanceUploadJob],
+] = {
     "PluginInstanceAppJob": PluginInstanceAppJob,
     "PluginInstanceCopyJob": PluginInstanceCopyJob,
     "PluginInstanceUploadJob": PluginInstanceUploadJob,

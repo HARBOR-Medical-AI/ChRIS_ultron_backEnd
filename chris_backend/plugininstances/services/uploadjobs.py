@@ -4,6 +4,7 @@ environment (ChRIS / pfcon interface) as well as deleting them when finished.
 """
 
 import logging
+from typing import override
 
 from pfconclient.client import JobType
 from pfconclient.exceptions import PfconRequestException
@@ -25,6 +26,7 @@ class PluginInstanceUploadJob(PluginInstanceJob):
 
     status = "uploading"
 
+    @override
     def run(self):
         """Run the plugin instance upload job via a call to a remote pfcon service."""
         if not self.is_runnable():
@@ -42,6 +44,7 @@ class PluginInstanceUploadJob(PluginInstanceJob):
         pfcon_url = self.pfcon_client.url
 
         logger.info(f"Submitting upload job {job_id} to pfcon url -->{pfcon_url}<--")
+        d_resp: dict | None
         try:
             d_resp = self._submit(JobType.UPLOAD, job_id, job_descriptors)
         except PfconRequestException as e:
@@ -66,6 +69,7 @@ class PluginInstanceUploadJob(PluginInstanceJob):
             summary=self.get_job_status_summary(d_resp), raw=json_zip2str(d_resp)
         )
 
+    @override
     def check_exec_status(self):
         """Check a plugin instance upload job's execution status. If the associated job's
         execution time exceeds the maximum set for the remote compute environment then
@@ -127,6 +131,7 @@ class PluginInstanceUploadJob(PluginInstanceJob):
                 self.handle_undefined_status()
         return self.c_plugin_inst.status
 
+    @override
     def delete(self):
         """Delete a plugin instance upload job from the remote compute. It connects to the
         remote service to delete the job.
@@ -150,6 +155,7 @@ class PluginInstanceUploadJob(PluginInstanceJob):
             if self.c_plugin_inst.error_code == "CODE12":
                 self.c_plugin_inst.error_code = ""
 
+    @override
     def handle_finished_successfully_status(self):
         """Handle the 'finishedSuccessfully' status returned by the remote compute: the task
         that moves the instance on, to 'registeringFiles', has a task of its own register
@@ -165,6 +171,7 @@ class PluginInstanceUploadJob(PluginInstanceJob):
             )
             self.enqueue_registration()
 
+    @override
     def handle_finished_with_error_status(self):
         """Handle the 'finishedWithError' status returned by the remote compute."""
         job_id = self.str_job_id
@@ -176,6 +183,7 @@ class PluginInstanceUploadJob(PluginInstanceJob):
 
         self.end("cancelled", "uploading", "CODE18")
 
+    @override
     def handle_undefined_status(self):
         """Handle the 'undefined' status returned by the remote compute."""
         retries = self.c_plugin_inst.increment("upload_retry_count")

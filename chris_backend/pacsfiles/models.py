@@ -1,3 +1,5 @@
+from typing import override
+
 from django.db import models
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
@@ -19,6 +21,7 @@ class PACS(models.Model):
         ChrisFolder, on_delete=models.CASCADE, related_name="pacs"
     )
 
+    @override
     def __str__(self):
         return self.identifier
 
@@ -59,6 +62,7 @@ class PACSQuery(models.Model):
             "title",
         )
 
+    @override
     def __str__(self):
         return self.title
 
@@ -136,6 +140,7 @@ class PACSRetrieve(models.Model):
             "-creation_date",
         )
 
+    @override
     def __str__(self):
         return self.pacs_query.title
 
@@ -233,6 +238,7 @@ class PACSSeries(AsyncDeletableModel):
             ),
         ]
 
+    @override
     def __str__(self):
         return self.SeriesInstanceUID
 
@@ -304,6 +310,7 @@ class PACSFile(ChrisFile):
         proxy = True
 
     @classmethod
+    @override
     def get_base_queryset(cls):
         """Custom method to return a queryset that is only comprised by the files
         in the pacs space tree.

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import socket
-from typing import Optional
+from typing import BinaryIO, Optional
 
 
 #: CUBE's Celery queues (chris_backend/core/celery.py QUEUES)
@@ -47,7 +47,7 @@ def encode_command(*args: str) -> bytes:
     return out
 
 
-def read_reply(stream) -> "int | str | bytes | None":
+def read_reply(stream: BinaryIO) -> "int | str | bytes | None":
     """Read one reply from ``stream``: a single-line one (``parse_reply``) or a bulk string,
     its bytes (``None`` for a nil one, which LINDEX gives past the end of a list).
     """
@@ -60,7 +60,7 @@ def read_reply(stream) -> "int | str | bytes | None":
     if length < 0:
         return None
 
-    data = stream.read(length + 2)
+    data: bytes = stream.read(length + 2)
     if len(data) != length + 2:
         raise ValueError("truncated RESP bulk string")
     return data[:-2]
@@ -113,7 +113,12 @@ class BrokerClient:
             return {}
         try:
             replies = self._pipeline([("LLEN", q) for q in self.queues])
-            return {q: int(reply) for q, reply in zip(self.queues, replies)}
+            depths = {}
+            for q, reply in zip(self.queues, replies):
+                if not isinstance(reply, int):  # nil or a string: LLEN never sends one
+                    raise ValueError(f"LLEN {q} answered {reply!r}")
+                depths[q] = reply
+            return depths
         except (OSError, ValueError):
             return {}
 
@@ -137,14 +142,16 @@ class BrokerClient:
         except (OSError, ValueError, KeyError, TypeError):
             return None
 
-    def _command(self, *args: str):
+    def _command(self, *args: str) -> "int | str | bytes | None":
         return self._pipeline([args])[0]
 
-    def _pipeline(self, commands: list[tuple[str, ...]]) -> list:
+    def _pipeline(
+        self, commands: list[tuple[str, ...]]
+    ) -> list[int | str | bytes | None]:
         """Send ``commands`` at once on one connection and read their replies."""
         with socket.create_connection(
             (self.host, self.port), timeout=self.timeout
         ) as sock:
             sock.sendall(b"".join(encode_command(*args) for args in commands))
-            stream = sock.makefile("rb")
+            stream: BinaryIO = sock.makefile("rb")
             return [read_reply(stream) for _ in commands]

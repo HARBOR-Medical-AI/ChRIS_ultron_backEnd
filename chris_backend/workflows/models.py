@@ -1,3 +1,5 @@
+from typing import override
+
 from django.db import models
 from django.db.models import Count, Case, When, IntegerField
 import django_filters
@@ -49,6 +51,7 @@ class Workflow(models.Model):
     class Meta:
         ordering = ("-creation_date",)
 
+    @override
     def __str__(self):
         return self.title
 

@@ -9,7 +9,7 @@ import io
 import secrets
 import time
 import zipfile
-from typing import List, Optional
+from typing import List, Optional, override
 
 from celery.exceptions import SoftTimeLimitExceeded
 
@@ -37,7 +37,9 @@ from core.registration import (
 from core.storage import IrregularFile, sanitized_path, tree_relative
 from plugininstances.models import PluginInstance, PluginInstanceLock
 from userfiles.models import UserFile
-from .abstractjobs import ARM_REMOTE_CLEANUP, PluginInstanceJob
+from plugininstances.enums import ARM_REMOTE_CLEANUP
+
+from .abstractjobs import PluginInstanceJob
 from .assembly import InputWalker, LinkTargets, OutputAssembly, TopologicalMerge
 
 
@@ -65,6 +67,7 @@ class PluginInstanceAppJob(PluginInstanceJob):
         self._files_registered = 0
         self._links_registered = 0
 
+    @override
     def run(self):
         """Run the plugin instance app job via a call to a remote pfcon service."""
         if not self.is_runnable():
@@ -73,7 +76,7 @@ class PluginInstanceAppJob(PluginInstanceJob):
         job_id = self.str_job_id
         plugin = self.c_plugin_inst.plugin
         plugin_type = plugin.meta.type
-        inputdirs = []
+        inputdirs: list[str] = []
 
         d_unextpath_params, d_path_params = self.get_plugin_instance_path_parameters()
         for path_param_value in [param_value for param_value in d_path_params.values()]:
@@ -141,6 +144,7 @@ class PluginInstanceAppJob(PluginInstanceJob):
 
         pfcon_url = self.pfcon_client.url
         logger.info(f"Submitting plugin job {job_id} to pfcon url -->{pfcon_url}<--")
+        d_resp: dict | None
         try:
             d_resp = self._submit(
                 JobType.PLUGIN,
@@ -219,6 +223,7 @@ class PluginInstanceAppJob(PluginInstanceJob):
             env.append(f"CHRIS_WORKFLOW_PLG_INSTANCES={workflow_instances_info[:-1]}")
         return env
 
+    @override
     def check_exec_status(self):
         """Check a plugin instance app job's execution status. If the job has timed out then
         the job is cancelled. Otherwise the job's execution status is fetched from the
@@ -280,6 +285,7 @@ class PluginInstanceAppJob(PluginInstanceJob):
                 self.handle_undefined_status()
         return self.c_plugin_inst.status
 
+    @override
     def delete(self):
         """Delete a plugin instance app job from the remote compute. It connects to the
         remote service to delete the job.
@@ -342,7 +348,8 @@ class PluginInstanceAppJob(PluginInstanceJob):
         instances, the regular expressions that filter their objects and the
         'groupByInstance' flag (no ids, no expressions and False for another plugin).
         """
-        plg_inst_ids = regexs = []
+        plg_inst_ids: list[str] = []
+        regexs: list[str] = []
         group_by_instance = False
 
         if self.c_plugin_inst.plugin.meta.type == "ts":
@@ -519,10 +526,12 @@ class PluginInstanceAppJob(PluginInstanceJob):
         logger.error(f"[{code},{self.str_job_id}]: {message}")
         self.c_plugin_inst.error_code = code
 
+    @override
     def handle_finished_successfully_status(self):
         """Handle the 'finishedSuccessfully' status returned by the remote compute."""
         self._job_ended()
 
+    @override
     def handle_finished_with_error_status(self):
         """Handle the 'finishedWithError' status returned by the remote compute."""
         self._job_ended()
@@ -767,7 +776,7 @@ class PluginInstanceAppJob(PluginInstanceJob):
         elif ended:
             self.log_final_status()
             self._submit_remote_cleanup()
-        elif ended.status == "cancelled":
+        elif ended is not None and ended.status == "cancelled":
             self.schedule_remote_cleanup(rearm=True)
         return ended
 
@@ -914,6 +923,7 @@ class PluginInstanceAppJob(PluginInstanceJob):
                 self._log_unreported_failure()  # giving up
         return "finishedWithError"
 
+    @override
     def handle_undefined_status(self):
         """Handle the 'undefined' status returned by the remote compute."""
         job_id = self.str_job_id

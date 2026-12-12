@@ -1,12 +1,14 @@
 import logging
 from pathlib import Path
+from typing import override
 
 from django.http import FileResponse
 from django.contrib.auth.models import User
 
 from rest_framework import generics, permissions
 from rest_framework.reverse import reverse
-from drf_spectacular.utils import extend_schema, OpenApiResponse, OpenApiTypes
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema, OpenApiResponse
 
 from core.renderers import BinaryFileRenderer
 from collectionjson import services
@@ -49,16 +51,19 @@ class PipelineList(generics.ListCreateAPIView):
     serializer_class = PipelineSerializer
     permission_classes = (permissions.IsAuthenticatedOrReadOnly,)
 
+    @override
     def get_queryset(self):
         """Overriden to return a custom queryset that is only comprised by the pipelines
         that are accessible to the currently authenticated user.
         """
         return Pipeline.get_accesible_pipelines(self.request.user)
 
+    @override
     def perform_create(self, serializer):
         """Overriden to associate an owner with the pipeline before first saving to the DB."""
         serializer.save(owner=self.request.user)
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to add document-level link relations, query list and a collection+json
         template to the response.
@@ -93,6 +98,7 @@ class PipelineListQuerySearch(generics.ListAPIView):
     serializer_class = PipelineSerializer
     filterset_class = PipelineFilter
 
+    @override
     def get_queryset(self):
         """Overriden to return a custom queryset that is only comprised by the pipelines
         that are accessible to the currently authenticated user.
@@ -108,6 +114,7 @@ class PipelineDetail(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = PipelineSerializer
     permission_classes = (IsChrisOrOwnerOrNotLockedReadOnly,)
 
+    @override
     def retrieve(self, request, *args, **kwargs):
         """Overriden to append a collection+json template."""
         response = super(PipelineDetail, self).retrieve(request, *args, **kwargs)
@@ -145,6 +152,7 @@ class PipelineSourceFileList(generics.ListCreateAPIView):
     serializer_class = PipelineSourceFileSerializer
     permission_classes = (permissions.IsAuthenticatedOrReadOnly,)
 
+    @override
     def perform_create(self, serializer):
         """Overriden to associate an uploader and owner with the pipeline source file
         before first saving to the DB.
@@ -152,6 +160,7 @@ class PipelineSourceFileList(generics.ListCreateAPIView):
         chris_user = User.objects.get(username="chris")
         serializer.save(uploader=self.request.user, owner=chris_user)
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to append document-level link relations and a collection+json
         template to the response.
@@ -209,6 +218,7 @@ class PipelinePluginList(generics.ListAPIView):
     serializer_class = PluginSerializer
     permission_classes = (IsChrisOrOwnerOrNotLockedReadOnly,)
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to return a list of the plugins for the queried pipeline.
         Document-level link relations are also added to the response.
@@ -237,6 +247,7 @@ class PipelinePluginPipingList(generics.ListAPIView):
     serializer_class = PluginPipingSerializer
     permission_classes = (IsChrisOrOwnerOrNotLockedReadOnly,)
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to return a list of the plugin pipings for the queried pipeline.
         Document-level link relations are also added to the response.
@@ -267,6 +278,7 @@ class PipelineDefaultParameterList(generics.ListAPIView):
     serializer_class = GenericDefaultPipingParameterSerializer
     permission_classes = (IsChrisOrOwnerOrNotLockedReadOnly,)
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to return a list with all the default parameter values used by the
         queried pipeline.
@@ -291,6 +303,7 @@ class PluginPipingDetail(generics.RetrieveUpdateAPIView):
     serializer_class = PluginPipingSerializer
     permission_classes = (IsChrisOrOwnerAndLockedOrNotLockedReadOnly,)
 
+    @override
     def retrieve(self, request, *args, **kwargs):
         """Overriden to append a collection+json template."""
         response = super(PluginPipingDetail, self).retrieve(request, *args, **kwargs)
@@ -313,6 +326,7 @@ class DefaultPipingStrParameterDetail(generics.RetrieveUpdateAPIView):
     queryset = DefaultPipingStrParameter.objects.all()
     permission_classes = (IsChrisOrOwnerAndLockedOrNotLockedReadOnly,)
 
+    @override
     def retrieve(self, request, *args, **kwargs):
         """Overriden to append a collection+json template."""
         response = super(DefaultPipingStrParameterDetail, self).retrieve(
@@ -332,6 +346,7 @@ class DefaultPipingIntParameterDetail(generics.RetrieveUpdateAPIView):
     queryset = DefaultPipingIntParameter.objects.all()
     permission_classes = (IsChrisOrOwnerAndLockedOrNotLockedReadOnly,)
 
+    @override
     def retrieve(self, request, *args, **kwargs):
         """Overriden to append a collection+json template."""
         response = super(DefaultPipingIntParameterDetail, self).retrieve(
@@ -351,6 +366,7 @@ class DefaultPipingFloatParameterDetail(generics.RetrieveUpdateAPIView):
     queryset = DefaultPipingFloatParameter.objects.all()
     permission_classes = (IsChrisOrOwnerAndLockedOrNotLockedReadOnly,)
 
+    @override
     def retrieve(self, request, *args, **kwargs):
         """Overriden to append a collection+json template."""
         response = super(DefaultPipingFloatParameterDetail, self).retrieve(
@@ -370,6 +386,7 @@ class DefaultPipingBoolParameterDetail(generics.RetrieveUpdateAPIView):
     queryset = DefaultPipingBoolParameter.objects.all()
     permission_classes = (IsChrisOrOwnerAndLockedOrNotLockedReadOnly,)
 
+    @override
     def retrieve(self, request, *args, **kwargs):
         """Overriden to append a collection+json template."""
         response = super(DefaultPipingBoolParameterDetail, self).retrieve(

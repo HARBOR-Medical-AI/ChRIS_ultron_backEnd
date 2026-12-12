@@ -22,7 +22,8 @@ WORKDIR /app
 # pyproject.toml and uv.lock are bind-mounted and uv's cache is a cache mount, as at the
 # same step of the root Dockerfile (Podman must be 5.4 or above: see `just check-builder`).
 # The sync runs as root, so the cache sits at uv's default location for root. The dev
-# group carries pytest, which `just bench-test` runs inside this image.
+# group carries mypy with the type stubs it reads, and pytest: `just bench-test` runs
+# them here.
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     --mount=type=bind,source=uv.lock,target=uv.lock \

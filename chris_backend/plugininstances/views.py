@@ -1,11 +1,14 @@
-from rest_framework import generics, permissions, status
+from typing import override
+
+from rest_framework import generics, permissions, serializers, status
 from rest_framework.response import Response
 from rest_framework.reverse import reverse
 from rest_framework.serializers import ValidationError
 from drf_spectacular.utils import extend_schema_view, extend_schema
 
 from collectionjson import services
-from plugins.models import Plugin
+from core.permissions import request_user
+from plugins.models import ComputeResource, Plugin
 
 from .models import (
     PluginInstance,
@@ -17,11 +20,15 @@ from .models import (
     BoolParameter,
     PathParameter,
     UnextpathParameter,
-    ACTIVE_STATUSES,
 )
+from .enums import ACTIVE_STATUSES
 from .serializers import (
+    NO_TOPOLOGICALCOPY,
     PARAMETER_SERIALIZERS,
     GenericParameterSerializer,
+    PathParameterSerializer,
+    StrParameterSerializer,
+    UnextpathParameterSerializer,
     PluginInstanceSplitSerializer,
     PluginInstanceSerializer,
 )
@@ -42,6 +49,7 @@ class PluginInstanceList(generics.ListCreateAPIView):
     queryset = Plugin.objects.all()
     permission_classes = (permissions.IsAuthenticated,)
 
+    @override
     def perform_create(self, serializer):
         """Overriden to associate an owner, a plugin and a previous plugin instance with
         the newly created plugin instance before first saving to the DB. All the plugin
@@ -62,14 +70,17 @@ class PluginInstanceList(generics.ListCreateAPIView):
                 data = {"value": request_data[parameter.name]}
                 param_type = parameter.type
 
-                if param_type in ("path", "unextpath"):
+                parameter_serializer: serializers.HyperlinkedModelSerializer
+                if param_type == "path":
                     # these serializers need the user to be passed
-                    parameter_serializer = PARAMETER_SERIALIZERS[param_type](
+                    parameter_serializer = PathParameterSerializer(data=data, user=user)
+                elif param_type == "unextpath":
+                    parameter_serializer = UnextpathParameterSerializer(
                         data=data, user=user
                     )
                 elif param_type == "string" and plugin.meta.type == "ts":
                     # these serializers need the param's name, plugin type and previous
-                    parameter_serializer = PARAMETER_SERIALIZERS[param_type](
+                    parameter_serializer = StrParameterSerializer(
                         data=data,
                         param_name=parameter.name,
                         plugin_type="ts",
@@ -100,6 +111,7 @@ class PluginInstanceList(generics.ListCreateAPIView):
 
         run_if_ready(plg_inst, previous)
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to return the list of instances for the queried plugin. A document-level
         link relation and a collection+json template are also added to the response.
@@ -150,6 +162,7 @@ class AllPluginInstanceList(generics.ListAPIView):
     http_method_names = ["get"]
     serializer_class = PluginInstanceSerializer
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to add a query list and document-level link relation to the response."""
         response = super(AllPluginInstanceList, self).list(request, *args, **kwargs)
@@ -160,6 +173,7 @@ class AllPluginInstanceList(generics.ListAPIView):
         links = {"plugins": reverse("plugin-list", request=request)}
         return services.append_collection_links(response, links)
 
+    @override
     def get_queryset(self):
         """Overriden to return a custom queryset that is only comprised by the plugin
         instances the user can see.
@@ -177,6 +191,7 @@ class AllPluginInstanceListQuerySearch(generics.ListAPIView):
     serializer_class = PluginInstanceSerializer
     filterset_class = PluginInstanceFilter
 
+    @override
     def get_queryset(self):
         """Overriden to return a custom queryset that is only comprised by the plugin
         instances the user can see.
@@ -198,12 +213,14 @@ class PluginInstanceDetail(generics.RetrieveUpdateDestroyAPIView):
         IsNotDeleteFSPluginInstance,
     )
 
+    @override
     def retrieve(self, request, *args, **kwargs):
         """Overriden to add a collection+json template to the response."""
         response = super(PluginInstanceDetail, self).retrieve(request, *args, **kwargs)
         template_data = {"title": "", "status": ""}
         return services.append_collection_template(response, template_data)
 
+    @override
     def perform_update(self, serializer):
         """Overriden to cancel this plugin instance and all its descendants' execution."""
         if serializer.validated_data.get("status") == "cancelled":
@@ -222,6 +239,7 @@ class PluginInstanceDetail(generics.RetrieveUpdateDestroyAPIView):
 
         super(PluginInstanceDetail, self).perform_update(serializer)
 
+    @override
     def destroy(self, request, *args, **kwargs):
         """Overriden to cancel the plugin instance execution before deleting it. All the
         descendant instances are also cancelled before they are deleted by the DB
@@ -267,11 +285,13 @@ class PluginInstanceDescendantList(generics.ListAPIView):
         IsOwnerOrChrisOrHasFeedPermissionReadOnlyOrPublicFeedReadOnly,
     )
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to return a list of the plugin instance descendants."""
         queryset = self.get_descendants_queryset()
         return services.get_list_response(self, queryset)
 
+    @override
     def paginate_queryset(self, queryset):
         """Overriden to fetch, with one query per relation, the related objects the
         serializer reads for the descendants in the page only. Joining them in the walk
@@ -298,16 +318,20 @@ class PluginInstanceSplitList(generics.ListCreateAPIView):
         IsOwnerOrChrisOrHasFeedPermissionReadOnlyOrPublicFeedReadOnly,
     )
 
+    @override
     def perform_create(self, serializer):
         """Overriden to associate a plugin instance and a list of newly created
         'pl-topologicalcopy' plugin instance ids with the newly created split before
         first saving to the DB.
         """
-        user = self.request.user
+        user = request_user(self.request)
         instance = self.get_object()
         plg_topologcopy = Plugin.objects.filter(meta__name="pl-topologicalcopy").first()
+        if plg_topologcopy is None:  # the serializer checks it when a resource is named
+            raise ValidationError([NO_TOPOLOGICALCOPY])
 
         cr_name = serializer.validated_data.pop("compute_resource_name", "")
+        compute_resource: ComputeResource | None
         if cr_name:
             compute_resource = plg_topologcopy.compute_resources.get(name=cr_name)
         else:
@@ -344,6 +368,7 @@ class PluginInstanceSplitList(generics.ListCreateAPIView):
             plugin_inst=instance, created_plugin_inst_ids=",".join(created_plg_inst_ids)
         )
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to return the list of splits for the queried plugin instance.
         A document-level link relation and a collection+json template are also added
@@ -390,6 +415,7 @@ class PluginInstanceParameterList(generics.ListAPIView):
         IsOwnerOrChrisOrHasFeedPermissionReadOnlyOrPublicFeedReadOnly,
     )
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to return a list with all the parameter values used by the queried
         plugin instance.

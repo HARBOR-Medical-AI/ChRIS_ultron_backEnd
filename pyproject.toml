@@ -82,25 +82,38 @@ environments = [
 exclude_dirs = ["*/tests/*"]
 
 # mypy's settings for `just typecheck`, which lists every error. Most of CUBE is not
-# annotated, so the bodies of unannotated functions are checked too. Test modules and
-# migrations are left out. The Django plugin imports the settings module named below: it
-# imports without any service running.
+# annotated, so the bodies of unannotated functions are checked too. Migrations and test
+# modules are left out, except test modules that checked code imports. The Django plugin
+# imports the settings module named below: it imports without any service running.
 [tool.mypy]
 files = ["chris_backend", "scripts"]
 exclude = ["/migrations/", "/tests/", "^scripts/test_[^/]*\\.py$"]
 mypy_path = "chris_backend:scripts"
 explicit_package_bases = true
 check_untyped_defs = true
+# mypy --strict's flags but those that ask for annotations, or for the types that
+# untyped libraries lack
+strict_equality = true
+extra_checks = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+no_implicit_reexport = true
+warn_return_any = true
+disallow_untyped_decorators = true
+disallow_incomplete_defs = true
+warn_unused_configs = true
+# a method that overrides one of a base class it sees carries @override (typing)
+enable_error_code = ["ignore-without-code", "explicit-override"]
 plugins = ["mypy_django_plugin.main", "mypy_drf_plugin.main"]
 
 # installed packages that ship no type hints: their names are Any
 [[tool.mypy.overrides]]
 module = [
     "boto3.*", "botocore.*", "celery.*", "channels.*", "chrisstoreclient.*",
-    "collection_json.*", "django_auth_ldap.*", "django_celery_beat.*", "django_filters.*",
-    "dodgy.*", "kombu.*", "ldap.*", "pfconclient.*", "six.*", "swiftclient.*",
+    "django_auth_ldap.*", "django_celery_beat.*", "django_filters.*", "dodgy.*", "ldap.*",
+    "pfconclient.*", "swiftclient.*",
 ]
 ignore_missing_imports = true
 
 [tool.django-stubs]
-django_settings_module = "config.settings.common"
+django_settings_module = "config.settings.typecheck"

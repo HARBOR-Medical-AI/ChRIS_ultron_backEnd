@@ -1,4 +1,5 @@
 from collections import deque
+from typing import Any, override
 
 from django.db import models
 from django.db.models.signals import post_delete
@@ -33,6 +34,7 @@ class Pipeline(models.Model):
     class Meta:
         ordering = ("category",)
 
+    @override
     def __str__(self):
         return self.name
 
@@ -61,7 +63,7 @@ class Pipeline(models.Model):
         """Custom method to get the list of all the pipeline's plugin parameter default
         values regardless of their type.
         """
-        pipeline_default_parameters = []
+        pipeline_default_parameters: list[DefaultPipingParameter] = []
 
         pipeline_default_parameters.extend(
             list(DefaultPipingStrParameter.objects.filter(plugin_piping__pipeline=self))
@@ -91,22 +93,17 @@ class Pipeline(models.Model):
         the piping and the list of child pipings' ids.
         """
         pipings = list(self.plugin_pipings.all())
-        root_pip = [pip for pip in pipings if not pip.previous][0]
-        root_id = root_pip.id
+        roots = [pip for pip in pipings if pip.previous_id is None]
+        if len(roots) != 1:
+            raise ValueError(f"pipeline {self.id} has {len(roots)} root pipings, not 1")
 
-        tree = {}
-        tree[root_id] = {"piping": root_pip, "child_ids": []}
-
+        tree: dict[int, dict[str, Any]] = {
+            pip.id: {"piping": pip, "child_ids": []} for pip in pipings
+        }
         for pip in pipings:
-            if pip.id not in tree:
-                tree[pip.id] = {"piping": pip, "child_ids": []}
-                prev_id = pip.previous.id
-
-                if prev_id in tree:
-                    tree[prev_id]["child_ids"].append(pip.id)
-                else:
-                    tree[prev_id] = {"piping": pip.previous, "child_ids": [pip.id]}
-        return {"root_id": root_id, "tree": tree}
+            if pip.previous_id is not None:
+                tree[pip.previous_id]["child_ids"].append(pip.id)
+        return {"root_id": roots[0].id, "tree": tree}
 
     def check_parameter_defaults(self):
         """Custom method to raise an exception if any of the plugin parameters associated to
@@ -189,7 +186,7 @@ class Pipeline(models.Model):
             t for t, n in tree_nodes_dict.items() if n["previous"] is None
         )
 
-        adjacency = {root_title: []}
+        adjacency: dict[str, list[str]] = {root_title: []}
 
         for title, node in tree_nodes_dict.items():
             if is_ts_dict[title]:
@@ -277,6 +274,7 @@ class PipelineSourceFile(ChrisFile):
         proxy = True
 
     @classmethod
+    @override
     def get_base_queryset(cls):
         """Custom method to return a queryset that is only comprised by the files
         in the PIPELINES space tree.
@@ -344,6 +342,7 @@ class PipelineSourceFileMeta(models.Model):
     class Meta:
         ordering = ("uploader",)
 
+    @override
     def __str__(self):
         return str(self.id)
 
@@ -374,9 +373,11 @@ class PluginPiping(models.Model):
             "pipeline",
         )
 
+    @override
     def __str__(self):
         return str(self.title)
 
+    @override
     def save(self, *args, **kwargs):
         """Overriden to save the default plugin parameters' values associated with this
         piping.
@@ -456,6 +457,7 @@ class DefaultPipingStrParameter(models.Model):
             "plugin_param",
         )
 
+    @override
     def __str__(self):
         return self.value
 
@@ -475,6 +477,7 @@ class DefaultPipingIntParameter(models.Model):
             "plugin_param",
         )
 
+    @override
     def __str__(self):
         return str(self.value)
 
@@ -494,6 +497,7 @@ class DefaultPipingFloatParameter(models.Model):
             "plugin_param",
         )
 
+    @override
     def __str__(self):
         return str(self.value)
 
@@ -513,11 +517,19 @@ class DefaultPipingBoolParameter(models.Model):
             "plugin_param",
         )
 
+    @override
     def __str__(self):
         return str(self.value)
 
 
-DEFAULT_PIPING_PARAMETER_MODELS = {
+DefaultPipingParameter = (
+    DefaultPipingStrParameter
+    | DefaultPipingIntParameter
+    | DefaultPipingFloatParameter
+    | DefaultPipingBoolParameter
+)
+
+DEFAULT_PIPING_PARAMETER_MODELS: dict[str, type[DefaultPipingParameter]] = {
     "string": DefaultPipingStrParameter,
     "integer": DefaultPipingIntParameter,
     "float": DefaultPipingFloatParameter,

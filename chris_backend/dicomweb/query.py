@@ -17,13 +17,13 @@ Usage::
 """
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, time
 import re
 from typing import Self, Optional, Literal, Any, Union
 
 import pydicom.datadict
 import pydicom.tag
-from django.db.models import CharField, TextField, Q, QuerySet
+from django.db.models import CharField, Model, TextField, Q, QuerySet
 from django.http import QueryDict
 
 
@@ -384,7 +384,9 @@ class QueryFilter:
             qs = qs.filter(q)
         return qs
 
-    def paginate(self, qs: QuerySet, search_query: SearchQuery):
+    def paginate(
+        self, qs: QuerySet, search_query: SearchQuery
+    ) -> tuple[QuerySet, int, int]:
         """Return a single page of a QuerySet using limit and offset
         specified in a SearchQuery.
 
@@ -408,17 +410,20 @@ class QueryFilter:
 # ---------------------------------------------------------------------------
 
 
-def _is_text_column(model, orm_field: str) -> bool:
+def _is_text_column(model: type[Model], orm_field: str) -> bool:
     """Determine whether ``orm_field`` maps to a text column."""
     field = None
+    current: type[Model] | None = model
     for part in orm_field.split("__"):
-        field = model._meta.get_field(part)
+        if current is None:
+            return False
+        field = current._meta.get_field(part)
         if field.is_relation:
-            model = field.related_model
+            current = field.related_model
     return isinstance(field, (CharField, TextField))
 
 
-def _parse_da(s: str):
+def _parse_da(s: str) -> date:
     """Parse DICOM DA string (YYYYMMDD) to Python date; raises ValueError on failure."""
     try:
         return datetime.strptime(s[:8], "%Y%m%d").date()
@@ -426,7 +431,7 @@ def _parse_da(s: str):
         raise ValueError(f"Unable to parse date value: {s}")
 
 
-def _parse_tm(s: str):
+def _parse_tm(s: str) -> time:
     """Parse a DICOM TM string (HHMMSS[.ffffff], truncated forms allowed) to a
     Python time; raises ValueError on failure.
     """
@@ -440,7 +445,7 @@ def _parse_tm(s: str):
         raise ValueError(f"Unable to parse time value: {s}")
 
 
-def _parse_dt(s: str):
+def _parse_dt(s: str) -> datetime:
     """Parse a DICOM DT string (YYYYMMDD[HHMMSS], truncated forms allowed) to a
     Python datetime; raises ValueError on failure.
     """
@@ -453,7 +458,7 @@ def _parse_dt(s: str):
     raise ValueError(f"Unable to parse datetime value: {s}")
 
 
-def _parse_temporal(vr: str, s: str):
+def _parse_temporal(vr: str, s: str) -> date | time | datetime:
     """Parse a DICOM DA/TM/DT string into its native type (date/time/datetime).
     Dispatches on VR so range and exact matching coerce correctly. Raises
     ValueError on malformed input, or TypeError on an unsupported VR.

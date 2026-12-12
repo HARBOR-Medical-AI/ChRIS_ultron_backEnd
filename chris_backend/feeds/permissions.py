@@ -1,3 +1,5 @@
+from typing import override
+
 from rest_framework import permissions
 
 
@@ -9,6 +11,7 @@ class IsChrisOrFeedOwnerOrHasFeedPermissionOrPublicFeedReadOnly(
     object (eg. a note). Read-only access is allowed to any user if the feed is public.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
 
         if request.method in permissions.SAFE_METHODS and obj.feed.public:
@@ -26,6 +29,7 @@ class IsOwnerOrChrisOrReadOnly(permissions.BasePermission):
     modify/edit it. Read-only is allowed to other users.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
 
         if request.method in permissions.SAFE_METHODS:
@@ -40,6 +44,7 @@ class IsOwnerOrChrisOrHasPermissionOrPublicReadOnly(permissions.BasePermission):
     Read-only access is allowed to any user if the feed is public.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
 
         if request.method in permissions.SAFE_METHODS and obj.public:
@@ -58,6 +63,7 @@ class IsOwnerOrChrisOrHasPermissionReadOnly(permissions.BasePermission):
     granted the feed permission.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
 
         if obj.owner == request.user or request.user.username == "chris":
@@ -74,6 +80,7 @@ class IsChrisOrFeedOwnerOrHasFeedPermissionReadOnly(permissions.BasePermission):
     that have been granted the feed permission.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
 
         if obj.feed.owner == request.user or request.user.username == "chris":
@@ -94,6 +101,7 @@ class IsOwnerOrChrisOrFeedOwnerOrHasFeedPermissionReadOnlyOrPublicFeedReadOnly(
     access permission or to any user if the feed is public.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
         user = request.user
 

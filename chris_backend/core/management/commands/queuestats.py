@@ -5,6 +5,7 @@ and for how long the next one to be taken has waited.
 import contextlib
 import json
 import time
+from typing import override
 
 from django.core.management.base import BaseCommand
 
@@ -78,9 +79,11 @@ class Command(BaseCommand):
         "waited, and how many messages the workers hold unacknowledged."
     )
 
+    @override
     def add_arguments(self, parser):
         parser.add_argument("--json", action="store_true", help="print JSON")
 
+    @override
     def handle(self, *args, **options):
         stats = queue_stats()
 

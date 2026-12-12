@@ -1,3 +1,5 @@
+from typing import override
+
 from rest_framework import permissions
 
 
@@ -7,6 +9,7 @@ class IsOwnerOrChrisOrCanWriteOrCanReadOnlyOrPublicReadOnly(permissions.BasePerm
     that have been granted read permission or to any user if the object is public.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
         user = request.user
 
@@ -27,6 +30,7 @@ class IsOwnerOrChrisOrHasAnyPermissionReadOnly(permissions.BasePermission):
     granted any permission.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
         user = request.user
 
@@ -44,6 +48,7 @@ class IsFolderOwnerOrChrisOrHasAnyFolderPermissionReadOnly(permissions.BasePermi
     that have been granted any permission to the object's related folder.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
         user = request.user
 
@@ -62,6 +67,7 @@ class IsFileOwnerOrChrisOrHasAnyFilePermissionReadOnly(permissions.BasePermissio
     that have been granted any permission to the object's related file.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
         user = request.user
 
@@ -82,6 +88,7 @@ class IsLinkFileOwnerOrChrisOrHasAnyLinkFilePermissionReadOnly(
     users that have been granted any permission to the object's related link file.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
         user = request.user
 

@@ -1,4 +1,5 @@
 import os
+from typing import override
 
 from rest_framework import serializers
 
@@ -47,6 +48,7 @@ class UserFileSerializer(ChrisFileSerializer):
         if self.instance is not None:  # on update
             self.fields["fname"].read_only = True  # set to read-only before validation
 
+    @override
     def create(self, validated_data):
         """Overriden to set the file's saving path and parent folder. It also creates
         non-existent ancestor folders and sets their permissions to be the same as the
@@ -69,6 +71,7 @@ class UserFileSerializer(ChrisFileSerializer):
         user_file.fname.name = upload_path
         user_file.save()
 
+        top_created_obj: UserFile | ChrisFolder
         if ancestor_folder.path == folder_path:
             top_created_obj = user_file
         else:
@@ -96,6 +99,7 @@ class UserFileSerializer(ChrisFileSerializer):
             top_created_obj.grant_user_permission(ancestor_folder.owner, "w")
         return user_file
 
+    @override
     def update(self, instance, validated_data):
         """Overriden to grant or remove public access to the file and/or move it to a new
         path.
@@ -161,6 +165,7 @@ class UserFileSerializer(ChrisFileSerializer):
         validate_path_not_in_use(upload_path, self.instance)
         return upload_path
 
+    @override
     def validate(self, data):
         """Overriden to validate that at least one of two fields are in data when
         updating a file. Also to validate that required fields are in data on create

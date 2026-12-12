@@ -200,7 +200,7 @@ class StatsSampler:
     def __enter__(self) -> StatsSampler:
         return self.start()
 
-    def __exit__(self, *exc) -> None:
+    def __exit__(self, *exc: object) -> None:
         self.stop()
 
     def summary(self) -> SamplerSummary:
@@ -242,7 +242,10 @@ class StatsSampler:
         self._reading = {cid: f for cid, f in self._reading.items() if not f.done()}
         self._busy += sum(ref.id in self._reading for ref in refs)
         refs = [ref for ref in refs if ref.id not in self._reading]
-        reads = {ref.id: self._pool.submit(self._read, ref) for ref in refs}
+        pool = self._pool
+        if pool is None:  # never started: a tick needs the pool that start() makes
+            return
+        reads = {ref.id: pool.submit(self._read, ref) for ref in refs}
         budget = self._interval * READ_BUDGET - (time.monotonic() - began)
         done, late = wait(reads.values(), timeout=max(0.0, budget))
 
@@ -326,7 +329,10 @@ class StatsSampler:
             self._started[cid] = started
 
     def _sample_queues(self) -> None:
-        depths = self._broker.depths()
+        broker = self._broker
+        if broker is None:
+            return
+        depths = broker.depths()
 
         if not depths:
             self._queue_failures += 1
@@ -336,7 +342,7 @@ class StatsSampler:
         for queue, depth in depths.items():
             # the status queue's wait tells its expired checks from pending ones
             waited = (
-                self._broker.oldest_wait(queue, now)
+                broker.oldest_wait(queue, now)
                 if queue == STATUS_QUEUE and depth
                 else None
             )

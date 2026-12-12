@@ -28,7 +28,7 @@ just bench-run --tier full       # overnight breaking-point sweep on a dedicated
 just bench-report <run_id>       # re-render report.md from a results dir
 just bench-compare <a> <b> [...] # diff runs over time (breaking points, makespan, p95)
 just bench-archive <run_id>      # keep a run's small artifacts in version control
-just bench-test                  # run the harness unit tests in-container
+just bench-test                  # type-check the harness, then run its unit tests
 just bench-locust '-u 100 -t 3m' # control-plane RED load test (Locust); CSVs -> results/locust/
 just bench-down                  # stop the stack
 just bench-nuke                  # stop it and remove its data (the dev stack's too: shared)

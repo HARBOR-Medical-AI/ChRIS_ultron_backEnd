@@ -28,7 +28,7 @@ from typing import Callable, Optional
 import requests
 
 from .chris_api import CJ, ChrisApi
-from .docker_client import DockerClient
+from .docker_client import DockerClient, service_name
 from .pg_stats import connection_states
 
 
@@ -84,7 +84,7 @@ def capture_logs(docker: DockerClient, out_dir: Path, tail: int = 200) -> list[s
     captured: list[str] = []
 
     for container in docker.service_containers():
-        service = container.labels.get("com.docker.compose.service", container.name)
+        service = service_name(container)
         (logs_dir / f"{service}.log").write_text(docker.logs(container, tail=tail))
         captured.append(service)
 
@@ -189,7 +189,7 @@ def probe_recovery(
         t0 = clock()
         statuses = probe()
         ok = all_ok(statuses)
-        record = {
+        record: dict[str, object] = {
             "t": round(t0 - start, 1),
             "statuses": dict(Counter(str(s) for s in statuses)),
         }
@@ -201,13 +201,12 @@ def probe_recovery(
                 since = clock()
                 sleep(settle_s)
             latest = pools(since)
-            record["checked_out"] = {
-                str(pid): s.get("checked_out") for pid, s in latest.items()
-            }
+            checked_out = {str(pid): s.get("checked_out") for pid, s in latest.items()}
+            record["checked_out"] = checked_out
             ok = (
                 ok
                 and bool(latest)
-                and all(n == 0 for n in record["checked_out"].values())
+                and all(n == 0 for n in checked_out.values())
                 and (workers is None or len(latest) >= workers)
             )
 
@@ -238,7 +237,9 @@ def api_recovery(
     """
     container = docker.find_service(service) if stats_interval_s > 0 else None
 
-    def pools(since):
+    def pools(since: float) -> dict:
+        if container is None:
+            return {}
         return parse_pool_stats(docker.logs(container, tail="all", since=since))
 
     result = probe_recovery(

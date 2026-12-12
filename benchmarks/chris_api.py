@@ -27,7 +27,7 @@ import json
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -91,7 +91,8 @@ def _next_link(payload: Optional[dict]) -> Optional[str]:
 
     for link in coll.get("links", []):
         if link.get("rel") == "next":
-            return link.get("href")
+            href: Optional[str] = link.get("href")
+            return href
     return None
 
 
@@ -298,7 +299,8 @@ class ChrisApi:
         }
 
     def get_plugin_id(self, name: str) -> int:
-        return self.get_plugin(name)["id"]
+        plugin_id: int = self.get_plugin(name)["id"]
+        return plugin_id
 
     def create_plugin_instance(self, plugin_id: int, params: dict) -> dict:
         url = self.base + f"plugins/{plugin_id}/instances/"
@@ -309,11 +311,15 @@ class ChrisApi:
         return r.items[0]
 
     def get_feed_instances(
-        self, feed_id: int, *, limit: int = 200, **filters
+        self, feed_id: int, *, limit: int = 200, **filters: Any
     ) -> list[dict]:
         """All plugin instances of a feed (follows pagination). Tagged as ``poll``."""
-        params = {"feed_id": feed_id, "limit": limit, **filters}
-        url = self.base + "plugins/instances/search/"
+        params: Optional[dict[str, Any]] = {
+            "feed_id": feed_id,
+            "limit": limit,
+            **filters,
+        }
+        url: Optional[str] = self.base + "plugins/instances/search/"
         items: list[dict] = []
 
         while url:

@@ -306,7 +306,7 @@ chris_backend/config/settings/benchmark.py
 | `just bench-report <run_id>` | re-render `report.md` from a results dir |
 | `just bench-compare <run> <run> [...]` | diff runs over time; `--fail-on-regression` gates CI |
 | `just bench-archive <run_id>` | keep a run's small artifacts in `history/` (committed) |
-| `just bench-test` | run the harness unit tests in-container |
+| `just bench-test` | type-check the harness, then run its unit tests, in-container |
 | `just bench-locust <args>` | control-plane RED load test (Locust) |
 | `just bench-bash` | shell in the benchmark container (debugging) |
 | `just bench-compose <args>` | low-level compose helper the other recipes wrap |

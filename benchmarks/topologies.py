@@ -8,6 +8,8 @@ real plugin instances.
 
 from __future__ import annotations
 
+from typing import Any
+
 from .models import NodeSpec, PluginRole, Topology
 from .units import to_dbg_params
 
@@ -206,7 +208,7 @@ def max_width(topology: Topology) -> int:
     return max(widths.values(), default=0)
 
 
-def build(kind: str, params) -> Topology:
+def build(kind: str, params: Any) -> Topology:
     """Dispatch to a builder by topology kind using a ``ScenarioParams``-like object."""
     if kind == "linear":
         return build_linear(

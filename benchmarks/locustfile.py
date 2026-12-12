@@ -27,8 +27,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+from typing import override
 
 from locust import HttpUser, between, events, task
+from locust.clients import ResponseContextManager
+from locust.env import Environment
 from locust.runners import WorkerRunner
 
 from benchmarks.chris_api import CJ, _items, _template
@@ -67,6 +70,7 @@ class CubeUser(HttpUser):
     host = os.environ.get("CUBE_URL", "http://chris:8000/api/v1/")
     wait_time = between(0.1, 0.5)
 
+    @override
     def on_start(self) -> None:
         with self.client.post(
             "auth-token/",
@@ -148,7 +152,7 @@ class CubeUser(HttpUser):
             self._check(r)
 
     @staticmethod
-    def _check(r) -> None:
+    def _check(r: ResponseContextManager) -> None:
         if r.status_code // 100 == 2:
             r.success()
         else:
@@ -158,12 +162,12 @@ class CubeUser(HttpUser):
 # -- step health: was the API healthy before the step, and did it recover after it? ------
 
 
-def _checks_step_health(environment) -> bool:
+def _checks_step_health(environment: Environment) -> bool:
     """Only one process checks: the local or master runner, not each ``--processes`` worker."""
     return RECOVERY_S > 0 and not isinstance(environment.runner, WorkerRunner)
 
 
-def _postgres_settings(docker) -> dict:
+def _postgres_settings(docker: DockerClient | None) -> dict:
     """The Postgres server's effective settings; ``{}`` when they cannot be read, which
     must not decide whether the step recovered.
     """
@@ -174,19 +178,19 @@ def _postgres_settings(docker) -> dict:
         return {}
 
 
-def _api_url(environment) -> str:
+def _api_url(environment: Environment) -> str:
     # --host replaces CubeUser.host when the runner starts, after test_start has fired
     return environment.host or CubeUser.host
 
 
-@events.test_start.add_listener
-def _probe_before_step(environment, **_kwargs) -> None:
+@events.test_start.add_listener  # type: ignore[untyped-decorator]  # locust's is untyped
+def _probe_before_step(environment: Environment, **_kwargs: object) -> None:
     if _checks_step_health(environment):
         _step["healthy_at_start"] = all_ok(probe_api(_api_url(environment)))
 
 
-@events.quitting.add_listener
-def _record_recovery(environment, **_kwargs) -> None:
+@events.quitting.add_listener  # type: ignore[untyped-decorator]  # locust's is untyped
+def _record_recovery(environment: Environment, **_kwargs: object) -> None:
     if not _checks_step_health(environment):
         return
 

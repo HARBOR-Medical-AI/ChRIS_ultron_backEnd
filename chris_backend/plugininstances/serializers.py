@@ -1,7 +1,12 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, override
+
 from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import serializers
 from rest_framework.reverse import reverse
-from drf_spectacular.utils import OpenApiTypes, extend_schema_field
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 
 from collectionjson.fields import ItemLinkField
 from core.models import PathAccessError, validate_path_access
@@ -9,8 +14,8 @@ from core.serializers import save_validated_fields
 from plugins.enums import TYPES
 from plugins.models import Plugin
 
-from .models import ACTIVE_STATUSES
-from .models import PluginInstance, PluginInstanceSplit
+from .enums import ACTIVE_STATUSES
+from .models import ParameterInstance, PluginInstance, PluginInstanceSplit
 from .models import (
     FloatParameter,
     IntParameter,
@@ -19,6 +24,12 @@ from .models import (
     UnextpathParameter,
     StrParameter,
 )
+
+if TYPE_CHECKING:
+    from core.models import ChrisFolder
+    from feeds.models import Feed
+    from plugins.models import ComputeResource, PluginParameter
+    from workflows.models import Workflow
 
 
 class PluginInstanceSerializer(serializers.HyperlinkedModelSerializer):
@@ -52,11 +63,15 @@ class PluginInstanceSerializer(serializers.HyperlinkedModelSerializer):
     size = serializers.ReadOnlyField()
     active = serializers.SerializerMethodField()
     error_code = serializers.ReadOnlyField()
-    previous = serializers.HyperlinkedRelatedField(
-        view_name="plugininstance-detail", read_only=True, allow_null=True
+    previous: serializers.HyperlinkedRelatedField[PluginInstance] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="plugininstance-detail", read_only=True, allow_null=True
+        )
     )
-    output_folder = serializers.HyperlinkedRelatedField(
-        view_name="chrisfolder-detail", read_only=True
+    output_folder: serializers.HyperlinkedRelatedField[ChrisFolder] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="chrisfolder-detail", read_only=True
+        )
     )
     descendants = serializers.HyperlinkedIdentityField(
         view_name="plugininstance-descendant-list"
@@ -64,21 +79,27 @@ class PluginInstanceSerializer(serializers.HyperlinkedModelSerializer):
     parameters = serializers.HyperlinkedIdentityField(
         view_name="plugininstance-parameter-list"
     )
-    plugin = serializers.HyperlinkedRelatedField(
-        view_name="plugin-detail", read_only=True
+    plugin: serializers.HyperlinkedRelatedField[Plugin] = (
+        serializers.HyperlinkedRelatedField(view_name="plugin-detail", read_only=True)
     )
-    workflow = serializers.HyperlinkedRelatedField(
-        view_name="workflow-detail", read_only=True, allow_null=True
+    workflow: serializers.HyperlinkedRelatedField[Workflow] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="workflow-detail", read_only=True, allow_null=True
+        )
     )
-    feed = serializers.HyperlinkedRelatedField(view_name="feed-detail", read_only=True)
-    compute_resource = serializers.HyperlinkedRelatedField(
-        view_name="computeresource-detail", read_only=True
+    feed: serializers.HyperlinkedRelatedField[Feed] = (
+        serializers.HyperlinkedRelatedField(view_name="feed-detail", read_only=True)
+    )
+    compute_resource: serializers.HyperlinkedRelatedField[ComputeResource] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="computeresource-detail", read_only=True
+        )
     )
     splits = serializers.HyperlinkedIdentityField(view_name="plugininstancesplit-list")
 
     class Meta:
         model = PluginInstance
-        fields = (
+        fields: tuple[str, ...] = (
             "url",
             "id",
             "title",
@@ -139,10 +160,11 @@ class PluginInstanceSerializer(serializers.HyperlinkedModelSerializer):
             self.fields["cpu_limit"].read_only = True
             self.fields["memory_limit"].read_only = True
 
-    def get_active(self, obj) -> bool:
+    def get_active(self, obj: PluginInstance) -> bool:
         """Overriden to get the "active" status of the plugin instance."""
         return obj.status in ACTIVE_STATUSES
 
+    @override
     def update(self, instance, validated_data):
         """Overriden to save only the fields the request changes and never the status, which
         the view changes with a transition: a whole save would write back whatever a task
@@ -288,14 +310,21 @@ class PartialPluginInstanceSerializer(PluginInstanceSerializer):
         )
 
 
+NO_TOPOLOGICALCOPY = (
+    "Could not find plugin 'pl-topologicalcopy'. Please contact your ChRIS admin."
+)
+
+
 class PluginInstanceSplitSerializer(serializers.HyperlinkedModelSerializer):
     compute_resource_name = serializers.CharField(
         max_length=100, write_only=True, required=False
     )
     created_plugin_inst_ids = serializers.ReadOnlyField()
     plugin_inst_id = serializers.ReadOnlyField(source="plugin_inst.id")
-    plugin_inst = serializers.HyperlinkedRelatedField(
-        view_name="plugininstance-detail", read_only=True
+    plugin_inst: serializers.HyperlinkedRelatedField[PluginInstance] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="plugininstance-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -326,13 +355,7 @@ class PluginInstanceSplitSerializer(serializers.HyperlinkedModelSerializer):
         """
         plg_topologcopy = Plugin.objects.filter(meta__name="pl-topologicalcopy").first()
         if not plg_topologcopy:
-            raise serializers.ValidationError(
-                [
-                    "Could not find plugin "
-                    "'pl-topologicalcopy'. Please contact "
-                    "your ChRIS admin."
-                ]
-            )
+            raise serializers.ValidationError([NO_TOPOLOGICALCOPY])
         if (
             plg_topologcopy.compute_resources.filter(name=compute_resource_name).count()
             == 0
@@ -351,11 +374,15 @@ class PluginInstanceSplitSerializer(serializers.HyperlinkedModelSerializer):
 class StrParameterSerializer(serializers.HyperlinkedModelSerializer):
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    plugin_inst = serializers.HyperlinkedRelatedField(
-        view_name="plugininstance-detail", read_only=True
+    plugin_inst: serializers.HyperlinkedRelatedField[PluginInstance] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="plugininstance-detail", read_only=True
+        )
     )
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -372,9 +399,9 @@ class StrParameterSerializer(serializers.HyperlinkedModelSerializer):
 
     def __init__(self, *args, **kwargs):
         """Overriden to get the plugin parameter as a keyword argument at object creation."""
-        self.param_name = kwargs.pop("param_name", None)
-        self.plugin_type = kwargs.pop("plugin_type", None)
-        self.previous = kwargs.pop("previous", None)
+        self._param_name = kwargs.pop("param_name", None)
+        self._plugin_type = kwargs.pop("plugin_type", None)
+        self._previous = kwargs.pop("previous", None)
         super(StrParameterSerializer, self).__init__(*args, **kwargs)
 
     def validate_value(self, value):
@@ -382,13 +409,13 @@ class StrParameterSerializer(serializers.HyperlinkedModelSerializer):
         belong to the same feed for a 'plugininstances' parameter in a 'ts' plugin
         (value should be a string of plugin instance ids separated by commas).
         """
-        if value and self.param_name and self.plugin_type and self.previous:
-            if (self.param_name == "plugininstances") and (self.plugin_type == "ts"):
+        if value and self._param_name and self._plugin_type and self._previous:
+            if (self._param_name == "plugininstances") and (self._plugin_type == "ts"):
                 plg_inst_ids = [inst_id.strip() for inst_id in value.split(",")]
-                if str(self.previous.id) not in plg_inst_ids:
+                if str(self._previous.id) not in plg_inst_ids:
                     raise serializers.ValidationError(
                         [
-                            f"Previous instance id '{self.previous.id}' must be included in "
+                            f"Previous instance id '{self._previous.id}' must be included in "
                             f"the 'plugininstances' list for a non-empty list."
                         ]
                     )
@@ -399,14 +426,14 @@ class StrParameterSerializer(serializers.HyperlinkedModelSerializer):
                         raise serializers.ValidationError(
                             [f"Couldn't find any plugin instance with id '{inst_id}'."]
                         )
-                    if plg_inst.feed.id != self.previous.feed.id:
+                    if plg_inst.feed.id != self._previous.feed.id:
                         raise serializers.ValidationError(
                             [
                                 f"Plugin instance with id '{inst_id}' is not in this feed."
                             ]
                         )
                 value = ",".join(plg_inst_ids)
-            elif self.param_name == "filter" and self.plugin_type == "ts":
+            elif self._param_name == "filter" and self._plugin_type == "ts":
                 regexs = [r.strip() for r in value.split(",")]
                 value = ",".join(regexs)
         return value
@@ -415,11 +442,15 @@ class StrParameterSerializer(serializers.HyperlinkedModelSerializer):
 class IntParameterSerializer(serializers.HyperlinkedModelSerializer):
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    plugin_inst = serializers.HyperlinkedRelatedField(
-        view_name="plugininstance-detail", read_only=True
+    plugin_inst: serializers.HyperlinkedRelatedField[PluginInstance] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="plugininstance-detail", read_only=True
+        )
     )
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -438,11 +469,15 @@ class IntParameterSerializer(serializers.HyperlinkedModelSerializer):
 class FloatParameterSerializer(serializers.HyperlinkedModelSerializer):
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    plugin_inst = serializers.HyperlinkedRelatedField(
-        view_name="plugininstance-detail", read_only=True
+    plugin_inst: serializers.HyperlinkedRelatedField[PluginInstance] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="plugininstance-detail", read_only=True
+        )
     )
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -461,11 +496,15 @@ class FloatParameterSerializer(serializers.HyperlinkedModelSerializer):
 class BoolParameterSerializer(serializers.HyperlinkedModelSerializer):
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    plugin_inst = serializers.HyperlinkedRelatedField(
-        view_name="plugininstance-detail", read_only=True
+    plugin_inst: serializers.HyperlinkedRelatedField[PluginInstance] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="plugininstance-detail", read_only=True
+        )
     )
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -499,11 +538,15 @@ def validate_paths(user, string):
 class PathParameterSerializer(serializers.HyperlinkedModelSerializer):
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    plugin_inst = serializers.HyperlinkedRelatedField(
-        view_name="plugininstance-detail", read_only=True
+    plugin_inst: serializers.HyperlinkedRelatedField[PluginInstance] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="plugininstance-detail", read_only=True
+        )
     )
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -534,11 +577,15 @@ class PathParameterSerializer(serializers.HyperlinkedModelSerializer):
 class UnextpathParameterSerializer(serializers.HyperlinkedModelSerializer):
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    plugin_inst = serializers.HyperlinkedRelatedField(
-        view_name="plugininstance-detail", read_only=True
+    plugin_inst: serializers.HyperlinkedRelatedField[PluginInstance] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="plugininstance-detail", read_only=True
+        )
     )
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -569,13 +616,18 @@ class UnextpathParameterSerializer(serializers.HyperlinkedModelSerializer):
 class GenericParameterSerializer(serializers.HyperlinkedModelSerializer):
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    value = serializers.SerializerMethodField()
+    # not get_value, which would override DRF's Field.get_value
+    value = serializers.SerializerMethodField(method_name="get_param_value")
     url = ItemLinkField("_get_url")
-    plugin_inst = serializers.HyperlinkedRelatedField(
-        view_name="plugininstance-detail", read_only=True
+    plugin_inst: serializers.HyperlinkedRelatedField[PluginInstance] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="plugininstance-detail", read_only=True
+        )
     )
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -600,12 +652,13 @@ class GenericParameterSerializer(serializers.HyperlinkedModelSerializer):
         view_name = TYPES[obj.plugin_param.type] + "parameter-detail"
         return reverse(view_name, request=request, kwargs={"pk": obj.id})
 
-    def get_value(self, obj) -> str | int | float | bool:
-        """Overriden to get the default parameter value regardless of its type."""
-        return obj.value
+    def get_param_value(self, obj: ParameterInstance) -> str | int | float | bool:
+        """Return the parameter value, whatever its type."""
+        value: str | int | float | bool = obj.value
+        return value
 
 
-PARAMETER_SERIALIZERS = {
+PARAMETER_SERIALIZERS: dict[str, type[serializers.HyperlinkedModelSerializer]] = {
     "string": StrParameterSerializer,
     "integer": IntParameterSerializer,
     "float": FloatParameterSerializer,

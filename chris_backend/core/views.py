@@ -1,5 +1,7 @@
+from datetime import timedelta
 import logging
 import uuid
+from typing import override
 import jwt
 
 from django.contrib.auth.models import User
@@ -14,7 +16,7 @@ from collectionjson import services
 from .utils import download_token_signing_key
 from .models import ChrisInstance, FileDownloadToken, FileDownloadTokenFilter
 from .serializers import ChrisInstanceSerializer, FileDownloadTokenSerializer
-from .permissions import IsOwnerOrChris
+from .permissions import IsOwnerOrChris, request_user
 
 
 logger = logging.getLogger(__name__)
@@ -28,6 +30,7 @@ class ChrisInstanceDetail(generics.RetrieveAPIView):
     queryset = ChrisInstance.objects.all()
     permission_classes = (permissions.IsAuthenticated,)
 
+    @override
     def get_object(self):
         """Overriden to return the ChrisInstance singleton."""
         return ChrisInstance.load()
@@ -40,12 +43,13 @@ class FileDownloadTokenList(generics.ListCreateAPIView):
     serializer_class = FileDownloadTokenSerializer
     permission_classes = (permissions.IsAuthenticated,)
 
+    @override
     def perform_create(self, serializer):
         """Overriden to associate a jwt token and owner with the download token before
         first saving to the DB.
         """
         user = self.request.user
-        dt = timezone.now() + timezone.timedelta(minutes=10)
+        dt = timezone.now() + timedelta(minutes=10)
         token = jwt.encode(
             {"user": user.username, "nonce": str(uuid.uuid4()), "exp": dt},
             download_token_signing_key(),
@@ -53,6 +57,7 @@ class FileDownloadTokenList(generics.ListCreateAPIView):
         )
         serializer.save(token=token, owner=user)
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to append document-level link relations and a query list to the
         response.
@@ -69,13 +74,14 @@ class FileDownloadTokenList(generics.ListCreateAPIView):
         }
         return services.append_collection_links(response, links)
 
+    @override
     def get_queryset(self):
         """Overriden to return a custom queryset that is only comprised by the file download
         tokens owned by the currently authenticated user.
         """
         if getattr(self, "swagger_fake_view", False):
             return FileDownloadToken.objects.none()
-        user = self.request.user
+        user = request_user(self.request)
         # if the user is chris then return all the file download tokens in the system
         if user.username == "chris":
             return FileDownloadToken.objects.all()
@@ -92,13 +98,14 @@ class FileDownloadTokenListQuerySearch(generics.ListAPIView):
     permission_classes = (permissions.IsAuthenticated,)
     filterset_class = FileDownloadTokenFilter
 
+    @override
     def get_queryset(self):
         """Overriden to return a custom queryset that is only comprised by the file download
         tokens owned by the currently authenticated user.
         """
         if getattr(self, "swagger_fake_view", False):
             return FileDownloadToken.objects.none()
-        user = self.request.user
+        user = request_user(self.request)
         # if the user is chris then return all the file download tokens in the system
         if user.username == "chris":
             return FileDownloadToken.objects.all()
@@ -119,6 +126,7 @@ class TokenAuthSupportQueryString(TokenAuthentication):
     in the form of "http://www.example.com/?download_token=<token_key>".
     """
 
+    @override
     def authenticate(self, request):
         # Check if 'download_token' is in the request query params
         if "download_token" in request.query_params:
@@ -157,5 +165,6 @@ class TokenAuthSupportQueryStringScheme(OpenApiAuthenticationExtension):
     target_class = TokenAuthSupportQueryString
     name = "DownloadTokenInQueryString"
 
+    @override
     def get_security_definition(self, auto_schema):
         return {"type": "apiKey", "in": "header", "name": "download_token"}

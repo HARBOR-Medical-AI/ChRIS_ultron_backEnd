@@ -101,7 +101,7 @@ def parse_psql_rows(output: str, columns: tuple[str, ...]) -> list[dict]:
         if len(parts) != len(columns):
             continue
 
-        row = {}
+        row: dict[str, int | float | str] = {}
         for name, value in zip(columns, parts):
             try:
                 row[name] = int(value)

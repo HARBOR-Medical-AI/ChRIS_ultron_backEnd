@@ -35,6 +35,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import parse_qs, parse_qsl, unquote, urlencode, urlsplit
 
 import redis
@@ -59,7 +60,7 @@ MAX_SOCKET_TIMEOUT = 5.0
 # The scripts return integers only and stay within Lua 5.1 (real Redis) as well as the
 # 5.4 that Dragonfly runs. Dragonfly runs a script only on the keys it declares.
 _RELEASE_LOCK = Script(
-    None,
+    None,  # type: ignore[arg-type]  # each call names its client
     b"""
 if redis.call('GET', KEYS[1]) == ARGV[1] then
   return redis.call('DEL', KEYS[1])
@@ -72,7 +73,7 @@ return 0
 # ones, admit when fewer than the ceiling (ARGV[1]) are left and keep the set as long as
 # its longest lease.
 _ACQUIRE_SLOT = Script(
-    None,
+    None,  # type: ignore[arg-type]  # each call names its client
     b"""
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
@@ -300,8 +301,10 @@ def verify_cache_connection(cache_settings, broker_url=None):
     location = cache_settings.get("LOCATION", "")
 
     # split as RedisCache does; the helpers write to the first server
-    servers = (
-        location if isinstance(location, (list, tuple)) else re.split("[;,]", location)
+    servers: list[str] = (
+        list(location)
+        if isinstance(location, (list, tuple))
+        else re.split("[;,]", location)
     )
 
     if not servers or not all(servers):
@@ -473,8 +476,8 @@ class _CacheHealth:
 
     def reset(self):
         self._lock = threading.Lock()
-        self._pending = deque(maxlen=self.MAX_PENDING)
-        self._down_since = None
+        self._pending: deque[tuple[Any, ...]] = deque(maxlen=self.MAX_PENDING)
+        self._down_since: float | None = None
         self._tripped_at = 0.0
         self._warned_at = 0.0
         self._failed_open = 0
@@ -514,7 +517,7 @@ class _CacheHealth:
             self._tripped_at = now
             self._failed_open += 1
             first = self._down_since is None
-            if first:
+            if self._down_since is None:
                 self._down_since = now
 
             repeat = not first and now - self._warned_at >= self.REPEAT_WARNING_AFTER
@@ -617,7 +620,7 @@ class _CacheHealth:
                 self.refused(_RELEASE_OPS[release[0]], reply)
 
     def _next_batch(self):
-        batch = []
+        batch: list[tuple[Any, ...]] = []
 
         try:
             while len(batch) < self.REPLAY_BATCH:

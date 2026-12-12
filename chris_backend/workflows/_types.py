@@ -1,24 +1,12 @@
 from dataclasses import dataclass
-from typing import TypedDict, NewType, List, Any, Optional, Sequence, Tuple, Dict, Union
+from typing import TypedDict, NewType, List, Any, Optional, Sequence, Tuple, Dict
 
-from pipelines.models import (
-    PluginPiping,
-    DefaultPipingStrParameter,
-    DefaultPipingIntParameter,
-    DefaultPipingFloatParameter,
-    DefaultPipingBoolParameter,
-)
+from pipelines.models import DefaultPipingParameter, PluginPiping
 from plugins.fields import CPUInt, MemoryInt
 from plugins.models import ComputeResource, PluginParameter
 
 PipingId = NewType("PipingId", int)
 ComputeResourceName = NewType("ComputeResourceName", str)
-DefaultPipingParameter = Union[
-    DefaultPipingStrParameter,
-    DefaultPipingIntParameter,
-    DefaultPipingFloatParameter,
-    DefaultPipingBoolParameter,
-]
 
 
 class GivenWorkflowPluginParameterDefault(TypedDict):
@@ -49,10 +37,11 @@ class WorkflowPluginInstanceTemplate:
     compute_resource: ComputeResource
     title: str
     params: Sequence[Tuple[PluginParameter, Any]]
-    cpu_limit: int
-    memory_limit: int
-    number_of_workers: int
-    gpu_limit: int
+    # None leaves the limit to PluginInstance.save, which takes the plugin's
+    cpu_limit: Optional[int]
+    memory_limit: Optional[int]
+    number_of_workers: Optional[int]
+    gpu_limit: Optional[int]
 
 
 @dataclass(frozen=True)
@@ -62,15 +51,16 @@ class WorkflowPluginInstanceTemplateFactory:
     tree: Dict[PipingId, Dict]
 
     def get_piping(self, piping_id: PipingId) -> PluginPiping:
-        return self.tree[piping_id]["piping"]
+        piping: PluginPiping = self.tree[piping_id]["piping"]
+        return piping
 
     def get_compute_resource(
         self, piping: PluginPiping, name: Optional[ComputeResourceName]
     ) -> ComputeResource:
-        compute_resources = piping.plugin.compute_resources
-        if name:
-            compute_resources = compute_resources.filter(name=name)
-        return compute_resources.first()
+        compute_resource = piping.plugin.get_compute_resource(name)
+        if compute_resource is None:
+            raise ValueError(f"no compute resource {name!r} for piping {piping.id}")
+        return compute_resource
 
     def inflate(self, node_info: GivenNodeInfo) -> WorkflowPluginInstanceTemplate:
         piping = self.get_piping(node_info["piping_id"])
@@ -92,19 +82,21 @@ class WorkflowPluginInstanceTemplateFactory:
         )
 
     @staticmethod
-    def _resolve_cpu(value, piping: PluginPiping) -> int:
+    def _resolve_cpu(value: Any, piping: PluginPiping) -> Optional[int]:
         if value is None:
             return piping.cpu_limit
         return CPUInt(value)
 
     @staticmethod
-    def _resolve_memory(value, piping: PluginPiping) -> int:
+    def _resolve_memory(value: Any, piping: PluginPiping) -> Optional[int]:
         if value is None:
             return piping.memory_limit
         return MemoryInt(value)
 
     @staticmethod
-    def _resolve_int(value, piping_value: int) -> int:
+    def _resolve_int(
+        value: Optional[int], piping_value: Optional[int]
+    ) -> Optional[int]:
         return piping_value if value is None else value
 
     @classmethod
@@ -113,7 +105,7 @@ class WorkflowPluginInstanceTemplateFactory:
         plugin_parameter_defaults: List[GivenWorkflowPluginParameterDefault],
         piping: PluginPiping,
     ) -> Sequence[Tuple[PluginParameter, Any]]:
-        piping_default_params = []
+        piping_default_params: List[DefaultPipingParameter] = []
         piping_default_params.extend(list(piping.string_param.all()))
         piping_default_params.extend(list(piping.integer_param.all()))
         piping_default_params.extend(list(piping.float_param.all()))

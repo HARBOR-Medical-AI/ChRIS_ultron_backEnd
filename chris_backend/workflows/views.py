@@ -1,4 +1,4 @@
-from typing import List, Dict
+from typing import Any, Dict, List, Tuple, override
 from collections import deque
 
 from rest_framework import generics, permissions
@@ -18,6 +18,8 @@ from ._types import (
     PipingId,
 )
 from .models import Workflow, WorkflowFilter
+from core.permissions import request_user
+
 from .permissions import IsOwnerOrChrisOrReadOnly
 from .serializers import WorkflowSerializer
 
@@ -31,6 +33,7 @@ class WorkflowList(generics.ListCreateAPIView):
     queryset = Pipeline.objects.all()
     permission_classes = (permissions.IsAuthenticated,)
 
+    @override
     def perform_create(self, serializer):
         """Overriden to associate a pipeline and owner with the newly created workflow
         before first saving to the DB. All the workflow's parameters in the request are
@@ -55,13 +58,17 @@ class WorkflowList(generics.ListCreateAPIView):
         self._dispatch_runs(plugin_instances_dict)
 
     @staticmethod
-    def _resolve_workflow_title(serializer, pipeline) -> str:
+    def _resolve_workflow_title(
+        serializer: WorkflowSerializer, pipeline: Pipeline
+    ) -> str:
         """Return the workflow title, falling back to ``pipeline.name`` when omitted."""
-        title = serializer.validated_data.get("title")
+        title: str | None = serializer.validated_data.get("title")
         return pipeline.name if title is None else title
 
     @staticmethod
-    def _build_inst_templates(pipeline, nodes_info: List[GivenNodeInfo]):
+    def _build_inst_templates(
+        pipeline: Pipeline, nodes_info: List[GivenNodeInfo]
+    ) -> Tuple[Dict, PipingId, Dict[PipingId, WorkflowPluginInstanceTemplate]]:
         """Build the per-piping :class:`WorkflowPluginInstanceTemplate` map from
         ``nodes_info``. Returns ``(tree, root_id, inst_data)`` where ``tree`` and
         ``root_id`` come from :meth:`Pipeline.get_pipings_tree` and ``inst_data``
@@ -78,7 +85,12 @@ class WorkflowList(generics.ListCreateAPIView):
         return tree, pipings_tree["root_id"], inst_data
 
     def _create_plugin_instance_tree(
-        self, tree, root_id, inst_data, previous, workflow
+        self,
+        tree: Dict[PipingId, Any],
+        root_id: PipingId,
+        inst_data: Dict[PipingId, WorkflowPluginInstanceTemplate],
+        previous: PluginInstance,
+        workflow: Workflow,
     ) -> Dict[PipingId, PluginInstance]:
         """Create plugin instances for every node in ``tree`` via breadth-first
         traversal so each child's ``previous`` is its parent's freshly-created
@@ -141,7 +153,7 @@ class WorkflowList(generics.ListCreateAPIView):
         if not (param and param.value):
             return
 
-        parent_pip_ids = [int(pip_id) for pip_id in param.value.split(",")]
+        parent_pip_ids = [PipingId(int(pip_id)) for pip_id in param.value.split(",")]
 
         parent_plg_inst_ids = [
             str(plugin_instances_dict[pip_id].id) for pip_id in parent_pip_ids
@@ -150,6 +162,7 @@ class WorkflowList(generics.ListCreateAPIView):
         param.value = ",".join(parent_plg_inst_ids)
         param.save()
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to return the list of workflows for the queried pipeline.
         A document-level link relation and a collection+json template are also added to
@@ -185,7 +198,7 @@ class WorkflowList(generics.ListCreateAPIView):
         """Custom method to create a plugin instance and set its parameters."""
         plg_inst = PluginInstance.objects.create(
             plugin=data.piping.plugin,
-            owner=self.request.user,
+            owner=request_user(self.request),
             previous=previous,
             title=data.title,
             compute_resource=data.compute_resource,
@@ -211,6 +224,7 @@ class AllWorkflowList(generics.ListAPIView):
     queryset = Workflow.add_jobs_status_count(Workflow.objects.all())
     permission_classes = (permissions.IsAuthenticated,)
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to add a query list and document-level link relation to the response."""
         response = super(AllWorkflowList, self).list(request, *args, **kwargs)
@@ -245,12 +259,14 @@ class WorkflowDetail(generics.RetrieveUpdateDestroyAPIView):
         IsOwnerOrChrisOrReadOnly,
     )
 
+    @override
     def retrieve(self, request, *args, **kwargs):
         """Overriden to append a collection+json template to the response."""
         response = super(WorkflowDetail, self).retrieve(request, *args, **kwargs)
         template_data = {"title": ""}
         return services.append_collection_template(response, template_data)
 
+    @override
     def destroy(self, request, *args, **kwargs):
         """Overriden to cancel all the associated plugin instances before attempting to
         delete the workflow.
@@ -268,6 +284,7 @@ class WorkflowPluginInstanceList(generics.ListAPIView):
     queryset = Workflow.objects.all()
     permission_classes = (permissions.IsAuthenticated,)
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to return a list with the plugin instances that are part of the
         queried workflow and that the user can see.

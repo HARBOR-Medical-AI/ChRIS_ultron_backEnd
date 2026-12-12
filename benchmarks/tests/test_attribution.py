@@ -130,6 +130,15 @@ def test_depths_of_a_short_or_garbled_reply_are_empty():
         server.close()
 
 
+def test_depths_of_nil_replies_are_empty():
+    """Check that depths() gives {} when the broker answers each LLEN with a nil."""
+    server = _one_reply_server(b"$-1\r\n" * len(CELERY_QUEUES))
+    client = BrokerClient("127.0.0.1", server.getsockname()[1], timeout=2.0)
+
+    assert client.depths() == {}
+    server.close()
+
+
 class FakeBroker:
     available = True
 

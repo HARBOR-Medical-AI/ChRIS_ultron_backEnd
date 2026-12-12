@@ -21,7 +21,7 @@ import itertools
 import json
 import re
 import time
-from typing import Iterator, Optional
+from typing import Iterator, Optional, override
 
 from celery.exceptions import SoftTimeLimitExceeded
 from pfconclient import client as pfcon
@@ -55,7 +55,8 @@ def mask_tokens(text):
     for match in _VARIABLE.finditer(text):
         if match.start() >= end and "TOKEN" in match[1].split("_"):
             out += [text[end : match.end()], "********"]
-            end = _VALUE.match(text, match.end()).end()
+            value = _VALUE.match(text, match.end())
+            end = value.end() if value else match.end()
     return "".join(out) + text[end:]
 
 
@@ -69,6 +70,7 @@ class LogJson:
     def __init__(self, data):
         self.data = data
 
+    @override
     def __str__(self):
         return json.dumps(self._masked(self.data), default=str)
 
@@ -94,7 +96,7 @@ class PluginInstanceJob(abc.ABC):
 
     #: the status a plugin instance is in while this job runs; None for a job that runs
     #: after the instance's terminal status
-    status = None
+    status: str | None = None
 
     #: how long a job lists a folder in storage again for objects it expects there that
     #: a listing did not show (listing_tries): seconds after the end of the first listing
@@ -200,7 +202,7 @@ class PluginInstanceJob(abc.ABC):
         The first job that sends the folder to the remote checks it: the copy job when
         the remote needs one, and the plugin job after it does not check it again.
         """
-        output_path = self.c_plugin_inst.previous.get_output_path()
+        output_path: str = self.c_plugin_inst.get_previous().get_output_path()
 
         if check and self.storage_env not in ("fslink", "filesystem"):
             self._wait_until_listed(output_path)
@@ -404,7 +406,7 @@ class PluginInstanceJob(abc.ABC):
         pull_path_status: bool | None = None,
     ) -> dict:
         """Get a job status JSON summary from pfcon response."""
-        d_jobStatusSummary = self.c_plugin_inst.summary
+        d_jobStatusSummary: dict = self.c_plugin_inst.summary
 
         if push_path_status is not None:
             d_jobStatusSummary["pushPath"]["status"] = push_path_status
@@ -515,6 +517,7 @@ class PluginInstanceJob(abc.ABC):
             job_id,
             LogJson(job_descriptors),
         )
+        d_resp: dict
         try:
             d_resp = self.pfcon_client.submit_job(
                 job_type, job_id, job_descriptors, dfile, timeout
@@ -557,6 +560,7 @@ class PluginInstanceJob(abc.ABC):
 
     def _get_status(self, job_type: JobType, job_id: str, timeout: int = 100) -> dict:
         """Get job status from a remote pfcon service. pfcon's response is logged at DEBUG."""
+        d_resp: dict
         try:
             d_resp = self.pfcon_client.get_job_status(job_type, job_id, timeout)
         except PfconRequestInvalidTokenException:
@@ -589,7 +593,7 @@ class PluginInstanceJob(abc.ABC):
         )
         return d_resp
 
-    def _delete(self, job_type: JobType, job_id: str, timeout: int = 200):
+    def _delete(self, job_type: JobType, job_id: str, timeout: int = 200) -> None:
         """Delete a job from a remote pfcon service."""
         try:
             self.pfcon_client.delete_job(job_type, job_id, timeout)

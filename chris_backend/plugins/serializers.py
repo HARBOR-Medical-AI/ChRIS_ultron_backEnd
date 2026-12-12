@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import re
+from typing import override
 
 from django.utils import timezone
 from django.conf import settings
@@ -48,6 +51,7 @@ class ComputeResourceSerializer(serializers.HyperlinkedModelSerializer):
             "max_job_exec_seconds",
         )
 
+    @override
     def validate(self, data):
         """Overriden to validate that the remote compute resource configuration
         matches the compute resource descriptor values being registered.
@@ -105,6 +109,7 @@ class ComputeResourceSerializer(serializers.HyperlinkedModelSerializer):
         data["compute_requires_upload_job"] = d_resp["requires_upload_job"]
         return data
 
+    @override
     def to_representation(self, instance):
         """Overriden to hide certain sensitive fields from responses when the request
         user is not authenticated. DRF automatically injects the request into the
@@ -148,6 +153,7 @@ class PluginMetaSerializer(serializers.HyperlinkedModelSerializer):
             "plugins",
         )
 
+    @override
     def update(self, instance, validated_data):
         """Overriden to add modification date."""
         instance.modification_date = timezone.now()
@@ -167,8 +173,10 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
     authors = serializers.ReadOnlyField(source="meta.authors")
     documentation = serializers.ReadOnlyField(source="meta.documentation")
     stars = serializers.ReadOnlyField(source="meta.stars")
-    meta = serializers.HyperlinkedRelatedField(
-        view_name="pluginmeta-detail", read_only=True
+    meta: serializers.HyperlinkedRelatedField[PluginMeta] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginmeta-detail", read_only=True
+        )
     )
     parameters = serializers.HyperlinkedIdentityField(view_name="pluginparameter-list")
     instances = serializers.HyperlinkedIdentityField(view_name="plugininstance-list")
@@ -178,7 +186,7 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
 
     class Meta:
         model = Plugin
-        fields = (
+        fields: tuple[str, ...] = (
             "url",
             "id",
             "creation_date",
@@ -212,6 +220,7 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
             "compute_resources",
         )
 
+    @override
     def validate(self, data):
         """Overriden to validate compute-related descriptors in the plugin app
         representation.
@@ -356,8 +365,8 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
 
 
 class PluginParameterSerializer(serializers.HyperlinkedModelSerializer):
-    plugin = serializers.HyperlinkedRelatedField(
-        view_name="plugin-detail", read_only=True
+    plugin: serializers.HyperlinkedRelatedField[Plugin] = (
+        serializers.HyperlinkedRelatedField(view_name="plugin-detail", read_only=True)
     )
     default = serializers.SerializerMethodField(method_name="get_default_value")
 
@@ -378,6 +387,7 @@ class PluginParameterSerializer(serializers.HyperlinkedModelSerializer):
             "plugin",
         )
 
+    @override
     def validate(self, data):
         """Overriden to check that optional is always false for parameters of type 'path'
         and 'unextpath'.
@@ -390,7 +400,9 @@ class PluginParameterSerializer(serializers.HyperlinkedModelSerializer):
         return data
 
     # not get_default, which would override DRF's Field.get_default
-    def get_default_value(self, obj) -> str | int | float | bool | None:
+    def get_default_value(
+        self, obj: PluginParameter
+    ) -> str | int | float | bool | None:
         """Return the parameter's default value, whatever its type."""
         default = obj.get_default()
         return default.value if default else None
@@ -399,8 +411,10 @@ class PluginParameterSerializer(serializers.HyperlinkedModelSerializer):
 class DefaultStrParameterSerializer(serializers.HyperlinkedModelSerializer):
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -411,8 +425,10 @@ class DefaultStrParameterSerializer(serializers.HyperlinkedModelSerializer):
 class DefaultIntParameterSerializer(serializers.HyperlinkedModelSerializer):
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -423,8 +439,10 @@ class DefaultIntParameterSerializer(serializers.HyperlinkedModelSerializer):
 class DefaultFloatParameterSerializer(serializers.HyperlinkedModelSerializer):
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -435,8 +453,10 @@ class DefaultFloatParameterSerializer(serializers.HyperlinkedModelSerializer):
 class DefaultBoolParameterSerializer(serializers.HyperlinkedModelSerializer):
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:

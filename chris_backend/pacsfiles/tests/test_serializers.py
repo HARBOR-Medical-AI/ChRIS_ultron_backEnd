@@ -1,15 +1,15 @@
 import logging
 import io
 
-from django.contrib.auth.models import User
+from django.contrib.auth.models import Group, User
 from django.test import TestCase, tag
 from django.conf import settings
 from unittest import mock
 from rest_framework import serializers
 
-from core.models import ChrisFolder
+from core.models import ChrisFolder, FolderGroupPermission
 from core.storage import connect_storage
-from pacsfiles.models import PACS, PACSQuery
+from pacsfiles.models import PACS, PACSFile, PACSQuery, PACSSeries
 from pacsfiles.serializers import (
     PACSQuerySerializer,
     PACSSeriesSerializer,
@@ -226,9 +226,8 @@ class PACSSeriesSerializerTests(SerializerTests):
 
         storage_manager.delete_path(path)
 
-    @tag("integration")
-    def test_create_success(self):
-        """Test whether overriden 'create' method successfully creates a new PACS series."""
+    def series_data(self):
+        """Return the data of a new series whose two files are in storage."""
         chris_user = User.objects.get(username=self.chris_username)
         path = f"SERVICES/PACS/{self.pacs_name}/123456-crazy/brain_crazy_study"
         data = {
@@ -264,6 +263,14 @@ class PACSSeriesSerializerTests(SerializerTests):
             path + "/, ,/SAG,T1,MPRAGE/tes,t1.dcm",
             path + "/, ,/SAG,T1,MPRAGE/test2.dcm",
         ]
+        self.addCleanup(storage_manager.delete_path, path)
+        return data
+
+    @tag("integration")
+    def test_create_success(self):
+        """Test whether overriden 'create' method successfully creates a new PACS series."""
+        data = self.series_data()
+        path = data["path"]
         pacs_series_serializer = PACSSeriesSerializer(data=data)
         pacs_series = pacs_series_serializer.create(data)
 
@@ -279,8 +286,27 @@ class PACSSeriesSerializerTests(SerializerTests):
         self.assertIn(path + "/SAGT1MPRAGE/test1.dcm", fnames)
         self.assertIn(path + "/SAGT1MPRAGE/test2.dcm", fnames)
 
-        # delete files from storage
-        storage_manager.delete_path(path)
+        # the grant goes on the highest folder without it: the one under SERVICES/PACS
+        pacs_users = Group.objects.get(name="pacs_users")
+        pacs_folder = ChrisFolder.objects.get(path=f"SERVICES/PACS/{self.pacs_name}")
+        self.assertTrue(pacs_folder.has_group_permission(pacs_users, "r"))
+
+    @tag("integration")
+    def test_create_fails_when_no_folder_grants_pacs_users_access(self):
+        """Test that create refuses a series no folder above gives pacs_users."""
+        FolderGroupPermission.objects.filter(group__name="pacs_users").delete()
+        data = self.series_data()
+        path = data["path"]  # create pops it
+
+        with self.assertRaisesRegex(ValueError, "grants pacs_users access"):
+            PACSSeriesSerializer(data=data).create(data)
+
+        # the walk raised inside the transaction: its folder and file rows went back
+        self.assertFalse(ChrisFolder.objects.filter(path=path).exists())
+        self.assertFalse(PACSFile.objects.filter(fname__startswith=path + "/").exists())
+
+        uid = data["SeriesInstanceUID"]
+        self.assertFalse(PACSSeries.objects.filter(SeriesInstanceUID=uid).exists())
 
     def test_validate_pacs_name_failure_contains_commas_or_slashes(self):
         """Test whether overriden validate_pacs_name method validates that the provided

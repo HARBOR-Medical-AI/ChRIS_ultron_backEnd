@@ -7,6 +7,7 @@ from celery import shared_task
 from django.conf import settings
 from django.db import transaction
 
+from core.models import ChrisFolder, stored_name
 from core.storage import connect_storage
 from pacsfiles.models import PACSFile, PACSSeries
 
@@ -19,9 +20,9 @@ logger = logging.getLogger(__name__)
 _MAX_FOLDER_WALK = 16
 
 
-def _find_series_for_file(pacs_file: PACSFile):
+def _find_series_for_file(pacs_file: PACSFile) -> PACSSeries | None:
     """Walk parent folders until one owns a PACSSeries."""
-    folder = pacs_file.parent_folder
+    folder: ChrisFolder | None = pacs_file.parent_folder
     for _ in range(_MAX_FOLDER_WALK):
         if folder is None:
             return None
@@ -66,7 +67,7 @@ def _as_int(value):
         return None
 
 
-def _transfer_syntax_uid(ds) -> str:
+def _transfer_syntax_uid(ds: pydicom.Dataset) -> str:
     """Return the TransferSyntaxUID string from DICOM file meta, empty if absent."""
     try:
         if ds.file_meta is not None:
@@ -104,7 +105,7 @@ _BACKFILL_FIELDS = [
 ]
 
 
-def _backfill_series_tags(series: PACSSeries, ds) -> None:
+def _backfill_series_tags(series: PACSSeries, ds: pydicom.Dataset) -> None:
     """Populate QIDO-RS tags on PACSSeries that the original ingest path didn't
     capture. Only writes empty/null columns; never overwrites existing values
     (the ingest path is authoritative for what it sets).
@@ -129,7 +130,7 @@ _STUDY_BACKFILL_FIELDS = [
 ]
 
 
-def _backfill_study_tags(study: PACSStudy, ds) -> None:
+def _backfill_study_tags(study: PACSStudy, ds: pydicom.Dataset) -> None:
     """Populate study-level tags on the linked PACSStudy that the ingest path didn't
     capture, mirroring _backfill_series_tags. Only empty/null columns are written,
     so a value chosen at ingest (e.g. the DEC-3 PatientName) is never overwritten.
@@ -158,7 +159,7 @@ def index_pacs_instance(self, pacs_file_id):
         logger.warning("index_pacs_instance: PACSFile id=%s not found", pacs_file_id)
         return
 
-    fname = pacs_file.fname.name
+    fname = stored_name(pacs_file.fname)
     if not fname.endswith(".dcm"):
         return
 

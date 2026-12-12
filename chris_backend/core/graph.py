@@ -1,11 +1,13 @@
 from collections import deque
+from typing import override
 
 
 class EdgeNode:
     def __init__(self, vert):
         self.vert = vert  # int >= 1
-        self.next = None
+        self.next: EdgeNode | None = None
 
+    @override
     def __repr__(self):
         return f"vertice: {self.vert}"
 
@@ -15,7 +17,7 @@ class Graph:
         length = nvert + 1  # values start at pos 1
 
         # array of EdgeNode linked lists
-        self.edges = length * [None]
+        self.edges: list[EdgeNode | None] = length * [None]
         # out degree of each vertex (adj list length)
         self.degrees = length * [0]
         self.nvert = nvert
@@ -24,14 +26,14 @@ class Graph:
         self.directed = directed
 
         # graph traverse params for both BFS and DFS
-        self._processed = None
-        self._discovered = None
-        self._parent = None
+        self._processed: list[bool] = []
+        self._discovered: list[bool] = []
+        self._parent: list[int | None] = []
 
         # additional graph traverse params for DFS
         self._finished = False
-        self._entry_time = None
-        self._exit_time = None
+        self._entry_time: list[int] = []
+        self._exit_time: list[int] = []
         self._time = 0
         self.cycle = []  # cycle path if a cycle is found during DFS
 
@@ -49,7 +51,7 @@ class Graph:
 
     def bfs(self, start_vert):
         self._initialize_search()
-        queue = deque()
+        queue: deque[int] = deque()
 
         self._discovered[start_vert] = True
         queue.append(start_vert)
@@ -190,6 +192,7 @@ class Graph:
                 ]
                 print("\n")
 
+    @override
     def __repr__(self):
         rep = ""
         for i in range(1, self.nvert + 1):

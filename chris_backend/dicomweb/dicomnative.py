@@ -98,7 +98,9 @@ def normalize_tag(tag: TagType) -> str:
     return f"{Tag(tag):08X}"
 
 
-def dicom_attribute(tag, value, vr=None) -> DicomAttribute:
+def dicom_attribute(
+    tag: TagType, value: Any, vr: Optional[str] = None
+) -> DicomAttribute:
     """Build a :class:`DicomAttribute` for ``tag``/``value``.
 
     ``vr`` defaults to the DICOM data-dictionary VR of ``tag``. The value is

@@ -1796,6 +1796,18 @@ class PluginInstanceSplitListViewTests(ViewTests):
             # check that the run_plugin_instance task was called with appropriate args
             run_job_mock.delay.assert_called_once()
 
+    def test_plugin_instance_split_create_failure_no_topologicalcopy(self):
+        Plugin.objects.filter(meta__name="pl-topologicalcopy").delete()
+        post = json.dumps({"template": {"data": [{"name": "filter", "value": ""}]}})
+        self.client.login(username=self.username, password=self.password)
+
+        response = self.client.post(
+            self.create_read_url, data=post, content_type=self.content_type
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertContains(response, "pl-topologicalcopy", status_code=400)
+
     def test_plugin_instance_split_list_success(self):
         self.client.login(username=self.username, password=self.password)
         response = self.client.get(self.create_read_url)

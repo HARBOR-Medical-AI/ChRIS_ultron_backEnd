@@ -18,6 +18,7 @@ import json
 import os
 import re
 import sys
+from typing import Any
 
 
 def _rows(path: str) -> list[dict]:
@@ -33,7 +34,7 @@ def _agg(path: str) -> dict:
     return rows[-1] if rows else {}
 
 
-def _f(x) -> float:
+def _f(x: Any) -> float:
     try:
         return float(x)
     except (TypeError, ValueError):
@@ -49,7 +50,8 @@ def _recovery(stats_path: str) -> dict | None:
     """The step's ``<prefix>_recovery.json`` next to its ``<prefix>_stats.csv``, if any."""
     try:
         with open(stats_path[: -len("_stats.csv")] + "_recovery.json") as fh:
-            return json.load(fh)
+            loaded: dict = json.load(fh)
+            return loaded
     except (OSError, ValueError):
         return None
 

@@ -1,3 +1,5 @@
+from typing import override
+
 import django_filters
 from django_filters.rest_framework import FilterSet
 
@@ -11,6 +13,7 @@ class UserFile(ChrisFile):
         proxy = True
 
     @classmethod
+    @override
     def get_base_queryset(cls):
         """Custom method to return a queryset that is only comprised by the files
         in the user space tree.

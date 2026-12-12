@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 import os
 import json
 from collections import deque
+from typing import TYPE_CHECKING, Any, override
 
 import yaml
 
@@ -8,7 +11,8 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.reverse import reverse
-from drf_spectacular.utils import OpenApiTypes, extend_schema_field
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 
 from core.graph import Graph
 from core.models import ChrisFolder
@@ -21,8 +25,12 @@ from plugins.serializers import DEFAULT_PARAMETER_SERIALIZERS
 from plugininstances.models import PluginInstance
 
 from .models import Pipeline, PluginPiping, PipelineSourceFile, PipelineSourceFileMeta
+from .models import DefaultPipingParameter
 from .models import DefaultPipingFloatParameter, DefaultPipingIntParameter
 from .models import DefaultPipingBoolParameter, DefaultPipingStrParameter
+
+if TYPE_CHECKING:
+    from plugins.models import PluginParameter
 
 
 class PluginPipingSerializer(serializers.HyperlinkedModelSerializer):
@@ -31,14 +39,16 @@ class PluginPipingSerializer(serializers.HyperlinkedModelSerializer):
     plugin_name = serializers.ReadOnlyField(source="plugin.meta.name")
     plugin_version = serializers.ReadOnlyField(source="plugin.version")
     pipeline_id = serializers.ReadOnlyField(source="pipeline.id")
-    previous = serializers.HyperlinkedRelatedField(
-        view_name="pluginpiping-detail", read_only=True
+    previous: serializers.HyperlinkedRelatedField[PluginPiping] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginpiping-detail", read_only=True
+        )
     )
-    plugin = serializers.HyperlinkedRelatedField(
-        view_name="plugin-detail", read_only=True
+    plugin: serializers.HyperlinkedRelatedField[Plugin] = (
+        serializers.HyperlinkedRelatedField(view_name="plugin-detail", read_only=True)
     )
-    pipeline = serializers.HyperlinkedRelatedField(
-        view_name="pipeline-detail", read_only=True
+    pipeline: serializers.HyperlinkedRelatedField[Pipeline] = (
+        serializers.HyperlinkedRelatedField(view_name="pipeline-detail", read_only=True)
     )
 
     class Meta:
@@ -167,6 +177,7 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
             self.fields["plugin_tree"].read_only = True
             self.fields["plugin_inst_id"].read_only = True
 
+    @override
     def create(self, validated_data):
         """Overriden to create the pipeline and associate to it a tree of plugins computed
         either from an existing plugin instance or from a passed tree.
@@ -204,7 +215,7 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
         instance-id-to-index mapping.
         Raises ValidationError if any two visited instances share the same title.
         """
-        tree_dict = {"root_index": 0, "tree": []}
+        tree_dict: dict[str, Any] = {"root_index": 0, "tree": []}
         curr_ix = 0
         queue = [root_plg_inst]
         inst_id_to_ix = {}
@@ -274,7 +285,7 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
         """
         root_ix = tree_dict["root_index"]
         tree = tree_dict["tree"]
-        queue = deque()
+        queue: deque[int] = deque()
         queue.append(root_ix)
 
         while len(queue):
@@ -296,11 +307,13 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
             tree[curr_ix]["plugin_id"] = curr_node["plugin_id"].id
 
+    @override
     def update(self, instance, validated_data):
         """Overriden to add the modification date."""
         validated_data.update({"modification_date": timezone.now()})
         return super(PipelineSerializer, self).update(instance, validated_data)
 
+    @override
     def validate(self, data):
         """Overriden to validate that required fields are in data when creating a new
         pipeline. Also to delete 'locked' parameter if the pipeline is not locked.
@@ -843,9 +856,9 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
         )
         plg_pipings_dict = {root_ix: root_plg_piping}
 
-        piping_queue = deque()
+        piping_queue: deque[PluginPiping] = deque()
         piping_queue.append(root_plg_piping)
-        ix_queue = deque()
+        ix_queue: deque[int] = deque()
         ix_queue.append(root_ix)
 
         while len(piping_queue):
@@ -897,7 +910,7 @@ class PipelineCustomJsonSerializer(serializers.HyperlinkedModelSerializer):
             "plugin_tree",
         )
 
-    def get_plugin_tree(self, obj) -> str:
+    def get_plugin_tree(self, obj: Pipeline) -> str:
         """Overriden to get the plugin_tree JSON string."""
         return json.dumps(obj.get_plugin_tree())
 
@@ -939,6 +952,7 @@ class PipelineSourceFileSerializer(ChrisFileSerializer):
             "owner",
         )
 
+    @override
     def create(self, validated_data):
         """Overriden to create the pipeline from the source file data, set the file's saving
         path, parent folder and meta info.
@@ -1000,6 +1014,7 @@ class PipelineSourceFileSerializer(ChrisFileSerializer):
             )
         return value.lower()
 
+    @override
     def validate(self, data):
         """Overriden to validate and transform the pipeline data in the source file to the
         json canonical representation.
@@ -1148,11 +1163,15 @@ class DefaultPipingStrParameterSerializer(serializers.HyperlinkedModelSerializer
     param_id = serializers.ReadOnlyField(source="plugin_param.id")
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    plugin_piping = serializers.HyperlinkedRelatedField(
-        view_name="pluginpiping-detail", read_only=True
+    plugin_piping: serializers.HyperlinkedRelatedField[PluginPiping] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginpiping-detail", read_only=True
+        )
     )
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -1203,11 +1222,15 @@ class DefaultPipingIntParameterSerializer(serializers.HyperlinkedModelSerializer
     param_id = serializers.ReadOnlyField(source="plugin_param.id")
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    plugin_piping = serializers.HyperlinkedRelatedField(
-        view_name="pluginpiping-detail", read_only=True
+    plugin_piping: serializers.HyperlinkedRelatedField[PluginPiping] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginpiping-detail", read_only=True
+        )
     )
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -1258,11 +1281,15 @@ class DefaultPipingFloatParameterSerializer(serializers.HyperlinkedModelSerializ
     param_id = serializers.ReadOnlyField(source="plugin_param.id")
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    plugin_piping = serializers.HyperlinkedRelatedField(
-        view_name="pluginpiping-detail", read_only=True
+    plugin_piping: serializers.HyperlinkedRelatedField[PluginPiping] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginpiping-detail", read_only=True
+        )
     )
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -1313,11 +1340,15 @@ class DefaultPipingBoolParameterSerializer(serializers.HyperlinkedModelSerialize
     param_id = serializers.ReadOnlyField(source="plugin_param.id")
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    plugin_piping = serializers.HyperlinkedRelatedField(
-        view_name="pluginpiping-detail", read_only=True
+    plugin_piping: serializers.HyperlinkedRelatedField[PluginPiping] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginpiping-detail", read_only=True
+        )
     )
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -1368,13 +1399,18 @@ class GenericDefaultPipingParameterSerializer(serializers.HyperlinkedModelSerial
     param_id = serializers.ReadOnlyField(source="plugin_param.id")
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    value = serializers.SerializerMethodField()
+    # not get_value, which would override DRF's Field.get_value
+    value = serializers.SerializerMethodField(method_name="get_param_value")
     url = ItemLinkField("_get_url")
-    plugin_piping = serializers.HyperlinkedRelatedField(
-        view_name="pluginpiping-detail", read_only=True
+    plugin_piping: serializers.HyperlinkedRelatedField[PluginPiping] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginpiping-detail", read_only=True
+        )
     )
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -1411,9 +1447,12 @@ class GenericDefaultPipingParameterSerializer(serializers.HyperlinkedModelSerial
         view_name = "defaultpiping" + TYPES[obj.plugin_param.type] + "parameter-detail"
         return reverse(view_name, request=request, kwargs={"pk": obj.id})
 
-    def get_value(self, obj) -> str | int | float | bool:
-        """Overriden to get the default parameter value regardless of its type."""
-        return obj.value
+    def get_param_value(
+        self, obj: DefaultPipingParameter
+    ) -> str | int | float | bool | None:
+        """Return the default parameter value of any type, or null when it is unset."""
+        value: str | int | float | bool | None = obj.value
+        return value
 
 
 DEFAULT_PIPING_PARAMETER_SERIALIZERS = {

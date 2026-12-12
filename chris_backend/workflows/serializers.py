@@ -1,5 +1,7 @@
+from __future__ import annotations
+
 import json
-from typing import List, Optional
+from typing import TYPE_CHECKING, Any, Callable, List, Optional, cast, override
 
 from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import serializers
@@ -12,17 +14,21 @@ from plugininstances.models import PluginInstance
 from ._types import GivenNodeInfo, PipingId, GivenWorkflowPluginParameterDefault
 from .models import Workflow, JOBS_STATUS_FIELDS
 
+if TYPE_CHECKING:
+    from pipelines.models import DefaultPipingParameter, Pipeline, PluginPiping
+
 RESOURCE_FIELDS = ("cpu_limit", "memory_limit", "number_of_workers", "gpu_limit")
 
 
-def _make_jobs_count_getter(field_name: str):
+def _make_jobs_count_getter(field_name: str) -> Callable[[Any, Workflow], int]:
     """Build a SerializerMethodField-style getter that returns the value of
     ``obj.<field_name>`` (the count annotated by ``Workflow.add_jobs_status_count``)
     or 0 when the workflow was fetched without that annotation.
     """
 
-    def getter(self, obj) -> int:
-        return getattr(obj, field_name, 0)
+    def getter(self: Any, obj: Workflow) -> int:
+        count: int = getattr(obj, field_name, 0)
+        return count
 
     getter.__doc__ = (
         f"Return the number of plugin instances counted under "
@@ -49,8 +55,8 @@ class WorkflowSerializer(serializers.HyperlinkedModelSerializer):
     finished_jobs = serializers.SerializerMethodField()
     errored_jobs = serializers.SerializerMethodField()
     cancelled_jobs = serializers.SerializerMethodField()
-    pipeline = serializers.HyperlinkedRelatedField(
-        view_name="pipeline-detail", read_only=True
+    pipeline: serializers.HyperlinkedRelatedField[Pipeline] = (
+        serializers.HyperlinkedRelatedField(view_name="pipeline-detail", read_only=True)
     )
     plugin_instances = serializers.HyperlinkedIdentityField(
         view_name="workflow-plugininstance-list"
@@ -89,6 +95,7 @@ class WorkflowSerializer(serializers.HyperlinkedModelSerializer):
             self.fields["previous_plugin_inst_id"].read_only = True
             self.fields["nodes_info"].read_only = True
 
+    @override
     def create(self, validated_data):
         """Overriden to delete 'previous_plugin_inst_id' and 'nodes_info' from serializer
         data as they are not model fields.
@@ -98,7 +105,7 @@ class WorkflowSerializer(serializers.HyperlinkedModelSerializer):
         return super(WorkflowSerializer, self).create(validated_data)
 
     def validate_previous_plugin_inst_id(
-        self, previous_plugin_inst_id
+        self, previous_plugin_inst_id: Any
     ) -> PluginInstance:
         """Overriden to check that the provided previous plugin instance id exists in the
         DB and that the user can run plugins within the corresponding feed.
@@ -184,7 +191,7 @@ class WorkflowSerializer(serializers.HyperlinkedModelSerializer):
         return input_node_list
 
     def _build_canonical_node(
-        self, piping, raw_node: Optional[dict], titles: set
+        self, piping: PluginPiping, raw_node: Optional[dict], titles: set
     ) -> GivenNodeInfo:
         """Custom internal method to return a canonical :class:`GivenNodeInfo` for
         ``piping``. If ``raw_node`` is ``None`` (the user did not mention this piping)
@@ -197,7 +204,7 @@ class WorkflowSerializer(serializers.HyperlinkedModelSerializer):
         if raw_node is None:
             self._register_title(piping.title, titles)
             return GivenNodeInfo(
-                piping_id=piping.id,
+                piping_id=PipingId(piping.id),
                 compute_resource_name=None,
                 title=piping.title,
                 plugin_parameter_defaults=[],
@@ -225,7 +232,8 @@ class WorkflowSerializer(serializers.HyperlinkedModelSerializer):
             raw_node.setdefault(f, None)
 
         self.validate_piping_overrides(piping, piping_data)
-        return raw_node
+        # every key of GivenNodeInfo is set by now
+        return cast(GivenNodeInfo, raw_node)
 
     @staticmethod
     def _register_title(title: str, titles: set) -> None:
@@ -237,21 +245,31 @@ class WorkflowSerializer(serializers.HyperlinkedModelSerializer):
         titles.add(title)
 
     @staticmethod
-    def _validate_compute_resource(piping, cr_name) -> None:
-        """Raise if ``cr_name`` is set but not registered for the piping's plugin."""
-        if (
-            cr_name
-            and piping.plugin.compute_resources.filter(name=cr_name).count() == 0
-        ):
+    def _validate_compute_resource(
+        piping: PluginPiping, cr_name: Optional[str]
+    ) -> None:
+        """Raise unless the piping's plugin has the compute resource named cr_name.
+
+        Without a name any compute resource of the plugin will do. The check runs
+        before the workflow is saved, so a refusal leaves no workflow behind.
+        """
+        if piping.plugin.get_compute_resource(cr_name) is None:
+            wanted = (
+                f"a compute resource named {cr_name}"
+                if cr_name
+                else "any compute resource"
+            )
             raise serializers.ValidationError(
                 [
-                    f"Plugin for pipping with id {piping.id} has not been registered "
-                    f"with a compute resource named {cr_name}"
+                    f"Plugin for piping with id {piping.id} has not been registered "
+                    f"with {wanted}"
                 ]
             )
 
     def _validate_piping_param_defaults(
-        self, piping, piping_param_defaults: List[GivenWorkflowPluginParameterDefault]
+        self,
+        piping: PluginPiping,
+        piping_param_defaults: List[GivenWorkflowPluginParameterDefault],
     ) -> None:
         """Run :meth:`validate_piping_params` for every default-parameter row attached
         to ``piping`` (across the four type-specific default tables).
@@ -266,7 +284,7 @@ class WorkflowSerializer(serializers.HyperlinkedModelSerializer):
         for param_set in param_sets:
             for default_param in param_set.all():
                 self.validate_piping_params(
-                    piping.id, default_param, piping_param_defaults
+                    PipingId(piping.id), default_param, piping_param_defaults
                 )
 
     @staticmethod
@@ -294,9 +312,9 @@ class WorkflowSerializer(serializers.HyperlinkedModelSerializer):
     @staticmethod
     def validate_piping_params(
         piping_id: PipingId,
-        default_param,
+        default_param: DefaultPipingParameter,
         piping_param_defaults: List[GivenWorkflowPluginParameterDefault],
-    ):
+    ) -> None:
         """Helper method to validate that if a default value doesn't exist in the
         corresponding pipeline for a piping parameter then a default is provided for it
         when creating a new runtime workflow.
@@ -325,7 +343,7 @@ class WorkflowSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _validate_supplied_param_default(
-        piping_id: PipingId, default_param, supplied
+        piping_id: PipingId, default_param: DefaultPipingParameter, supplied: Any
     ) -> None:
         """Validate a user-supplied default value for ``default_param``: must be
         non-null and parse cleanly via the type-specific default serializer.
@@ -346,11 +364,12 @@ class WorkflowSerializer(serializers.HyperlinkedModelSerializer):
             raise serializers.ValidationError(
                 [
                     f"Invalid parameter default value {supplied} for "
-                    f"parameter '{default_param.plugin_param.name}' and pipping "
+                    f"parameter '{default_param.plugin_param.name}' and piping "
                     f"with id {piping_id}"
                 ]
             )
 
+    @override
     def validate(self, data):
         """Overriden to validate that a previous plugin instance id was passed in the
         create request.

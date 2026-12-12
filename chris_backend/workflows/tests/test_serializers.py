@@ -538,8 +538,13 @@ class WorkflowSerializerHelperTests(SerializerTests):
     # ---- _validate_compute_resource ----------------------------------------------
 
     def test__validate_compute_resource_none_passes(self):
-        # No compute resource name supplied -> no DB hit, no raise.
         WorkflowSerializer._validate_compute_resource(self.pips[0], None)
+
+    def test__validate_compute_resource_none_raises_without_any(self):
+        self.pips[0].plugin.compute_resources.clear()
+
+        with self.assertRaises(serializers.ValidationError):
+            WorkflowSerializer._validate_compute_resource(self.pips[0], None)
 
     def test__validate_compute_resource_known_passes(self):
         WorkflowSerializer._validate_compute_resource(self.pips[0], "host")

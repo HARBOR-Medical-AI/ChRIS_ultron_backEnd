@@ -1,5 +1,6 @@
 import json
 import re
+from typing import Any, override
 
 from django.contrib import admin
 from django.utils import timezone
@@ -29,12 +30,13 @@ from .serializers import (
 from .services.manager import PluginManager
 
 
-plugin_readonly_fields = [
+plugin_readonly_fields = tuple(
     fld.name for fld in Plugin._meta.fields if fld.name != "compute_resources"
-]
+)
 
 
 class ComputeResourceAdminForm(forms.ModelForm):
+    @override
     def clean(self):
         """Overriden to validate that the remote compute resource configuration matches
         the compute resource descriptor values being registered.
@@ -95,47 +97,45 @@ class ComputeResourceAdmin(admin.ModelAdmin):
     list_filter = ["name", "creation_date", "modification_date"]
     search_fields = ["name", "description"]
 
-    def add_view(self, request, form_url="", extra_context=None):
-        """Overriden to only show the read/write fields in the add compute resource page."""
-        self.fields = [
-            "name",
-            "compute_url",
-            "compute_auth_url",
-            "compute_user",
-            "compute_password",
-            "compute_auth_token",
-            "description",
-            "max_job_exec_seconds",
-        ]
-        return admin.ModelAdmin.add_view(self, request, form_url, extra_context)
+    ADD_FIELDS = (
+        "name",
+        "compute_url",
+        "compute_auth_url",
+        "compute_user",
+        "compute_password",
+        "compute_auth_token",
+        "description",
+        "max_job_exec_seconds",
+    )
+    CHANGE_FIELDS = (
+        "name",
+        "compute_url",
+        "compute_auth_url",
+        "compute_user",
+        "compute_password",
+        "compute_auth_token",
+        "compute_innetwork",
+        "compute_requires_copy_job",
+        "compute_requires_upload_job",
+        "description",
+        "max_job_exec_seconds",
+        "creation_date",
+        "modification_date",
+    )
 
-    def change_view(self, request, object_id, form_url="", extra_context=None):
-        """Overriden to show all compute resources's fields in the compute resource page."""
-        self.fields = [
-            "name",
-            "compute_url",
-            "compute_auth_url",
-            "compute_user",
-            "compute_password",
-            "compute_auth_token",
-            "compute_innetwork",
-            "compute_requires_copy_job",
-            "compute_requires_upload_job",
-            "description",
-            "max_job_exec_seconds",
-            "creation_date",
-            "modification_date",
-        ]
-        return admin.ModelAdmin.change_view(
-            self, request, object_id, form_url, extra_context
-        )
+    @override
+    def get_fields(self, request, obj=None):
+        """Show the editable fields when adding a compute resource, and all after."""
+        return self.ADD_FIELDS if obj is None else self.CHANGE_FIELDS
 
+    @override
     def save_model(self, request, obj, form, change):
         """Overriden to set the modification date."""
         if change:
             obj.modification_date = timezone.now()
         super().save_model(request, obj, form, change)
 
+    @override
     def delete_model(self, request, obj):
         """Overriden to prevent deleting compute resources that would leave orphan
         plugins after the operation.
@@ -146,6 +146,7 @@ class ComputeResourceAdmin(admin.ModelAdmin):
             messages.set_level(request, messages.ERROR)
             messages.error(request, e.message)
 
+    @override
     def delete_queryset(self, request, queryset):
         """Overriden to prevent deleting compute resources that would leave orphan
         plugins after the operation. This customizes the deletion process for the
@@ -186,10 +187,12 @@ class PluginMetaAdmin(admin.ModelAdmin):
     list_filter = ["type", "creation_date", "modification_date", "category"]
     search_fields = ["name"]
 
+    @override
     def has_change_permission(self, request, obj=None):
         """Overriden to disable the editing of fields in the view plugin meta page."""
         return False
 
+    @override
     def has_add_permission(self, request):
         """Overriden to remove the add plugin meta button."""
         return False
@@ -204,6 +207,7 @@ class PluginAdminForm(forms.ModelForm):
     version = forms.CharField(max_length=10, required=False)
     url = forms.URLField(max_length=300, required=False)
 
+    @override
     def clean(self):
         """Overriden to validate the full set of plugin descriptors and save the newly
         created plugin to the DB.
@@ -219,7 +223,7 @@ class PluginAdminForm(forms.ModelForm):
                 try:
                     self.instance = pl_manager.register_plugin_by_url(url, cr.name)
                 except Exception as e:
-                    raise forms.ValidationError(e)
+                    raise forms.ValidationError(str(e))
             else:
                 name = self.cleaned_data.get("name")
                 if not name:
@@ -229,7 +233,7 @@ class PluginAdminForm(forms.ModelForm):
                 try:
                     self.instance = pl_manager.register_plugin(name, version, cr.name)
                 except Exception as e:
-                    raise forms.ValidationError(e)
+                    raise forms.ValidationError(str(e))
             # reset form validated data
             self.cleaned_data["name"] = self.instance.meta.name
             self.cleaned_data["version"] = self.instance.version
@@ -249,30 +253,32 @@ class PluginAdmin(admin.ModelAdmin):
     change_form_template = "admin/plugins/plugin/change_form.html"
     change_list_template = "admin/plugins/plugin/change_list.html"
 
-    def add_view(self, request, form_url="", extra_context=None):
-        """Overriden to only show the required fields in the add plugin page."""
-        self.readonly_fields = []
-        self.fieldsets = [
-            ("Compute resources", {"fields": ["compute_resources"]}),
-            ("Identify plugin by name and version", {"fields": [("name", "version")]}),
-            ("Or identify plugin by url", {"fields": ["url"]}),
-        ]
-        return admin.ModelAdmin.add_view(self, request, form_url, extra_context)
-
-    def change_view(self, request, object_id, form_url="", extra_context=None):
-        """Overriden to show all plugin's fields in the view plugin page."""
-        self.readonly_fields = [fl for fl in plugin_readonly_fields]
-        self.readonly_fields.append("get_registered_compute_resources")
-        self.fieldsets = [
+    @override
+    def get_fieldsets(self, request, obj=None):
+        """Show the fields that identify a plugin to add, and all of an added one."""
+        if obj is None:
+            return (
+                ("Compute resources", {"fields": ("compute_resources",)}),
+                (
+                    "Identify plugin by name and version",
+                    {"fields": (("name", "version"),)},
+                ),
+                ("Or identify plugin by url", {"fields": ("url",)}),
+            )
+        return (
             (
                 "Compute resources",
-                {"fields": ["compute_resources", "get_registered_compute_resources"]},
+                {"fields": ("compute_resources", "get_registered_compute_resources")},
             ),
             ("Plugin properties", {"fields": plugin_readonly_fields}),
-        ]
-        return admin.ModelAdmin.change_view(
-            self, request, object_id, form_url, extra_context
         )
+
+    @override
+    def get_readonly_fields(self, request, obj=None):
+        """Make every field of an added plugin read-only but its compute resources."""
+        if obj is None:
+            return ()
+        return (*plugin_readonly_fields, "get_registered_compute_resources")
 
     # def save_model(self, request, obj, form, change):
     #     """
@@ -282,6 +288,7 @@ class PluginAdmin(admin.ModelAdmin):
     #         obj.modification_date = timezone.now()
     #     super().save_model(request, obj, form, change)
 
+    @override
     def get_urls(self):
         urls = super(PluginAdmin, self).get_urls()
         custom_urls = [
@@ -293,6 +300,7 @@ class PluginAdmin(admin.ModelAdmin):
         ]
         return custom_urls + urls
 
+    @override
     def delete_model(self, request, obj):
         """Overriden to delete the associated meta if this is the last associated plugin."""
         meta = obj.meta
@@ -300,6 +308,7 @@ class PluginAdmin(admin.ModelAdmin):
         if meta.plugins.count() == 0:
             meta.delete()  # delete the meta if this is the last associated plugin
 
+    @override
     def delete_queryset(self, request, queryset):
         """Overriden to delete plugin metas if their last associated plugin is deleted.
         This customizes the deletion process for the “delete selected objects” action.
@@ -345,7 +354,7 @@ class PluginAdmin(admin.ModelAdmin):
         (can be empty) and the third string is the associated compute environment. Any
         plugin in the file must already be previously uploaded to the ChRIS store.
         """
-        summary = {"success": [], "error": []}
+        summary: dict[str, list[dict[str, Any]]] = {"success": [], "error": []}
         val = URLValidator()
         pl_manager = PluginManager()
         for line in f:
@@ -409,6 +418,7 @@ class ComputeResourceAdminList(generics.ListCreateAPIView):
     queryset = ComputeResource.objects.all()
     permission_classes = (permissions.IsAdminUser,)
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to append a collection+json template to the response."""
         response = super(ComputeResourceAdminList, self).list(request, *args, **kwargs)
@@ -436,6 +446,7 @@ class ComputeResourceAdminDetail(generics.RetrieveDestroyAPIView):
     queryset = ComputeResource.objects.all()
     permission_classes = (permissions.IsAdminUser,)
 
+    @override
     def perform_destroy(self, instance):
         """Overriden to only allow the delete if no plugin would be left without a compute
         resource after the operation.
@@ -444,6 +455,14 @@ class ComputeResourceAdminDetail(generics.RetrieveDestroyAPIView):
             instance.delete()
         except ValidationError as e:
             raise serializers.ValidationError({"non_field_errors": [str(e)]})
+
+
+class ValidatedPluginSerializer(PluginSerializer):
+    """A plugin serializer that skips the custom validation, which already ran."""
+
+    @override
+    def validate(self, data):
+        return data
 
 
 class PluginAdminSerializer(PluginSerializer):
@@ -476,6 +495,7 @@ class PluginAdminSerializer(PluginSerializer):
             self.fields["selfexec"].read_only = True
             self.fields["plugin_store_url"].read_only = True
 
+    @override
     def create(self, validated_data):
         """Overriden to validate and save all the plugin descriptors and parameters
         associated with the plugin when creating it.
@@ -511,8 +531,7 @@ class PluginAdminSerializer(PluginSerializer):
 
             # run all default validators for the full set of plugin fields
             request_parameters = validated_data.pop("parameters")
-            new_plg_serializer = PluginSerializer(data=validated_data)
-            new_plg_serializer.validate = lambda x: x  # no need rerun custom validation
+            new_plg_serializer = ValidatedPluginSerializer(data=validated_data)
             new_plg_serializer.is_valid(raise_exception=True)
 
             # validate all the plugin parameters and their default values
@@ -521,7 +540,7 @@ class PluginAdminSerializer(PluginSerializer):
                 default = request_param.pop("default", None)
                 param_serializer = PluginParameterSerializer(data=request_param)
                 param_serializer.is_valid(raise_exception=True)
-                serializer_dict = {
+                serializer_dict: dict[str, Any] = {
                     "serializer": param_serializer,
                     "default_serializer": None,
                 }
@@ -559,6 +578,7 @@ class PluginAdminSerializer(PluginSerializer):
         plugin.compute_resources.set(compute_resources)
         return plugin
 
+    @override
     def update(self, instance, validated_data):
         """Overriden to add modification date."""
         compute_resources = validated_data.pop("compute_names")
@@ -585,6 +605,7 @@ class PluginAdminSerializer(PluginSerializer):
             )
         return cr_l
 
+    @override
     def validate(self, data):
         """Overriden to validate descriptors in the plugin app representation."""
         if not self.instance:  # validation only runs for create not for update
@@ -850,6 +871,7 @@ class PluginAdminSerializer(PluginSerializer):
         return parameter_list
 
     @staticmethod
+    @override
     def validate_app_workers_descriptor(descriptor):
         """Custom method to validate plugin maximum and minimum workers descriptors."""
         error_msg = "Minimum and maximum number of workers must be positive integers."
@@ -859,6 +881,7 @@ class PluginAdminSerializer(PluginSerializer):
         return int_d
 
     @staticmethod
+    @override
     def validate_app_cpu_descriptor(descriptor):
         """Custom method to validate plugin maximum and minimum cpu descriptors."""
         try:
@@ -867,6 +890,7 @@ class PluginAdminSerializer(PluginSerializer):
             raise serializers.ValidationError({"fname": [str(e)]})
 
     @staticmethod
+    @override
     def validate_app_memory_descriptor(descriptor):
         """Custom method to validate plugin maximum and minimum memory descriptors."""
         try:
@@ -875,12 +899,14 @@ class PluginAdminSerializer(PluginSerializer):
             raise serializers.ValidationError({"fname": [str(e)]})
 
     @staticmethod
+    @override
     def validate_app_gpu_descriptor(descriptor):
         """Custom method to validate plugin maximum and minimum gpu descriptors."""
         error_msg = "Minimum and maximum gpu must be non-negative integers."
         return PluginAdminSerializer.validate_app_int_descriptor(descriptor, error_msg)
 
     @staticmethod
+    @override
     def validate_app_int_descriptor(descriptor, error_msg=""):
         """Custom method to validate a positive integer descriptor."""
         try:
@@ -892,6 +918,7 @@ class PluginAdminSerializer(PluginSerializer):
         return int_d
 
     @staticmethod
+    @override
     def validate_app_descriptor_limits(
         app_repr, min_descriptor_name, max_descriptor_name, error_msg=""
     ):
@@ -914,6 +941,7 @@ class PluginAdminList(generics.ListCreateAPIView):
     queryset = Plugin.objects.all()
     permission_classes = (permissions.IsAdminUser,)
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to append document-level link relations and a collection+json template
         to the response.
@@ -942,12 +970,14 @@ class PluginAdminDetail(generics.RetrieveUpdateDestroyAPIView):
     queryset = Plugin.objects.all()
     permission_classes = (permissions.IsAdminUser,)
 
+    @override
     def retrieve(self, request, *args, **kwargs):
         """Overriden to add a collection+json template to the response."""
         response = super(PluginAdminDetail, self).retrieve(request, *args, **kwargs)
         template_data = {"compute_names": ""}
         return services.append_collection_template(response, template_data)
 
+    @override
     def perform_destroy(self, instance):
         """Overriden to delete the associated plugin meta if this is the last plugin."""
         if instance.meta.plugins.count() == 1:

@@ -11,7 +11,7 @@ import math
 import os
 import threading
 from collections import defaultdict
-from typing import Iterable, Optional
+from typing import Iterable, Mapping, Optional, Sequence
 
 from .broker import STATUS_QUEUE
 from .models import (
@@ -43,7 +43,7 @@ def percentile(values: list[float], p: float) -> float:
     return xs[lo] * (hi - k) + xs[hi] * (k - lo)
 
 
-def _mean(values: list[float]) -> float:
+def _mean(values: Sequence[float]) -> float:
     return sum(values) / len(values) if values else 0.0
 
 
@@ -325,7 +325,7 @@ PENDING_TTL_S = 60.0
 FRESH_MARGIN_S = 0.5
 
 
-def pending_ttl_s(env=None) -> float:
+def pending_ttl_s(env: Optional[Mapping[str, str]] = None) -> float:
     """The status checks' lifetime in the run: CUBE_CELERY_PENDING_TTL as the envelope sets it
     for both the stack and the harness, else its default.
     """

@@ -1,3 +1,5 @@
+from typing import override
+
 from rest_framework.parsers import JSONParser
 from rest_framework.exceptions import ParseError
 
@@ -27,6 +29,7 @@ class CollectionJsonParser(JSONParser):
             raise ParseError(detail=detail)
         return json_data
 
+    @override
     def parse(self, stream, media_type=None, parser_context=None):
         stream_data = super(CollectionJsonParser, self).parse(
             stream, media_type, parser_context

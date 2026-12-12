@@ -1,5 +1,6 @@
 import logging
 import io
+from typing import override
 
 from django.contrib.auth.models import User, Group
 from django_auth_ldap.backend import LDAPBackend
@@ -41,6 +42,7 @@ class UserProxy(User):
         ordering = ("-username",)
         proxy = True
 
+    @override
     def save(self, *args, **kwargs):
         """Overriden to assign the user's default groups and setup its home folder the
         first time it's saved to the DB.
@@ -103,5 +105,6 @@ class UserProxy(User):
 
 
 class CustomLDAPBackend(LDAPBackend):
+    @override
     def get_user_model(self):
         return UserProxy

@@ -1,4 +1,5 @@
 import json
+from typing import override
 
 from rest_framework.serializers import (
     HyperlinkedRelatedField,
@@ -129,9 +130,7 @@ class CollectionJsonRenderer(JSONRenderer):
             links = [self._make_link(key, l[key]) for key in l.keys()]
 
         if view.get_view_name() == "Api Root":
-            links = links.extend(
-                [self._make_link(key, data[key]) for key in data.keys()]
-            )
+            links.extend([self._make_link(key, data[key]) for key in data.keys()])
             items = []
         else:
             if self._is_paginated(data):
@@ -170,6 +169,7 @@ class CollectionJsonRenderer(JSONRenderer):
 
         return {"collection": collection}
 
+    @override
     def render(self, data, media_type=None, renderer_context=None):
         request = renderer_context["request"]
         view = renderer_context["view"]

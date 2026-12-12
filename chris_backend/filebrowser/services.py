@@ -6,10 +6,9 @@ from core.models import ChrisFolder, user_can_access_obj
 def get_folder_queryset(pk_dict, user=None):
     """Convenience function to get a single folder queryset."""
     qs = ChrisFolder.objects.filter(**pk_dict)
+    folder = qs.first()
 
-    if qs.exists():
-        folder = qs.first()
-
+    if folder is not None:
         if user is None:  # unauthenticated user
             if not folder.public:
                 return ChrisFolder.objects.none()

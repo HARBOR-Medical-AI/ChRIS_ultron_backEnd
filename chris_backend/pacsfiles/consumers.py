@@ -1,5 +1,5 @@
 import json
-from typing import Optional, Self
+from typing import Any, AsyncIterator, Mapping, Optional, Self, override
 from django.http import StreamingHttpResponse
 import rest_framework.permissions
 from channels.db import database_sync_to_async
@@ -7,8 +7,7 @@ from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.conf import settings
 from rest_framework import permissions
 
-# from django.views import View
-from rest_framework.views import View
+from django.views import View
 from rest_framework.request import Request
 
 import asyncio
@@ -31,29 +30,33 @@ class PACSFileProgressSSE(View):
         IsChrisOrIsPACSUserReadOnly,
     )
 
-    async def get(self: Self, request: Request, *args, **kwargs):
+    async def get(
+        self: Self, request: Request, *args: Any, **kwargs: Any
+    ) -> StreamingHttpResponse:
         return StreamingHttpResponse(
             self.pacs_file_progress_sse(request, *args, **kwargs),
             content_type="text/event-stream",
         )
 
-    async def post(self: Self, request: Request, *args, **kwargs):
+    async def post(
+        self: Self, request: Request, *args: Any, **kwargs: Any
+    ) -> StreamingHttpResponse:
         return StreamingHttpResponse(
             self.pacs_file_progress_sse(request, *args, **kwargs),
             content_type="text/event-stream",
         )
 
     async def pacs_file_progress_sse(
-        self: Self, request: Request, *args: list, **kwargs: dict
-    ):
+        self: Self, request: Request, *args: Any, **kwargs: Any
+    ) -> AsyncIterator[str]:
         pacs_name, series_instance_uids = self._get_info(request)
 
-        queue = asyncio.Queue()
+        queue: asyncio.Queue[Lonk] = asyncio.Queue()
         the_progress = {each: 0 for each in series_instance_uids}
 
         # 1. client
         client, err = await self._get_client()
-        if err is not None:
+        if client is None:
             yield self._event_response(
                 self._err_msg(f"unable to connect nats: e: {err}")
             )
@@ -93,10 +96,12 @@ class PACSFileProgressSSE(View):
 
         # 4. close client
         errmsg = "" if not err else f"unable to get msg: e: {err}"
-        err = await self._safe_close_client(client, errmsg)
+        errmsg = await self._safe_close_client(client, errmsg)
 
         # 5. final yield.
-        yield self._event_response(self._all_done() if not err else self._err_msg(err))
+        yield self._event_response(
+            self._err_msg(errmsg) if errmsg else self._all_done()
+        )
 
     async def _get_client(
         self: Self,
@@ -117,7 +122,7 @@ class PACSFileProgressSSE(View):
         client: LonkClient,
         pacs_name: str,
         series_instance_uids: list[str],
-        queue: asyncio.Queue,
+        queue: asyncio.Queue[Lonk],
     ) -> Optional[Exception]:
         try:
             for each_series_uid in series_instance_uids:
@@ -130,7 +135,7 @@ class PACSFileProgressSSE(View):
         return None
 
     async def _get_msg(
-        self: Self, queue: asyncio.Queue
+        self: Self, queue: asyncio.Queue[Lonk]
     ) -> tuple[Optional[Lonk], Optional[Exception]]:
         try:
             msg: Lonk = queue.get_nowait()
@@ -142,23 +147,23 @@ class PACSFileProgressSSE(View):
         except Exception as e:
             return None, e
 
-    def _event_response(self: Self, data: dict):
+    def _event_response(self: Self, data: Mapping[str, Any]) -> str:
         return f"event: message\ndata: {json.dumps(data)}\n\n"
 
-    def _all_done(self: Self):
+    def _all_done(self: Self) -> dict[str, Any]:
         return {"pacs_name": "", "SeriesInstanceUID": "", "message": {"done": True}}
 
-    def _err_msg(self: Self, errmsg: str):
+    def _err_msg(self: Self, errmsg: str) -> dict[str, Any]:
         return {"pacs_name": "", "SeriesInstanceUID": "", "message": {"error": errmsg}}
 
-    def _is_all_end(self: Self, the_progress: dict):
+    def _is_all_end(self: Self, the_progress: dict) -> bool:
         for val in the_progress.values():
             if val not in ["done", "error"]:
                 return False
 
         return True
 
-    def _process_msg(self: Self, msg: Lonk, the_progress: dict):
+    def _process_msg(self: Self, msg: Lonk, the_progress: dict) -> None:
         series_uid = msg["SeriesInstanceUID"]
         message = msg["message"]
         if "done" in message:  # done
@@ -168,34 +173,23 @@ class PACSFileProgressSSE(View):
         elif "ndicom" in message:
             the_progress[series_uid] = message["ndicom"]
 
-    async def _safe_close_client(
-        self: Self, client: Optional[LonkClient], err: Optional[Exception]
-    ) -> Optional[Exception]:
-        if client is None:
-            return err
-
+    async def _safe_close_client(self: Self, client: LonkClient, errmsg: str) -> str:
+        """Close the client, and return the error message to send, if any."""
         try:
             await client.close()
-            return err
         except Exception as e:
-            return Exception(f"unable to close nats: e: {e} err: {err}")
+            return f"unable to close nats: e: {e} err: {errmsg}"
+        return errmsg
 
     def _get_info(self: Self, request: Request) -> tuple[str, list[str]]:
-        pacs_names = request.GET.get("pacs_name", [])
-        if not pacs_names:
+        pacs_name = request.GET.get("pacs_name", "")
+        if not pacs_name:
             return "", []
 
-        pacs_name = pacs_names
-
-        series_instance_uids_strs = request.GET.get("series_uids", [])
-        if not series_instance_uids_strs:
+        series_instance_uids = request.GET.get("series_uids", "")
+        if not series_instance_uids:
             return pacs_name, []
-
-        series_instance_uids_str = series_instance_uids_strs
-
-        series_instance_uids = series_instance_uids_str.split(",")
-
-        return pacs_name, series_instance_uids
+        return pacs_name, series_instance_uids.split(",")
 
 
 class PACSFileProgress(AsyncJsonWebsocketConsumer):
@@ -206,12 +200,14 @@ class PACSFileProgress(AsyncJsonWebsocketConsumer):
         IsChrisOrIsPACSUserReadOnly,
     )
 
+    @override
     async def connect(self):
         if not await self._has_permission():
             return await self.close()
         self.client: LonkClient = await LonkClient.connect(settings.NATS_ADDRESS)
         await self.accept()
 
+    @override
     async def receive_json(self, content, **kwargs):
         if validate_subscription(content):
             await self._subscribe(content["pacs_name"], content["SeriesInstanceUID"])
@@ -221,7 +217,7 @@ class PACSFileProgress(AsyncJsonWebsocketConsumer):
             return
         await self.close(code=400, reason="Invalid subscription")
 
-    async def _subscribe(self, pacs_name: str, series_instance_uid: str):
+    async def _subscribe(self, pacs_name: str, series_instance_uid: str) -> None:
         """Subscribe to progress notifications about the reception of a DICOM series."""
         try:
             await self.client.subscribe(
@@ -252,11 +248,12 @@ class PACSFileProgress(AsyncJsonWebsocketConsumer):
             await self.close(code=500)
             raise e
 
+    @override
     async def disconnect(self, code):
         await super().disconnect(code)
         await self.client.close()
 
-    @database_sync_to_async
+    @database_sync_to_async  # type: ignore[untyped-decorator]  # channels has no types
     def _has_permission(self) -> bool:
         """Manual permissions check.
 
@@ -270,7 +267,10 @@ class PACSFileProgress(AsyncJsonWebsocketConsumer):
             # make it work with ``IsChrisOrIsPACSUserReadOnly``
             self.method = rest_framework.permissions.SAFE_METHODS[0]
 
+        # the consumer stands in for the request and the view: the permission classes
+        # read only the user and the method
+        consumer: Any = self
         return all(
-            permission().has_permission(self, self.__class__)
+            permission().has_permission(consumer, consumer)
             for permission in self.permission_classes
         )

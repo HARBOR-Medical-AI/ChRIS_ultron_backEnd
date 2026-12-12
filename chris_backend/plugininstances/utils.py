@@ -1,7 +1,8 @@
 from core.models import ChrisInstance
 
 from .tasks import schedule_plugin_instance
-from .models import PluginInstance, ACTIVE_STATUSES
+from .enums import ACTIVE_STATUSES
+from .models import PluginInstance
 from .enums import STATUSES
 
 

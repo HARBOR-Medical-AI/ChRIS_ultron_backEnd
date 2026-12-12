@@ -1,3 +1,5 @@
+from typing import override
+
 from rest_framework import generics
 from rest_framework.reverse import reverse
 
@@ -20,6 +22,7 @@ class ComputeResourceList(generics.ListAPIView):
     serializer_class = ComputeResourceSerializer
     queryset = ComputeResource.objects.all()
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to append document-level link relations and a query list to the
         response.
@@ -59,6 +62,7 @@ class PluginMetaList(generics.ListAPIView):
     queryset = PluginMeta.objects.all()
     serializer_class = PluginMetaSerializer
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to append document-level link relations and a query list to the
         response.
@@ -101,6 +105,7 @@ class PluginMetaPluginList(generics.ListAPIView):
     queryset = PluginMeta.objects.all()
     serializer_class = PluginSerializer
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to return a list of the plugins for the queried meta.
         Document-level link relations are also added to the response.
@@ -129,6 +134,7 @@ class PluginList(generics.ListAPIView):
     serializer_class = PluginSerializer
     queryset = Plugin.objects.all()
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to append document-level link relations and a query list to the
         response.
@@ -163,6 +169,7 @@ class PluginComputeResourceList(generics.ListAPIView):
     queryset = Plugin.objects.all()
     serializer_class = ComputeResourceSerializer
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to return a list of the compute resources for the queried plugin.
         Document-level link relations are also added to the response.
@@ -199,6 +206,7 @@ class PluginParameterList(generics.ListAPIView):
     serializer_class = PluginParameterSerializer
     queryset = Plugin.objects.all()
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to return the list of parameters for the queried plugin.
         A document-level link relation is also added to the response.

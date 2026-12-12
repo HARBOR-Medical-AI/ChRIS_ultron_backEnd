@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Production Configurations"""
 
+from typing import Any
+
 import ldap
 from django_auth_ldap.config import LDAPSearch, GroupOfNamesType
 from .common import *  # noqa
@@ -151,7 +153,7 @@ CHRIS_STORE_URL = get_secret("CHRIS_STORE_URL")
 # See https://docs.djangoproject.com/en/6.0/topics/logging/ for
 # more details on how to customize your logging configuration.
 ADMINS = ['"FNNDSC Developers" <dev@babymri.org>']
-LOGGING = {
+LOGGING: dict[str, Any] = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {

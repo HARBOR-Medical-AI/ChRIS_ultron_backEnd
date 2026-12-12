@@ -1,3 +1,5 @@
+from typing import override
+
 from django.db import models
 from django.db.models import Count, Case, When, IntegerField
 from django.db.models.signals import post_delete
@@ -19,6 +21,7 @@ from core.models import (
     LinkFileGroupPermission,
     LinkFileUserPermission,
     delete_related,
+    stored_name,
 )
 from userfiles.models import UserFile
 
@@ -42,9 +45,17 @@ class Feed(AsyncDeletableModel):
     class Meta:
         ordering = ("-creation_date",)
 
+    @override
     def __str__(self):
         return self.name
 
+    def get_folder(self) -> ChrisFolder:
+        """Return the feed's folder, which every saved feed has."""
+        if self.folder is None:
+            raise ValueError(f"feed {self.pk} has no folder")
+        return self.folder
+
+    @override
     def save(self, *args, **kwargs):
         """Overriden to save a new note to the DB the first time the feed is saved."""
         super(Feed, self).save(*args, **kwargs)
@@ -227,8 +238,9 @@ class Feed(AsyncDeletableModel):
         folders, link files and files.
         """
         self.public = True
-        self.folder.grant_public_access()
-        self.folder.create_public_link()
+        folder = self.get_folder()
+        folder.grant_public_access()
+        folder.create_public_link()
         self.save()
 
     def remove_public_access(self):
@@ -236,8 +248,9 @@ class Feed(AsyncDeletableModel):
         folders, link files and files.
         """
         self.public = False
-        self.folder.remove_public_link()
-        self.folder.remove_public_access()
+        folder = self.get_folder()
+        folder.remove_public_link()
+        folder.remove_public_access()
         self.save()
 
 
@@ -299,7 +312,7 @@ class FeedFilter(FilterSet):
 
         feed_ids = set()
         for f in files_qs:
-            path = f.fname.name
+            path = stored_name(f.fname)
             path_tokens = path.split("/", 4)
             feed_id = int(path_tokens[3].split("_")[1])
             feed_ids.add(feed_id)
@@ -317,9 +330,11 @@ class FeedGroupPermission(models.Model):
             "group",
         )
 
+    @override
     def __str__(self):
         return str(self.id)
 
+    @override
     def save(self, *args, **kwargs):
         """Overriden to grant the group write permission to all the folders, files and link
         files within the feed's folder. In addition, the same permission is applied to
@@ -328,7 +343,7 @@ class FeedGroupPermission(models.Model):
         """
         super(FeedGroupPermission, self).save(*args, **kwargs)
 
-        feed_folder = self.feed.folder
+        feed_folder = self.feed.get_folder()
         feed_folder.grant_group_permission(self.group, "w")
 
         linked_paths = ChrisLinkFile.objects.filter(
@@ -348,14 +363,13 @@ class FeedGroupPermission(models.Model):
                     lookup |= models.Q(path__startswith=path + "/")
 
                 folders = ChrisFolder.objects.filter(lookup)
-                objs = []
-                for folder in folders:
-                    perm = FolderGroupPermission(
-                        folder=folder, group=self.group, permission="w"
-                    )
-                    objs.append(perm)
                 FolderGroupPermission.objects.bulk_create(
-                    objs,
+                    [
+                        FolderGroupPermission(
+                            folder=folder, group=self.group, permission="w"
+                        )
+                        for folder in folders
+                    ],
                     update_conflicts=True,
                     update_fields=["permission"],
                     unique_fields=["folder_id", "group_id"],
@@ -366,31 +380,30 @@ class FeedGroupPermission(models.Model):
                 lookup |= models.Q(fname__startswith=path + "/")
 
             files = ChrisFile.objects.filter(lookup)
-            objs = []
-            for f in files:
-                perm = FileGroupPermission(file=f, group=self.group, permission="w")
-                objs.append(perm)
             FileGroupPermission.objects.bulk_create(
-                objs,
+                [
+                    FileGroupPermission(file=f, group=self.group, permission="w")
+                    for f in files
+                ],
                 update_conflicts=True,
                 update_fields=["permission"],
                 unique_fields=["file_id", "group_id"],
             )
 
             link_files = ChrisLinkFile.objects.filter(lookup)
-            objs = []
-            for lf in link_files:
-                perm = LinkFileGroupPermission(
-                    link_file=lf, group=self.group, permission="w"
-                )
-                objs.append(perm)
             LinkFileGroupPermission.objects.bulk_create(
-                objs,
+                [
+                    LinkFileGroupPermission(
+                        link_file=lf, group=self.group, permission="w"
+                    )
+                    for lf in link_files
+                ],
                 update_conflicts=True,
                 update_fields=["permission"],
                 unique_fields=["link_file_id", "group_id"],
             )
 
+    @override
     def delete(self, *args, **kwargs):
         """Overriden to remove the group's write permission to all the folders, files and
         link files within the feed's folder. In addition, the same permission is removed
@@ -399,7 +412,7 @@ class FeedGroupPermission(models.Model):
         """
         super(FeedGroupPermission, self).delete(*args, **kwargs)
 
-        feed_folder = self.feed.folder
+        feed_folder = self.feed.get_folder()
         feed_folder.remove_group_permission(self.group, "w")
 
         linked_paths = ChrisLinkFile.objects.filter(
@@ -475,9 +488,11 @@ class FeedUserPermission(models.Model):
             "user",
         )
 
+    @override
     def __str__(self):
         return str(self.id)
 
+    @override
     def save(self, *args, **kwargs):
         """Overriden to grant the user write permission to all the folders, files and link
         files within the feed's folder. In addition, the same permission is applied to
@@ -486,7 +501,7 @@ class FeedUserPermission(models.Model):
         """
         super(FeedUserPermission, self).save(*args, **kwargs)
 
-        feed_folder = self.feed.folder
+        feed_folder = self.feed.get_folder()
         feed_folder.grant_user_permission(self.user, "w")
 
         linked_paths = ChrisLinkFile.objects.filter(
@@ -506,14 +521,13 @@ class FeedUserPermission(models.Model):
                     lookup |= models.Q(path__startswith=path + "/")
 
                 folders = ChrisFolder.objects.filter(lookup)
-                objs = []
-                for folder in folders:
-                    perm = FolderUserPermission(
-                        folder=folder, user=self.user, permission="w"
-                    )
-                    objs.append(perm)
                 FolderUserPermission.objects.bulk_create(
-                    objs,
+                    [
+                        FolderUserPermission(
+                            folder=folder, user=self.user, permission="w"
+                        )
+                        for folder in folders
+                    ],
                     update_conflicts=True,
                     update_fields=["permission"],
                     unique_fields=["folder_id", "user_id"],
@@ -524,31 +538,28 @@ class FeedUserPermission(models.Model):
                 lookup |= models.Q(fname__startswith=path + "/")
 
             files = ChrisFile.objects.filter(lookup)
-            objs = []
-            for f in files:
-                perm = FileUserPermission(file=f, user=self.user, permission="w")
-                objs.append(perm)
             FileUserPermission.objects.bulk_create(
-                objs,
+                [
+                    FileUserPermission(file=f, user=self.user, permission="w")
+                    for f in files
+                ],
                 update_conflicts=True,
                 update_fields=["permission"],
                 unique_fields=["file_id", "user_id"],
             )
 
             link_files = ChrisLinkFile.objects.filter(lookup)
-            objs = []
-            for lf in link_files:
-                perm = LinkFileUserPermission(
-                    link_file=lf, user=self.user, permission="w"
-                )
-                objs.append(perm)
             LinkFileUserPermission.objects.bulk_create(
-                objs,
+                [
+                    LinkFileUserPermission(link_file=lf, user=self.user, permission="w")
+                    for lf in link_files
+                ],
                 update_conflicts=True,
                 update_fields=["permission"],
                 unique_fields=["link_file_id", "user_id"],
             )
 
+    @override
     def delete(self, *args, **kwargs):
         """Overriden to remove the user's write permission to all the folders, files and
         link files within the feed's folder. In addition, the same permission is removed
@@ -557,7 +568,7 @@ class FeedUserPermission(models.Model):
         """
         super(FeedUserPermission, self).delete(*args, **kwargs)
 
-        feed_folder = self.feed.folder
+        feed_folder = self.feed.get_folder()
         feed_folder.remove_user_permission(self.user, "w")
 
         linked_paths = ChrisLinkFile.objects.filter(
@@ -629,6 +640,7 @@ class Note(models.Model):
     content = models.TextField(blank=True)
     feed = models.OneToOneField(Feed, on_delete=models.CASCADE, related_name="note")
 
+    @override
     def __str__(self):
         return self.title
 
@@ -639,6 +651,7 @@ class Tag(models.Model):
     feeds = models.ManyToManyField(Feed, related_name="tags", through="Tagging")
     owner = models.ForeignKey("auth.User", on_delete=models.CASCADE)
 
+    @override
     def __str__(self):
         return self.name
 
@@ -665,6 +678,7 @@ class Tagging(models.Model):
             "tag",
         )
 
+    @override
     def __str__(self):
         return str(self.id)
 
@@ -679,6 +693,7 @@ class Comment(models.Model):
     class Meta:
         ordering = ("-creation_date",)
 
+    @override
     def __str__(self):
         return self.title
 

@@ -10,6 +10,7 @@ tolerate (their writes of a plugin instance's status are transitions).
 import logging
 import os
 from functools import wraps
+from typing import override
 
 from celery import Task
 from celery.utils import uuid
@@ -65,6 +66,7 @@ class DedupedTask(Task):
             clear_mark(key, task_id)
             raise
 
+    @override
     def after_return(self, status, retval, task_id, args, kwargs, einfo):
         clear_mark(self.pending_key(args), task_id)
 

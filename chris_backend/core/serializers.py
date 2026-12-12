@@ -1,9 +1,14 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from contextlib import contextmanager
 
 from rest_framework import serializers
 from rest_framework.utils import model_meta
 
-from drf_spectacular.utils import OpenApiTypes, extend_schema_field
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 
 from collectionjson.fields import ItemLinkField
 from .models import (
@@ -15,6 +20,10 @@ from .models import (
 )
 from .storage import is_plain_path
 from .utils import get_file_resource_link
+
+if TYPE_CHECKING:
+    from core.models import ChrisFolder
+    from django.contrib.auth.models import User
 
 
 def validate_plain_path(path):
@@ -102,7 +111,9 @@ class ChrisInstanceSerializer(serializers.HyperlinkedModelSerializer):
 class FileDownloadTokenSerializer(serializers.HyperlinkedModelSerializer):
     token = serializers.CharField(required=False)
     owner_username = serializers.ReadOnlyField(source="owner.username")
-    owner = serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
+    owner: serializers.HyperlinkedRelatedField[User] = (
+        serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
+    )
 
     class Meta:
         model = FileDownloadToken
@@ -120,7 +131,10 @@ class _ChrisFileSerializerMetaclass(serializers.SerializerMetaclass):
             return serializers.SerializerMetaclass.__new__(cls, name, bases, dct)
         if (Meta := dct.get("Meta", None)) is None:
             raise TypeError(f"{name} must have an inner class called Meta")
-        if not issubclass(getattr(Meta, "model", None), (ChrisFile, ChrisLinkFile)):
+        model = getattr(Meta, "model", None)
+        if not (
+            isinstance(model, type) and issubclass(model, (ChrisFile, ChrisLinkFile))
+        ):
             raise TypeError(f"{name}.Meta.model must be ChrisFile or ChrisLinkFile")
         return serializers.SerializerMetaclass.__new__(cls, name, bases, dct)
 
@@ -134,12 +148,16 @@ class ChrisFileSerializer(
     fsize = serializers.SerializerMethodField()
     file_resource = ItemLinkField("get_file_link")
     owner_username = serializers.ReadOnlyField(source="owner.username")
-    parent_folder = serializers.HyperlinkedRelatedField(
-        view_name="chrisfolder-detail", read_only=True
+    parent_folder: serializers.HyperlinkedRelatedField[ChrisFolder] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="chrisfolder-detail", read_only=True
+        )
     )
-    owner = serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
+    owner: serializers.HyperlinkedRelatedField[User] = (
+        serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
+    )
 
-    def get_fsize(self, obj) -> int:
+    def get_fsize(self, obj: ChrisFile | ChrisLinkFile) -> int:
         """Get the size of the file in bytes."""
         return obj.fname.size
 

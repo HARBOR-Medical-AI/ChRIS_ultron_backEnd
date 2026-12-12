@@ -29,6 +29,7 @@ PN already arrives as its native component-group mapping from
 """
 
 from datetime import date, datetime, time
+from typing import override
 
 import pydicom.valuerep
 from rest_framework.renderers import JSONRenderer
@@ -58,6 +59,7 @@ class DicomJsonEncoder(JSONEncoder):
     without the JSON Model value rules.
     """
 
+    @override
     def default(self, obj):
         # datetime is a subclass of date, so it must be checked first.
         if isinstance(obj, datetime):
@@ -91,6 +93,7 @@ class DicomJsonRenderer(JSONRenderer):
     format = "dicom+json"
     encoder_class = DicomJsonEncoder
 
+    @override
     def render(self, data, accepted_media_type=None, renderer_context=None):
         # Attribute ordering (§F.2.2) is applied in _render_dataset.
         return super().render(

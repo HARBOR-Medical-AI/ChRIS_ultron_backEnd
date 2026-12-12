@@ -11,7 +11,7 @@ from __future__ import annotations
 import enum
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 
 # --- plugin instance status vocabulary (mirrors chris_backend/plugininstances/enums.py) -
@@ -199,7 +199,7 @@ class ResourceSample:
     started_at: Optional[float] = None
 
 
-def _count(trouble: bool = False):
+def _count(trouble: bool = False) -> Any:
     """A count that a level's repeats add up; with ``trouble``, any above 0 means the
     sampling fell behind or failed.
     """

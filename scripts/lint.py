@@ -32,7 +32,7 @@ from collections.abc import Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, ClassVar, TextIO
+from typing import Any, ClassVar, TextIO, override
 
 # The Pylint rules of Codacy's coding standard for CUBE, as its API lists them.
 PYLINT_RULES = """
@@ -138,6 +138,7 @@ class Bandit(Tool):
 
     name = "Bandit"
 
+    @override
     def check(self, files: Sequence[str]) -> list[Issue]:
         config = ["-c", "pyproject.toml"] if Path("pyproject.toml").is_file() else []
         report = json.loads(run(["bandit", "-q", *config, "-f", "json", *files]))
@@ -163,6 +164,7 @@ class Pyflakes(Tool):
     name = "pyflakes"
     FORMAT = "%(path)s\t%(row)d\t%(code)s\t%(text)s"
 
+    @override
     def check(self, files: Sequence[str]) -> list[Issue]:
         cmd = ["flake8", "--isolated", "--disable-noqa", "--select=F"]
         out = run([*cmd, f"--format={self.FORMAT}", *files])
@@ -183,6 +185,7 @@ class Dodgy(Tool):
 
     name = "dodgy"
 
+    @override
     def check(self, files: Sequence[str]) -> list[Issue]:
         try:
             from dodgy.checks import check_file
@@ -203,6 +206,7 @@ class FileNoqa(Tool):
 
     name = "noqa"
 
+    @override
     def check(self, files: Sequence[str]) -> list[Issue]:
         issues = []
         for path in files:
@@ -225,6 +229,7 @@ class Pylint(Tool):
 
     name = "Pylint"
 
+    @override
     def check(self, files: Sequence[str]) -> list[Issue]:
         cmd = [
             "pylint",

@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import override
 
 from django.http import FileResponse
 from django.contrib.auth.models import User, Group
@@ -7,14 +8,11 @@ from rest_framework import generics, permissions, status
 from rest_framework.response import Response
 from rest_framework.reverse import reverse
 from rest_framework.authentication import BasicAuthentication, SessionAuthentication
-from drf_spectacular.utils import (
-    extend_schema,
-    extend_schema_view,
-    OpenApiResponse,
-    OpenApiTypes,
-)
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiResponse
 
 from collectionjson import services
+from core.permissions import request_user
 from core.renderers import BinaryFileRenderer
 from core.models import ChrisFolder
 from core.views import TokenAuthSupportQueryString
@@ -57,6 +55,7 @@ class PACSList(generics.ListAPIView):
         IsChrisOrIsPACSUserReadOnly,
     )
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to append a query list to the response."""
         response = super(PACSList, self).list(request, *args, **kwargs)
@@ -65,6 +64,7 @@ class PACSList(generics.ListAPIView):
         query_list = [reverse("pacs-list-query-search", request=request)]
         return services.append_collection_querylist(response, query_list)
 
+    @override
     def get_queryset(self):
         """Overriden to contact pfdcm service for new PACS available. New PACS might be
         created with a POST request in the future but this is an initial implementation
@@ -137,6 +137,7 @@ class PACSSpecificSeriesList(generics.ListAPIView):
     serializer_class = PACSSeriesSerializer
     permission_classes = (permissions.IsAuthenticated, IsChrisOrIsPACSUserReadOnly)
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to return a list of the PACS series for the queried PACS."""
         queryset = self.get_pacs_series_queryset()
@@ -165,6 +166,7 @@ class PACSQueryList(generics.ListCreateAPIView):
         IsChrisOrIsPACSUserOrReadOnly,
     )
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to return the list of queries for the queried pacs. A document-level
         link relation and a collection+json template are also added to the response.
@@ -195,6 +197,7 @@ class PACSQueryList(generics.ListCreateAPIView):
             return pacs.query_list.all()
         return pacs.query_list.filter(owner=self.request.user)
 
+    @override
     def perform_create(self, serializer):
         """Overriden to associate the owner and the pacs with the PACS query before first
         saving to the DB. Then the PACS query operation is sent to the remote PACS if
@@ -214,6 +217,7 @@ class AllPACSQueryList(generics.ListAPIView):
     serializer_class = PACSQuerySerializer
     permission_classes = (permissions.IsAuthenticated,)
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to add a query list and document-level link relation to the response."""
         response = super(AllPACSQueryList, self).list(request, *args, **kwargs)
@@ -224,6 +228,7 @@ class AllPACSQueryList(generics.ListAPIView):
         links = {"pacs": reverse("pacs-list", request=request)}
         return services.append_collection_links(response, links)
 
+    @override
     def get_queryset(self):
         """Overriden to limit the returned queryset to only the queries owned by the user
         when the user is no longer in the pacs_users group.
@@ -231,7 +236,7 @@ class AllPACSQueryList(generics.ListAPIView):
         if getattr(self, "swagger_fake_view", False):
             return PACSQuery.objects.none()
 
-        user = self.request.user
+        user = request_user(self.request)
 
         if user.username == "chris" or user.groups.filter(name="pacs_users").exists():
             return PACSQuery.objects.all()
@@ -246,6 +251,7 @@ class AllPACSQueryListQuerySearch(generics.ListAPIView):
     permission_classes = (permissions.IsAuthenticated,)
     filterset_class = PACSQueryFilter
 
+    @override
     def get_queryset(self):
         """Overriden to limit the returned queryset to only the queries owned by the user
         when the user is no longer in the pacs_users group.
@@ -253,7 +259,7 @@ class AllPACSQueryListQuerySearch(generics.ListAPIView):
         if getattr(self, "swagger_fake_view", False):
             return PACSQuery.objects.none()
 
-        user = self.request.user
+        user = request_user(self.request)
 
         if user.username == "chris" or user.groups.filter(name="pacs_users").exists():
             return PACSQuery.objects.all()
@@ -271,20 +277,23 @@ class PACSQueryDetail(generics.RetrieveUpdateDestroyAPIView):
         IsChrisOrOwnerOrIsPACSUserReadOnly,
     )
 
+    @override
     def retrieve(self, request, *args, **kwargs):
         """Overriden to append a collection+json template to the response."""
         response = super(PACSQueryDetail, self).retrieve(request, *args, **kwargs)
         template_data = {"title": "", "description": "", "execute": ""}
         return services.append_collection_template(response, template_data)
 
+    @override
     def perform_update(self, serializer):
         """Overriden to execute the PACS query if the execute field changes from False
         to True.
         """
-        if "execute" in self.request.data:
+        data = self.request.data
+        if isinstance(data, dict) and "execute" in data:
             instance = self.get_object()
 
-            if self.request.data["execute"] and not instance.execute:
+            if data["execute"] and not instance.execute:
                 send_pacs_query.delay(instance.id)  # call async task
 
         super(PACSQueryDetail, self).perform_update(serializer)
@@ -301,6 +310,7 @@ class PACSRetrieveList(generics.ListCreateAPIView):
         IsChrisOrOwnerOrIsPACSUserReadOnly,
     )
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to return the list of retrieves for the PACS query. A query list and a
         document-level link relation are also added to the response.
@@ -333,6 +343,7 @@ class PACSRetrieveList(generics.ListCreateAPIView):
         pacs_query = self.get_object()
         return pacs_query.retrieve_list.all()
 
+    @override
     def perform_create(self, serializer):
         """Overriden to associate the owner and the pacs query with the retrieve
         before first saving to the DB. Then the PACS retrieve operation is sent to
@@ -356,16 +367,18 @@ class PACSRetrieveListQuerySearch(generics.ListAPIView):
     )
     filterset_class = PACSRetrieveFilter
 
+    @override
     def get_queryset(self):
         """Overriden to return a custom queryset that is comprised by the PACS
         query-specific retrieves.
         """
         if getattr(self, "swagger_fake_view", False):
-            return PACSQuery.retrieve_list.field.model.objects.none()
+            return PACSRetrieve.objects.none()
 
         pacs_query = self.get_object()
         return pacs_query.retrieve_list.all()
 
+    @override
     def get_object(self):
         """Overriden to get the PACS query object and check its permissions."""
         pacs_query = get_object_or_404(PACSQuery, pk=self.kwargs["pk"])
@@ -397,6 +410,7 @@ class PACSSeriesList(generics.ListCreateAPIView):
         IsChrisOrIsPACSUserReadOnly,
     )
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to append a query list and a collection+json template to the response."""
         response = super(PACSSeriesList, self).list(request, *args, **kwargs)
@@ -426,6 +440,7 @@ class PACSSeriesList(generics.ListCreateAPIView):
         }
         return services.append_collection_template(response, template_data)
 
+    @override
     def perform_create(self, serializer):
         """Overriden to associate the owner (chris user) with the PACS files for the Series
         before first saving to the DB.
@@ -451,6 +466,7 @@ class PACSSeriesDetail(generics.RetrieveDestroyAPIView):
     serializer_class = PACSSeriesSerializer
     permission_classes = (permissions.IsAuthenticated, IsChrisOrIsPACSUserReadOnly)
 
+    @override
     def destroy(self, request, *args, **kwargs):
         """Overriden to asyncronously delete the PACS series and its folder/files from
         storage.
@@ -472,6 +488,7 @@ class PACSFileList(generics.ListAPIView):
     serializer_class = PACSFileSerializer
     permission_classes = (permissions.IsAuthenticated, IsChrisOrIsPACSUserReadOnly)
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to append document-level link relations and a query list to the
         response.

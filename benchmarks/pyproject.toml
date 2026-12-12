@@ -11,10 +11,16 @@ dependencies = [
 ]
 
 [dependency-groups]
-# pytest lives here rather than in the runtime set; `just bench-test` runs it inside the
-# benchmark image, which installs this group. The harness is a development artifact that
-# never ships, so there is no production/dev split to make.
-dev = ["pytest>=9.0.3"]
+# pytest and mypy live here rather than in the runtime set; `just bench-test` runs them
+# inside the benchmark image, which installs this group. The harness is a development
+# artifact that never ships, so there is no production/dev split to make.
+dev = [
+    "pytest>=9.0.3",
+    "mypy>=2.4.1",
+    "types-requests",
+    "types-PyYAML",
+    "types-docker",
+]
 
 [tool.uv]
 package = false
@@ -25,3 +31,21 @@ environments = [
     "sys_platform == 'linux'",
     "sys_platform == 'darwin'",
 ]
+
+# mypy's settings for `just bench-test`, as CUBE's [tool.mypy] has them. They leave the
+# tests out, and the run results too: git ignores those, but mypy would not.
+[tool.mypy]
+files = ["$MYPY_CONFIG_FILE_DIR"]
+exclude = ["/tests/", "/results/"]
+explicit_package_bases = true
+check_untyped_defs = true
+strict_equality = true
+extra_checks = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+no_implicit_reexport = true
+warn_return_any = true
+disallow_untyped_decorators = true
+disallow_incomplete_defs = true
+warn_unused_configs = true
+enable_error_code = ["ignore-without-code", "explicit-override"]

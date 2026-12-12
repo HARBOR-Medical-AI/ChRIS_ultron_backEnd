@@ -1,3 +1,5 @@
+from typing import override
+
 from django.db import models
 from django.core.exceptions import ValidationError
 
@@ -54,15 +56,18 @@ class MemoryField(models.Field):
         "Memory format incorrect. Format is xMi or xGi where x is an integer."
     )
 
+    @override
     def get_internal_type(self):
         return "IntegerField"
 
+    @override
     def get_prep_value(self, value):
         """Python object --> Query Value."""
         if value is None:
             return None
         return int(value)
 
+    @override
     def to_python(self, value):
         """Query value --> Python object."""
         if value is None:
@@ -80,15 +85,18 @@ class CPUField(models.Field):
         "CPU format incorrect. Format is xm where x is an integer in millicores."
     )
 
+    @override
     def get_internal_type(self):
         return "IntegerField"
 
+    @override
     def get_prep_value(self, value):
         """Python object --> Query Value."""
         if value is None:
             return None
         return int(value)
 
+    @override
     def to_python(self, value):
         """Query value --> Python object."""
         if value is None:

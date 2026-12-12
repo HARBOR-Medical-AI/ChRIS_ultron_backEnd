@@ -1,3 +1,5 @@
+from typing import override
+
 from rest_framework import permissions
 
 
@@ -7,6 +9,7 @@ class IsChrisOrOwnerOrNotLockedReadOnly(permissions.BasePermission):
     when object is not locked.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
         pipeline = obj.pipeline if hasattr(obj, "pipeline") else obj
 
@@ -24,6 +27,7 @@ class IsChrisOrOwnerAndLockedOrNotLockedReadOnly(permissions.BasePermission):
     any user when corresponding pipeline is not locked.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
         pipeline = (
             obj.plugin_piping.pipeline

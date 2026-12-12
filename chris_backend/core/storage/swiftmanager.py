@@ -5,7 +5,7 @@ import logging
 import os
 import threading
 import time
-from typing import Callable, Iterator, List, Optional
+from typing import Callable, Iterator, List, Optional, override
 
 from swiftclient import Connection
 from swiftclient.exceptions import ClientException
@@ -39,6 +39,7 @@ class SwiftManager(ObjectStorageManager):
         """
         return Connection(**self.conn_params, **params)
 
+    @override
     def create_container(self):
         """Create the storage container."""
         conn = self.__get_connection()
@@ -48,6 +49,7 @@ class SwiftManager(ObjectStorageManager):
             logger.error(str(e))
             raise
 
+    @override
     def _objects(
         self, prefix: str, limit: Optional[int] = None
     ) -> Iterator[StorageObject]:
@@ -82,14 +84,17 @@ class SwiftManager(ObjectStorageManager):
                 left -= len(page)
             marker = page[-1]["name"]
 
-    def _list(self, conn, prefix: str, marker: str, limit: Optional[int]) -> List[dict]:
+    def _list(
+        self, conn: Connection, prefix: str, marker: str, limit: Optional[int]
+    ) -> List[dict]:
         """One page of a listing, the request made again on a failure, up to 5 tries."""
         attempt = 1
         while True:
             try:
-                return conn.get_container(
+                page: List[dict] = conn.get_container(
                     self.container_name, prefix=prefix, marker=marker, limit=limit
                 )[1]
+                return page
             except ClientException as e:
                 logger.error(str(e))
                 if attempt == 5:
@@ -97,6 +102,7 @@ class SwiftManager(ObjectStorageManager):
                 attempt += 1
                 time.sleep(0.4)
 
+    @override
     def obj_exists(self, obj_path):
         """Return True/False if passed object exists in swift storage."""
         conn = self.__get_connection()
@@ -114,6 +120,7 @@ class SwiftManager(ObjectStorageManager):
             else:
                 return True
 
+    @override
     def upload_obj(self, swift_path, contents, content_type=None):
         """Upload an object (a file contents) into swift storage."""
         conn = self.__get_connection()
@@ -133,6 +140,7 @@ class SwiftManager(ObjectStorageManager):
             else:
                 break
 
+    @override
     def download_obj(self, obj_path):
         """Download an object from swift storage."""
         conn = self.__get_connection()
@@ -149,6 +157,7 @@ class SwiftManager(ObjectStorageManager):
             else:
                 return obj_contents
 
+    @override
     def copy_obj(self, obj_path, dest_path):
         """Copy an object to a new destination in swift storage. One that is not there
         (404) raises at once (``is_missing``): no request made again for it.
@@ -156,6 +165,7 @@ class SwiftManager(ObjectStorageManager):
         self._copy(self.__get_connection(), obj_path, dest_path)
 
     @contextlib.contextmanager
+    @override
     def _copier(self) -> Iterator[Callable[[str, str], None]]:
         """Threads may not share a swiftclient ``Connection``: each thread of ``copy_objs``
         makes its own at its first copy, and all are closed when the copies end. They
@@ -202,6 +212,7 @@ class SwiftManager(ObjectStorageManager):
             else:
                 break
 
+    @override
     def delete_obj(self, obj_path):
         """Delete an object from swift storage: one that is not there (404) counts as
         deleted.
@@ -220,5 +231,6 @@ class SwiftManager(ObjectStorageManager):
             else:
                 break
 
+    @override
     def is_missing(self, error: Exception) -> bool:
         return isinstance(error, ClientException) and error.http_status == 404

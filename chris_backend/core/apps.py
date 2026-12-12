@@ -1,3 +1,5 @@
+from typing import override
+
 from django.apps import AppConfig
 from django.db.models.signals import post_delete, post_migrate
 
@@ -52,6 +54,7 @@ def setup_chris(sender, **kwargs):
 class Core(AppConfig):
     name = "core"
 
+    @override
     def ready(self):
         from django.apps import apps
         from .middleware import backport_thread_sensitive_error_responses

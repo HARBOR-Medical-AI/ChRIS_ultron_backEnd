@@ -309,6 +309,36 @@ class WorkflowListViewTests(ViewTests):
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_workflow_create_refuses_a_plugin_without_a_compute_resource(self):
+        """Test that the create answers 400 and saves no workflow.
+
+        A piping's plugin has no compute resource at all.
+        """
+        self.pips[1].plugin.compute_resources.clear()
+        nodes = [{"piping_id": self.pips[0].id, "title": "Inst_ds1"}]
+        post = json.dumps(
+            {
+                "template": {
+                    "data": [
+                        {"name": "previous_plugin_inst_id", "value": self.pl_inst.id},
+                        {"name": "nodes_info", "value": json.dumps(nodes)},
+                    ]
+                }
+            }
+        )
+        workflows = Workflow.objects.count()
+
+        self.client.login(username=self.username, password=self.password)
+        response = self.client.post(
+            self.create_read_url, data=post, content_type=self.content_type
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertContains(
+            response, "any compute resource", status_code=status.HTTP_400_BAD_REQUEST
+        )
+        self.assertEqual(Workflow.objects.count(), workflows)
+
     def test_workflow_list_success(self):
         pipeline = Pipeline.objects.get(name=self.pipeline_name)
         owner = User.objects.get(username=self.username)

@@ -15,11 +15,12 @@ import time
 from collections import defaultdict
 from typing import Callable, Dict, Iterable, List, Optional, Set
 
+from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 
 from core.models import ChrisFile, ChrisFolder, ChrisLinkFile
-from core.storage import is_plain_path, sanitized_path
+from core.storage import StorageManager, is_plain_path, sanitized_path
 
 
 class BatchSizer:
@@ -58,7 +59,9 @@ class BatchSizer:
         )
 
 
-def insert_rows(model, rows: list, sizer: BatchSizer) -> None:
+def insert_rows(
+    model: type[ChrisFile | ChrisFolder | ChrisLinkFile], rows: list, sizer: BatchSizer
+) -> None:
     """Insert ``rows`` of ``model`` in one statement, timed for ``sizer``. Rows that are
     there already (another run inserted them) are left as they are: the plain INSERT
     fails on them (once the other run's transaction ends, if it has not) and is made
@@ -102,7 +105,9 @@ class FolderIndex:
     creates the missing ancestors of one folder one at a time.
     """
 
-    def __init__(self, root: str, owner, sizer: Optional[BatchSizer] = None):
+    def __init__(
+        self, root: str, owner: User, sizer: Optional[BatchSizer] = None
+    ) -> None:
         self.root, self.owner = root, owner
         self.sizer = sizer if sizer is not None else BatchSizer()
         self._prefix = root + "/"
@@ -200,14 +205,14 @@ class FileRegistrar:
 
     def __init__(
         self,
-        model,
-        owner,
+        model: type[ChrisFile],
+        owner: User,
         folders: FolderIndex,
         *,
         resume: bool = False,
         should_stop: Optional[Callable[[], bool]] = None,
         sizer: Optional[BatchSizer] = None,
-    ):
+    ) -> None:
         self.model, self.owner, self.folders = model, owner, folders
         self.resume, self.should_stop = resume, should_stop
         self.sizer = sizer if sizer is not None else folders.sizer
@@ -292,13 +297,13 @@ class LinkFileRegistrar:
 
     def __init__(
         self,
-        owner,
+        owner: User,
         folders: FolderIndex,
-        storage,
+        storage: StorageManager,
         *,
         should_stop: Optional[Callable[[], bool]] = None,
         sizer: Optional[BatchSizer] = None,
-    ):
+    ) -> None:
         self.owner, self.folders, self.storage = owner, folders, storage
         self.should_stop = should_stop
         self.sizer = sizer if sizer is not None else folders.sizer

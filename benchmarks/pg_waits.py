@@ -102,8 +102,9 @@ def wait_key(row: dict) -> str:
     ``<wait_event_type>:<wait_event>``, ``CPU`` for nothing, and the state of a backend
     idle in a transaction (it waits for its client, holding the transaction's locks).
     """
-    if row["state"].startswith("idle in transaction"):
-        return row["state"]
+    state: str = row["state"]
+    if state.startswith("idle in transaction"):
+        return state
     if row["wait_event_type"] == "CPU":
         return "CPU"
     return f"{row['wait_event_type']}:{row['wait_event']}"
@@ -246,7 +247,7 @@ class WaitSampler:
     def __enter__(self) -> WaitSampler:
         return self.start()
 
-    def __exit__(self, *exc) -> None:
+    def __exit__(self, *exc: object) -> None:
         self.stop()
 
     def record(self, windows: dict[str, Optional[tuple[float, float]]]) -> dict:
@@ -283,4 +284,6 @@ class WaitSampler:
             self._ended = time.time()
 
     def _terminate(self) -> None:
+        if self._docker is None:  # never started
+            return
         psql(self._docker, TERMINATE_SQL, service=self._service, env=self._env)

@@ -4,7 +4,7 @@ import django
 from asgiref.sync import iscoroutinefunction, sync_to_async
 from django.core.handlers import base as handlers_base
 from django.core.handlers import exception as handlers_exception
-from django.http import HttpResponse
+from django.http import HttpRequest, HttpResponse
 from rest_framework import status
 from rest_framework.renderers import JSONRenderer
 from django.conf import settings
@@ -35,7 +35,7 @@ class RenderedResponse(HttpResponse):
         super(RenderedResponse, self).__init__(content, **kwargs)
 
 
-def api_500(request):
+def api_500(request: HttpRequest) -> HttpResponse:
     return RenderedResponse(
         {"detail": "Internal server error", "request": request},
         status=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -49,13 +49,16 @@ class ResponseMiddleware(object):
     def __call__(self, request):
         return self.get_response(request)
 
-    def process_exception(self, request, exception: Exception):
+    def process_exception(
+        self, request: HttpRequest, exception: Exception
+    ) -> HttpResponse | None:
         if settings.DEBUG:
             raise exception
         print(exception, flush=True)
         mime = request.META.get("HTTP_ACCEPT")
         if mime != "text/html":
             return api_500(request)
+        return None
 
 
 def convert_exception_to_response(get_response):
@@ -104,5 +107,5 @@ def backport_thread_sensitive_error_responses():
     if django.VERSION >= (6, 2):
         return
     handlers_exception.convert_exception_to_response = convert_exception_to_response
-    # the handler module imports the function by name
-    handlers_base.convert_exception_to_response = convert_exception_to_response
+    # the handler module imports the function by name, which its stubs leave out
+    handlers_base.convert_exception_to_response = convert_exception_to_response  # type: ignore[attr-defined]

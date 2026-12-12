@@ -18,6 +18,7 @@ from typing import (
     Optional,
     Set,
     Tuple,
+    override,
 )
 
 
@@ -166,6 +167,7 @@ class StorageManager(abc.ABC):
         """
         ...
 
+    @abc.abstractmethod
     def path_exists(self, path: str) -> bool:
         """:returns: True if there is an object at ``path`` or under the folder ``path``"""
         ...
@@ -178,13 +180,14 @@ class StorageManager(abc.ABC):
         """
         return False
 
+    @abc.abstractmethod
     def obj_exists(self, file_path: str) -> bool:
         """:returns: True if given path is an existing file"""
         ...
 
     def upload_obj(
         self, file_path: str, contents: AnyStr, content_type: Optional[str] = None
-    ):
+    ) -> None:
         """Upload file data to the storage service.
 
         :param file_path: file path to upload to
@@ -321,20 +324,25 @@ class ObjectStorageManager(StorageManager):
         if limit is None or limit > 0:
             yield from self._objects(folder + "/", limit)
 
+    @override
     def ls(self, path: str, limit: Optional[int] = None) -> List[str]:
         return [obj.path for obj in self._tree(path, limit)]
 
+    @override
     def tree(self, path: str) -> Iterator[StorageObject]:
         return (obj for obj in self._tree(path) if not obj.path.endswith("/"))
 
+    @override
     def walk(self, folder: str, *, irregular: bool = False) -> Iterator[StorageObject]:
         for obj in self._objects(folder.rstrip("/") + "/"):
             if not obj.path.endswith("/"):  # not the marker of a folder
                 yield obj
 
+    @override
     def path_exists(self, path: str) -> bool:
         return next(self._tree(path, 1), None) is not None
 
+    @override
     def copy_objs(self, pairs: Iterable[Tuple[str, str]]) -> None:
         """``copy_obj`` for each pair, ``COPY_THREADS`` at once (``each_at_once``): the
         service copies the bytes itself, so a copy's time is spent waiting on one
@@ -352,14 +360,17 @@ class ObjectStorageManager(StorageManager):
         """
         yield self.copy_obj
 
+    @override
     def copy_path(self, src: str, dst: str) -> None:
         self.copy_objs(self._renamed(src, dst))
 
+    @override
     def move_path(self, src: str, dst: str) -> None:
         for path, new_path in self._renamed(src, dst):
             self.copy_obj(path, new_path)
             self.delete_obj(path)
 
+    @override
     def delete_path(self, path: str) -> None:
         for obj in self._tree(path):
             self.delete_obj(obj.path)

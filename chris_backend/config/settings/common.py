@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
 from pathlib import Path
+from typing import Any
 
 from environs import Env
 from redis.backoff import NoBackoff
@@ -120,7 +121,7 @@ ASGI_APPLICATION = "config.asgi.application"
 # Database
 # https://docs.djangoproject.com/en/6.0/ref/settings/#databases
 
-DATABASES = {
+DATABASES: dict[str, dict[str, Any]] = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",
     }
@@ -173,7 +174,7 @@ CACHES = {
 
 # Seconds between the log lines that report each ASGI worker's database connection pool
 # counters (core.utils.start_db_pool_stats_logger, started by config/asgi.py); 0 is off.
-DB_POOL_STATS_INTERVAL = 0
+DB_POOL_STATS_INTERVAL: float = 0
 
 # QIDO-RS fuzzy Person-Name matching (PS3.18 §8.3.4.2 / PS3.4 §C.2.2.2.1.1).
 # Backed by pg_trgm's '%' similarity operator; this value is applied as the

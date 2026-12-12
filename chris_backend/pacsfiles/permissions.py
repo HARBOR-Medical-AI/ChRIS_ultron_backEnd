@@ -1,3 +1,5 @@
+from typing import override
+
 from rest_framework import permissions
 
 
@@ -6,6 +8,7 @@ class IsChrisOrIsPACSUserReadOnly(permissions.BasePermission):
     Read only is allowed to other users in the pacs_users group.
     """
 
+    @override
     def has_permission(self, request, view):
         user = request.user
 
@@ -23,6 +26,7 @@ class IsChrisOrIsPACSUserOrReadOnly(permissions.BasePermission):
     group to create objects. Read only is allowed to all other users.
     """
 
+    @override
     def has_permission(self, request, view):
         user = request.user
 
@@ -39,6 +43,7 @@ class IsChrisOrOwnerOrIsPACSUserReadOnly(permissions.BasePermission):
     Read only is allowed to other users in the pacs_users group.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
         user = request.user
 

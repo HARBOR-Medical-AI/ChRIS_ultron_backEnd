@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
-from typing import Union, List, Dict, AnyStr, Iterator, Optional, Set, Tuple
+from typing import Union, List, Dict, AnyStr, Iterator, Optional, Set, Tuple, override
 
 from core.storage.storagemanager import (
     StorageManager,
@@ -27,7 +27,7 @@ def _raise_unless_missing(function, path, error):
         raise error
 
 
-def _lstat(path) -> Optional[os.stat_result]:
+def _lstat(path: str | os.PathLike[str]) -> Optional[os.stat_result]:
     """The ``lstat`` of what is at ``path`` (a symbolic link's own) or None when nothing is
     there (``_ABSENT``).
     """
@@ -39,7 +39,7 @@ def _lstat(path) -> Optional[os.stat_result]:
         raise
 
 
-def _mode(path) -> Optional[int]:
+def _mode(path: str | os.PathLike[str]) -> Optional[int]:
     """The type and permissions (``st_mode``) of what is at ``path``, a symbolic link's own
     (``lstat``), or None when nothing is there (``_ABSENT``).
     """
@@ -87,9 +87,11 @@ class FilesystemManager(StorageManager):
         # as possibly running (may_write_output, LinkTargets)
         self.__unlinked_folders: Set[str] = set()
 
+    @override
     def create_container(self) -> None:
         self.__base.mkdir(exist_ok=True, parents=True)
 
+    @override
     def ls(self, path: str, limit: Optional[int] = None) -> List[str]:
         named = self.__named(path)
         if named is None:
@@ -105,6 +107,7 @@ class FilesystemManager(StorageManager):
         )
         return list(islice(files, limit))
 
+    @override
     def tree(self, path: str) -> Iterator[StorageObject]:
         named = self.__named(path)
         info = None if named is None else _lstat(named)
@@ -117,6 +120,7 @@ class FilesystemManager(StorageManager):
         elif stat.S_ISDIR(info.st_mode):
             yield from self.walk(path.strip("/"))
 
+    @override
     def walk(self, folder: str, *, irregular: bool = False) -> Iterator[StorageObject]:
         for path, entry in self.__entries(folder):
             regular = entry.is_file(follow_symlinks=False)
@@ -257,6 +261,7 @@ class FilesystemManager(StorageManager):
             return None
         return named
 
+    @override
     def crosses_link(self, path: str) -> bool:
         """See ``StorageManager.crosses_link``. One ``lstat`` per name in ``path``, stopping
         at the first that is not there: listings and the operations on paths check once
@@ -285,11 +290,13 @@ class FilesystemManager(StorageManager):
                 return True
         return False
 
+    @override
     def path_exists(self, path: str) -> bool:
         named = self.__named(path)
         mode = None if named is None else _mode(named)
         return mode is not None and (stat.S_ISREG(mode) or stat.S_ISDIR(mode))
 
+    @override
     def obj_exists(self, file_path: str) -> bool:
         """Whether a regular file is at ``file_path``: one ``lstat``, the cost of
         ``Path.is_file``'s ``stat``, and a symbolic link is never a file.
@@ -297,9 +304,10 @@ class FilesystemManager(StorageManager):
         mode = _mode(self.__resolve(file_path))
         return mode is not None and stat.S_ISREG(mode)
 
+    @override
     def upload_obj(
         self, file_path: str, contents: AnyStr, content_type: Optional[str] = None
-    ):
+    ) -> None:
         """Write ``contents`` at ``file_path``, text in UTF-8, as Swift and S3 do. A symbolic
         link there is not followed: the write raises OSError (``O_NOFOLLOW``).
         """
@@ -310,6 +318,7 @@ class FilesystemManager(StorageManager):
         with open(os.open(dst, flags, 0o666), "wb") as f:
             f.write(data)
 
+    @override
     def download_obj(self, file_path: str) -> bytes:
         """The contents of the file at ``file_path``. A symbolic link there is not followed:
         the read raises OSError (``O_NOFOLLOW``).
@@ -319,6 +328,7 @@ class FilesystemManager(StorageManager):
         ) as f:
             return f.read()
 
+    @override
     def copy_obj(self, src: str, dst: str) -> None:
         """Make ``dst`` a hard link to ``src``. A hard link to the same file already at
         ``dst`` counts as the copy (another task made it); anything else there raises
@@ -378,9 +388,11 @@ class FilesystemManager(StorageManager):
             self.__unlinked_folders.discard(folder)
             folder = folder.rpartition("/")[0]
 
+    @override
     def delete_obj(self, file_path: str) -> None:
         self.__resolve(file_path).unlink(missing_ok=True)
 
+    @override
     def copy_path(self, src: str, dst: str) -> None:
         src_path = self.__named(src)
         if src_path is None or not src_path.exists():
@@ -393,6 +405,7 @@ class FilesystemManager(StorageManager):
         else:
             self.copy_obj(src.strip("/"), dst.strip("/"))
 
+    @override
     def move_path(self, src: str, dst: str) -> None:
         src_path = self.__named(src)
         if src_path is None or not src_path.exists():
@@ -410,6 +423,7 @@ class FilesystemManager(StorageManager):
             dst_path.parent.mkdir(parents=True, exist_ok=True)
             src_path.rename(dst_path)
 
+    @override
     def delete_path(self, path: str) -> None:
         named = self.__named(path)
         if named is None:
@@ -420,6 +434,7 @@ class FilesystemManager(StorageManager):
         else:
             named.unlink(missing_ok=True)
 
+    @override
     def sanitize_obj_names(self, path: str) -> Dict[str, str]:
         """Removes commas from the names of all files and folders under the specified
         input folder path.

@@ -19,11 +19,20 @@ import time
 from collections import Counter
 from dataclasses import fields, replace
 from pathlib import Path
+from typing import Any, Callable
 
 from . import classifier, environment, escalation, metrics, report, topologies
 from .broker import BrokerClient
 from .chris_api import ChrisApi, ChrisApiError
-from .config import PluginPins, Tier, load_pins, load_tier, step_for, tier_fingerprint
+from .config import (
+    Baseline,
+    PluginPins,
+    Tier,
+    load_pins,
+    load_tier,
+    step_for,
+    tier_fingerprint,
+)
 from .docker_client import DockerClient, service_name
 from .pg_stats import (
     SERVER_START_KEY,
@@ -40,8 +49,10 @@ from .metrics import MetricSink
 from .models import (
     BreakingPoint,
     Classification,
+    FeedRef,
     LevelResult,
     PluginRole,
+    RequestRecord,
     SamplerSummary,
     ScenarioParams,
     ScenarioResult,
@@ -190,7 +201,7 @@ class BenchmarkRunner:
 
         self.plugin_ids = {role: p["id"] for role, p in self.plugins.items()}
 
-    def _record_request(self, record) -> None:
+    def _record_request(self, record: RequestRecord) -> None:
         self._sink.record_request(record)
 
     # -- escalation glue -------------------------------------------------------------
@@ -430,7 +441,9 @@ class BenchmarkRunner:
             {"criteria": list(level.criteria), "recovery": summary},
         )
 
-    def _cleanup_and_quiesce(self, feeds, before_counts: dict, notes: list) -> None:
+    def _cleanup_and_quiesce(
+        self, feeds: list[FeedRef], before_counts: dict, notes: list
+    ) -> None:
         """Delete the scenario's feeds and wait for CUBE to settle back to the
         pre-scenario baseline. Feed deletion is asynchronous, so returning as soon as
         the DELETEs are accepted would let deletion churn bleed into the next level's
@@ -510,7 +523,9 @@ class BenchmarkRunner:
             "files": self.api.file_count(),
         }
 
-    def _db_deltas(self, before: dict, feeds, files_expected: int) -> dict:
+    def _db_deltas(
+        self, before: dict, feeds: list[FeedRef], files_expected: int
+    ) -> dict:
         """Feed/instance/file count deltas plus the absolute totals after the scenario
         (read before cleanup deletes the feeds), and the files the scenario's feeds
         should have registered (``files_expected``, see ``apply_file_count``). The
@@ -713,7 +728,7 @@ def conflicting_jobs(lines: list[bytes]) -> Counter:
     they are for: ``plugin``, ``copy``, ``upload`` or ``delete``, and ``unknown`` for a
     line that names none.
     """
-    kinds = Counter()
+    kinds: Counter[str] = Counter()
 
     for line in lines:
         match = _CONFLICT_CONTAINER.search(line)
@@ -799,7 +814,7 @@ def effective_poll_cadence(base: float, feeds: int) -> float:
 
 
 def make_scenario_params(
-    baseline,
+    baseline: Baseline,
     poll_interval: float,
     topology: str,
     axis: str,
@@ -841,7 +856,7 @@ def _level_row(level: LevelResult) -> dict:
     }
     peak_job_cpu = None  # one aggregate over job containers
     peak_queue: dict[str, int] = {}
-    final = Counter()
+    final: Counter[str] = Counter()
 
     for r in reps:
         for svc, m in r.resources.items():
@@ -869,7 +884,7 @@ def _level_row(level: LevelResult) -> dict:
     cancels = [r.cancels or metrics.cancel_evidence(r.timelines) for r in reps]
     # a count over fewer repeats than the row shows would read as fewer conflicts
     conflicts = [(r.logs or {}).get("pfcon_conflicts") for r in reps]
-    by_job = Counter()
+    by_job: Counter[str] = Counter()
     for r in reps:
         by_job.update((r.logs or {}).get("pfcon_conflicts_by_job") or {})
     # the worker log volumes of the repeat that logged the most, whose total they add up
@@ -882,9 +897,10 @@ def _level_row(level: LevelResult) -> dict:
     unread = sorted(
         {s for r in reps for s in (r.logs or {}).get("worker_logs_unread", ())}
     )
-    status_fresh = [
+    status_fresh: list[int | None] = [
         ((r.queues or {}).get("status") or {}).get("depth_peak_fresh") for r in reps
     ]
+    fresh = [n for n in status_fresh if n is not None]
 
     return {
         "topology": level.topology,
@@ -917,7 +933,7 @@ def _level_row(level: LevelResult) -> dict:
         # (None unless every repeat sampled the status queue, and read the wait of its
         # oldest message whenever it held any)
         "status_queue_peak_fresh": (
-            max(status_fresh) if status_fresh and None not in status_fresh else None
+            max(fresh) if fresh and len(fresh) == len(status_fresh) else None
         ),
         # the evidence of lost updates and duplicate submissions, added up over the
         # repeats (None unless pfcon's log was read in every one); the log volumes are
@@ -947,7 +963,7 @@ def _larger(a, b):
     return b if a is None else a if b is None else max(a, b)
 
 
-def _sampler_rollup(reps) -> dict:
+def _sampler_rollup(reps: list[ScenarioResult]) -> dict:
     """The repeats' sampler summaries rolled up as each field says (the counts added up, the
     longest tick the longest of them); ``{}`` when none has one.
     """
@@ -956,14 +972,18 @@ def _sampler_rollup(reps) -> dict:
     if not summaries:
         return {}
 
-    rollups = {"sum": sum, "max": max, "first": lambda values: values[0]}
+    rollups: dict[str, Callable[[list], Any]] = {
+        "sum": sum,
+        "max": max,
+        "first": lambda values: values[0],
+    }
     return {
         f.name: rollups[f.metadata["rollup"]]([getattr(s, f.name) for s in summaries])
         for f in fields(SamplerSummary)
     }
 
 
-def _db_counters_rollup(reps) -> dict:
+def _db_counters_rollup(reps: list[ScenarioResult]) -> dict:
     """Per window (workload, cleanup), each counter's largest delta across the level's
     repeats, like the other peaks (``pg_stats.max_deltas``).
     """
@@ -979,7 +999,7 @@ def _db_counters_rollup(reps) -> dict:
     return out
 
 
-def _waits_rollup(reps) -> dict:
+def _waits_rollup(reps: list[ScenarioResult]) -> dict:
     """Per window (workload, cleanup), the wait events of the level's repeats as one
     (``pg_waits.merge_rollups``): the backend-samples added up, the peaks the largest.
     """
@@ -1250,7 +1270,7 @@ def _override_baseline(
     """Apply CLI baseline overrides (the file-size sanity check, the long-active-job
     workload class, and the baseline file count) without editing matrix.yml.
     """
-    changes = {}
+    changes: dict[str, Any] = {}
 
     if file_size is not None:
         changes["file_size"] = file_size

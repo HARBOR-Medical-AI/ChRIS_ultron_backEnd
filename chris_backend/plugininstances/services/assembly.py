@@ -38,6 +38,7 @@ from typing import (
 )
 
 from celery.exceptions import SoftTimeLimitExceeded
+from django.contrib.auth.models import User
 from django.db.models import BooleanField, ExpressionWrapper
 
 from core.models import (
@@ -105,7 +106,9 @@ class LinkTargets:
     (``check_input``). Whether a path is there (``exists``) is found once too.
     """
 
-    def __init__(self, storage: StorageManager, output: str, owner, fail: Fail):
+    def __init__(
+        self, storage: StorageManager, output: str, owner: User, fail: Fail
+    ) -> None:
         self._storage = storage
         self._output = output
         self._owner = owner

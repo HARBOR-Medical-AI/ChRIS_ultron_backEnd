@@ -1,3 +1,5 @@
+from typing import override
+
 from rest_framework import permissions
 
 
@@ -6,6 +8,7 @@ class IsUserOrChrisOrReadOnly(permissions.BasePermission):
     'chris' to modify/edit it. Read only is allowed to other users.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
         # Read permissions are allowed to any request,
         # so we'll always allow GET, HEAD or OPTIONS requests.
@@ -22,6 +25,7 @@ class IsAdminOrReadOnly(permissions.BasePermission):
     to normal users.
     """
 
+    @override
     def has_permission(self, request, view):
         # Read permissions are allowed to normal users.
         if request.method in permissions.SAFE_METHODS:

@@ -4,11 +4,13 @@ import json
 from unittest import mock
 from unittest.mock import ANY
 
-from django.test import TestCase, tag
+from django.test import TestCase, override_settings, tag
 from django import forms
 from django.utils import timezone
 from django.conf import settings
 from django.urls import reverse
+from django.contrib.admin import site as admin_site
+from django.contrib.admin.utils import flatten_fieldsets
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
 from rest_framework import status
@@ -197,47 +199,42 @@ class ComputeResourceAdminTests(TestCase):
         # re-enable logging
         logging.disable(logging.NOTSET)
 
-    def test_add_view(self):
-        """Test whether overriden add_view view only shows the proper fields in
-        the add compute resource page and in editable mode.
-        """
+    def test_the_add_page_shows_the_editable_fields(self):
         compute_resource_admin = pl_admin.ComputeResourceAdmin(
             pl_admin.ComputeResource, pl_admin.admin.site
         )
-        request_mock = mock.Mock()
-        with mock.patch.object(
-            pl_admin.admin.ModelAdmin, "add_view", return_value=None
-        ) as add_view_mock:
-            compute_resource_admin.add_view(request_mock)
-            self.assertIn("name", compute_resource_admin.fields)
-            self.assertIn("description", compute_resource_admin.fields)
-            self.assertNotIn("creation_date", compute_resource_admin.fields)
-            self.assertNotIn("modification_date", compute_resource_admin.fields)
-            add_view_mock.assert_called_with(
-                compute_resource_admin, request_mock, "", None
-            )
+        fields = compute_resource_admin.get_fields(mock.Mock())
 
-    def test_change_view(self):
-        """Test whether overriden change_view view shows all compute resource fields and
-        the proper read-only and editable fields.
-        """
+        self.assertIn("name", fields)
+        self.assertIn("description", fields)
+        self.assertNotIn("creation_date", fields)
+        self.assertNotIn("modification_date", fields)
+
+    def test_the_change_page_shows_every_field_and_the_dates_read_only(self):
         compute_resource_admin = pl_admin.ComputeResourceAdmin(
             pl_admin.ComputeResource, pl_admin.admin.site
         )
-        request_mock = mock.Mock()
-        with mock.patch.object(
-            pl_admin.admin.ModelAdmin, "change_view", return_value=None
-        ) as change_view_mock:
-            compute_resource_admin.change_view(request_mock, 1)
-            self.assertIn("name", compute_resource_admin.fields)
-            self.assertIn("description", compute_resource_admin.fields)
-            self.assertIn("creation_date", compute_resource_admin.fields)
-            self.assertIn("modification_date", compute_resource_admin.fields)
-            self.assertIn("creation_date", compute_resource_admin.readonly_fields)
-            self.assertIn("modification_date", compute_resource_admin.readonly_fields)
-            change_view_mock.assert_called_with(
-                compute_resource_admin, request_mock, 1, "", None
-            )
+        request, compute_resource = mock.Mock(), mock.Mock()
+        fields = compute_resource_admin.get_fields(request, compute_resource)
+        read_only = compute_resource_admin.get_readonly_fields(
+            request, compute_resource
+        )
+
+        self.assertIn("name", fields)
+        self.assertIn("description", fields)
+        self.assertIn("creation_date", fields)
+        self.assertIn("modification_date", fields)
+        self.assertIn("creation_date", read_only)
+        self.assertIn("modification_date", read_only)
+
+    def test_a_change_page_leaves_the_add_page_as_it_was(self):
+        compute_resource_admin = pl_admin.ComputeResourceAdmin(
+            pl_admin.ComputeResource, pl_admin.admin.site
+        )
+        request = mock.Mock()
+        compute_resource_admin.get_fields(request, mock.Mock())
+
+        self.assertNotIn("creation_date", compute_resource_admin.get_fields(request))
 
     def test_save_model(self):
         """Test whether overriden save_model method creates a new compute resource from the
@@ -479,33 +476,23 @@ class PluginAdminTests(TestCase):
         # re-enable logging
         logging.disable(logging.NOTSET)
 
-    def test_add_view(self):
-        """Test whether overriden add_view view only shows the required fields in the add
-        plugin page and in editable mode.
-        """
+    def test_the_add_page_shows_the_fields_that_identify_a_plugin(self):
         plugin_admin = pl_admin.PluginAdmin(pl_admin.Plugin, pl_admin.admin.site)
-        request_mock = mock.Mock()
-        with mock.patch.object(
-            pl_admin.admin.ModelAdmin, "add_view", return_value=None
-        ) as add_view_mock:
-            plugin_admin.add_view(request_mock)
-            self.assertEqual(len(plugin_admin.fieldsets), 3)
-            self.assertEqual(len(plugin_admin.readonly_fields), 0)
-            add_view_mock.assert_called_with(plugin_admin, request_mock, "", None)
+        request = mock.Mock()
 
-    def test_change_view(self):
-        """Test whether overriden change_view view shows all plugin fields in readonly
-        mode except the 'compute_resources' field that is shown in editable mode.
-        """
+        self.assertEqual(len(plugin_admin.get_fieldsets(request)), 3)
+        self.assertEqual(plugin_admin.get_readonly_fields(request), ())
+
+    def test_the_change_page_shows_every_field_read_only_but_the_compute_resources(
+        self,
+    ):
         plugin_admin = pl_admin.PluginAdmin(pl_admin.Plugin, pl_admin.admin.site)
-        request_mock = mock.Mock()
-        with mock.patch.object(
-            pl_admin.admin.ModelAdmin, "change_view", return_value=None
-        ) as change_view_mock:
-            plugin_admin.change_view(request_mock, 1)
-            self.assertNotIn("compute_resources", plugin_admin.readonly_fields)
-            self.assertEqual(len(plugin_admin.fieldsets), 2)
-            change_view_mock.assert_called_with(plugin_admin, request_mock, 1, "", None)
+        request, plugin = mock.Mock(), mock.Mock()
+        read_only = plugin_admin.get_readonly_fields(request, plugin)
+
+        self.assertNotIn("compute_resources", read_only)
+        self.assertIn("get_registered_compute_resources", read_only)
+        self.assertEqual(len(plugin_admin.get_fieldsets(request, plugin)), 2)
 
     def test_delete_model(self):
         """Test whether overriden delete_model method deletes the associated meta if this
@@ -1424,3 +1411,79 @@ class PluginAdminDetailViewTests(PluginAdminFormTests):
         self.client.login(username=self.username, password=self.password)
         response = self.client.delete(self.read_update_delete_url)
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+
+# The pages link static files, whose manifest only collectstatic writes.
+@override_settings(
+    STORAGES={
+        **settings.STORAGES,
+        "staticfiles": {
+            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"
+        },
+    }
+)
+class AdminPagesTests(TestCase):
+    """Render the admin pages of compute resources and plugins."""
+
+    def setUp(self):
+        self.client.force_login(User.objects.get(username="chris"))
+        (self.compute_resource, _) = ComputeResource.objects.get_or_create(
+            name="host", compute_url=COMPUTE_RESOURCE_URL
+        )
+        (meta, _) = PluginMeta.objects.get_or_create(name="pacspull", type="fs")
+        (self.plugin, _) = Plugin.objects.get_or_create(meta=meta, version="0.1")
+        self.plugin.compute_resources.set([self.compute_resource])
+
+    def page_fields(self, url):
+        """Return the fields an admin page shows, and those of them read-only."""
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        adminform = response.context["adminform"]
+        shown = set(flatten_fieldsets(adminform.fieldsets))
+        return shown, shown & set(adminform.readonly_fields)
+
+    def test_the_compute_resource_pages(self):
+        shown, read_only = self.page_fields(
+            reverse("admin:plugins_computeresource_add")
+        )
+        self.assertIn("compute_password", shown)
+        self.assertNotIn("creation_date", shown)
+
+        shown, read_only = self.page_fields(
+            reverse(
+                "admin:plugins_computeresource_change", args=[self.compute_resource.id]
+            )
+        )
+        self.assertIn("name", shown - read_only)
+        self.assertIn("creation_date", read_only)
+
+    def test_a_change_page_leaves_what_the_add_pages_show_alone(self):
+        """Test that the change pages leave the add fields of the registered admins."""
+        self.page_fields(reverse("admin:plugins_plugin_change", args=[self.plugin.id]))
+        self.page_fields(
+            reverse(
+                "admin:plugins_computeresource_change", args=[self.compute_resource.id]
+            )
+        )
+        plugin_admin = admin_site.get_model_admin(Plugin)
+        compute_resource_admin = admin_site.get_model_admin(ComputeResource)
+        request = mock.Mock()
+
+        self.assertEqual(plugin_admin.get_readonly_fields(request), ())
+        self.assertEqual(len(plugin_admin.get_fieldsets(request)), 3)
+        self.assertEqual(
+            compute_resource_admin.get_fields(request),
+            pl_admin.ComputeResourceAdmin.ADD_FIELDS,
+        )
+
+    def test_the_plugin_pages(self):
+        shown, read_only = self.page_fields(reverse("admin:plugins_plugin_add"))
+        self.assertLessEqual({"compute_resources", "name", "version", "url"}, shown)
+        self.assertEqual(read_only, set())
+
+        shown, read_only = self.page_fields(
+            reverse("admin:plugins_plugin_change", args=[self.plugin.id])
+        )
+        self.assertIn("compute_resources", shown - read_only)
+        self.assertIn("version", read_only)
+        self.assertIn("get_registered_compute_resources", read_only)

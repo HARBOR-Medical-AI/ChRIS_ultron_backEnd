@@ -1,3 +1,4 @@
+import itertools
 import logging
 from unittest import mock
 
@@ -126,6 +127,48 @@ class PipelineModelTests(ModelTests):
         self.assertEqual(
             tree[root_id], {"piping": self.pips[0], "child_ids": [self.pips[1].id]}
         )
+
+    def test_get_pipings_tree_takes_the_rows_in_any_order(self):
+        """Test that get_pipings_tree builds the same tree whatever the rows' order."""
+        pipeline = Pipeline.objects.get(name=self.pipeline_name)
+        pip3 = PluginPiping.objects.create(
+            title="pip3",
+            plugin=self.pips[0].plugin,
+            pipeline=pipeline,
+            previous=self.pips[1],
+        )
+        root, child = self.pips[0].id, self.pips[1].id
+        rows = list(pipeline.plugin_pipings.all())
+
+        for order in itertools.permutations(rows):
+            with mock.patch.object(
+                type(pipeline.plugin_pipings), "all", return_value=list(order)
+            ):
+                result = pipeline.get_pipings_tree()
+
+            children = {i: node["child_ids"] for i, node in result["tree"].items()}
+            self.assertEqual(result["root_id"], root)
+            self.assertEqual(children, {root: [child], child: [pip3.id], pip3.id: []})
+
+    def test_get_pipings_tree_refuses_a_second_root(self):
+        """Test that get_pipings_tree raises ValueError for a second root piping.
+
+        It does so whatever the order of the rows.
+        """
+        pipeline = Pipeline.objects.get(name=self.pipeline_name)
+        PluginPiping.objects.create(
+            title="pip3", plugin=self.pips[0].plugin, pipeline=pipeline
+        )
+        rows = list(pipeline.plugin_pipings.all())
+
+        for order in itertools.permutations(rows):
+            with (
+                mock.patch.object(
+                    type(pipeline.plugin_pipings), "all", return_value=list(order)
+                ),
+                self.assertRaisesRegex(ValueError, "2 root pipings"),
+            ):
+                pipeline.get_pipings_tree()
 
     def test_check_parameter_defaults(self):
         """Test whether custom check_parameter_defaults method raises an exception if

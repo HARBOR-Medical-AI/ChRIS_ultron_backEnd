@@ -16,6 +16,7 @@ suite tries to tear down.
 
 import secrets
 import sys
+from typing import override
 
 from celery.signals import before_task_publish
 from django.conf import settings
@@ -45,6 +46,7 @@ def run_cache_settings(caches, run_id):
 
 
 class TerminateConnectionsTestRunner(DiscoverRunner):
+    @override
     def setup_test_environment(self, **kwargs):
         if self.parallel > 1:
             raise ImproperlyConfigured(
@@ -70,6 +72,7 @@ class TerminateConnectionsTestRunner(DiscoverRunner):
         self.stray_publishes = []
         before_task_publish.connect(self._check_queue, weak=False)
 
+    @override
     def teardown_test_environment(self, **kwargs):
         before_task_publish.disconnect(self._check_queue)
         celery_app.amqp.queues.select(self._consumed)
@@ -81,6 +84,7 @@ class TerminateConnectionsTestRunner(DiscoverRunner):
         if routing_key != TEST_QUEUE:
             self.stray_publishes.append(f"{sender} to {routing_key!r}")
 
+    @override
     def suite_result(self, suite, result, **kwargs):
         failures = super().suite_result(suite, result, **kwargs)
 
@@ -93,6 +97,7 @@ class TerminateConnectionsTestRunner(DiscoverRunner):
             )
         return failures + len(self.stray_publishes)
 
+    @override
     def teardown_databases(self, old_config, **kwargs):
         # Terminate all other connections to the test database before dropping it
         # so that Celery worker connections don't block the DROP DATABASE command.

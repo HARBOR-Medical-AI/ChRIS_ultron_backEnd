@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 import logging
 import os
 import time
+from typing import override
 
 from django.db import transaction
 from django.db.utils import IntegrityError
@@ -8,7 +11,7 @@ from django.contrib.auth.models import Group
 from django.conf import settings
 from rest_framework import serializers
 
-from core.models import ChrisFolder
+from core.models import ChrisFolder, stored_name
 from core.storage import connect_storage
 from core.serializers import ChrisFileSerializer, validate_plain_path
 from .models import PACS, PACSQuery, PACSRetrieve, PACSSeries, PACSFile
@@ -21,8 +24,10 @@ logger = logging.getLogger(__name__)
 class PACSSerializer(serializers.HyperlinkedModelSerializer):
     active = serializers.BooleanField(required=False, default=True)
     folder_path = serializers.ReadOnlyField(source="folder.path")
-    folder = serializers.HyperlinkedRelatedField(
-        view_name="chrisfolder-detail", read_only=True
+    folder: serializers.HyperlinkedRelatedField[ChrisFolder] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="chrisfolder-detail", read_only=True
+        )
     )
     query_list = serializers.HyperlinkedIdentityField(view_name="pacsquery-list")
     series_list = serializers.HyperlinkedIdentityField(
@@ -77,6 +82,7 @@ class PACSQuerySerializer(serializers.HyperlinkedModelSerializer):
         if self.instance is not None:  # on update
             self.fields["query"].read_only = True  # set to read-only before validation
 
+    @override
     def create(self, validated_data):
         """Overriden to rise a serializer error when attempting to create a PACSQuery
         object that results in a DB conflict.
@@ -93,6 +99,7 @@ class PACSQuerySerializer(serializers.HyperlinkedModelSerializer):
             )
             raise serializers.ValidationError([error_msg])
 
+    @override
     def update(self, instance, validated_data):
         """Overriden to rise a serializer error when attempting to update a PACSQuery
         object that results in a DB conflict.
@@ -119,6 +126,7 @@ class PACSQuerySerializer(serializers.HyperlinkedModelSerializer):
             raise serializers.ValidationError([msg])
         return execute
 
+    @override
     def validate(self, data):
         """Overriden to validate that required fields are in data when creating a new query."""
         if not self.instance:  # on create
@@ -144,8 +152,10 @@ class PACSRetrieveSerializer(serializers.HyperlinkedModelSerializer):
     owner_username = serializers.ReadOnlyField(source="owner.username")
     result = serializers.ReadOnlyField()
     status = serializers.ReadOnlyField()
-    pacs_query = serializers.HyperlinkedRelatedField(
-        view_name="pacsquery-detail", read_only=True
+    pacs_query: serializers.HyperlinkedRelatedField[PACSQuery] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pacsquery-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -171,8 +181,10 @@ class PACSSeriesSerializer(serializers.HyperlinkedModelSerializer):
     ndicom = serializers.IntegerField(write_only=True)
     pacs_name = serializers.CharField(max_length=20, write_only=True)
     pacs_identifier = serializers.ReadOnlyField(source="pacs.identifier")
-    folder = serializers.HyperlinkedRelatedField(
-        view_name="chrisfolder-detail", read_only=True
+    folder: serializers.HyperlinkedRelatedField[ChrisFolder] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="chrisfolder-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -211,6 +223,7 @@ class PACSSeriesSerializer(serializers.HyperlinkedModelSerializer):
             "deletion_error",
         )
 
+    @override
     def create(self, validated_data):
         """Overriden to create a PACS object and its folder if they don't already exist.
         Also to register pacs files and their parent folder in bulk.
@@ -278,9 +291,16 @@ class PACSSeriesSerializer(serializers.HyperlinkedModelSerializer):
                 created = PACSFile.objects.bulk_create(files)
 
                 # grant the group permission from the highest folder ancestor without it
+                # core/apps.py grants it on SERVICES/PACS, so the walk goes no higher
                 current = series_folder
-                while not current.parent.has_group_permission(pacs_grp):
-                    current = current.parent
+                while (parent := current.parent) is not None and not (
+                    parent.has_group_permission(pacs_grp)
+                ):
+                    current = parent
+                if parent is None:
+                    raise ValueError(
+                        f"No folder above '{series_folder.path}' grants pacs_users access."
+                    )
                 current.grant_group_permission(pacs_grp, "r")
 
                 # PACSSeries must exist in the DB before the indexing tasks run so
@@ -296,13 +316,14 @@ class PACSSeriesSerializer(serializers.HyperlinkedModelSerializer):
                 created_ids = [
                     pf.pk
                     for pf in created
-                    if pf.pk is not None and pf.fname.name.endswith(".dcm")
+                    if pf.pk is not None and stored_name(pf.fname).endswith(".dcm")
                 ]
-                transaction.on_commit(
-                    lambda ids=created_ids: [
-                        index_pacs_instance.delay(pk) for pk in ids
-                    ]
-                )
+
+                def index_created() -> None:
+                    for pk in created_ids:
+                        index_pacs_instance.delay(pk)
+
+                transaction.on_commit(index_created)
                 return result
             else:
                 error_msg = (
@@ -383,6 +404,7 @@ class PACSSeriesSerializer(serializers.HyperlinkedModelSerializer):
             )
         return ndicom
 
+    @override
     def validate(self, data):
         """Overriden to validate whether the provided path starts with
         'SERVICES/PACS/<pacs_name>' and whether all expected DICOM files are already

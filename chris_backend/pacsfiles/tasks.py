@@ -1,5 +1,5 @@
 import logging
-from typing import Optional
+from typing import Any, Optional
 
 from django.contrib.auth.models import User
 
@@ -44,7 +44,7 @@ def send_pacs_query(pacs_query_id):
         pacs_query.send()
 
 
-@shared_task
+@shared_task  # type: ignore[untyped-decorator]  # celery has no types
 def register_pacs_series(
     PatientID: str,
     StudyDate: str,
@@ -62,7 +62,7 @@ def register_pacs_series(
     ProtocolName: Optional[str] = None,
     StudyDescription: Optional[str] = None,
     SeriesDescription: Optional[str] = None,
-):
+) -> None:
     """Register a DICOM series (directory of DICOM files) to the database.
 
     Pre-condition: DICOM files *must* exist in storage before running this task.
@@ -91,6 +91,6 @@ def register_pacs_series(
     serializer.save(owner=owner)
 
 
-def _filter_some_values(x: dict[str, any]) -> dict[str, any]:
+def _filter_some_values(x: dict[str, Any]) -> dict[str, Any]:
     """Remove entries where the value is ``None``.`"""
     return {k: v for k, v in x.items() if v is not None}

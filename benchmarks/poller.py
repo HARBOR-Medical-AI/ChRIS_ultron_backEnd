@@ -188,10 +188,9 @@ def _record(
     return progressed
 
 
-def _overall_makespan(timelines: list[StatusTimeline]):
+def _overall_makespan(timelines: list[StatusTimeline]) -> Optional[float]:
     starts = [min(tl.first_seen.values()) for tl in timelines if tl.first_seen]
-    ends = [terminal_ts(tl) for tl in timelines]
-    ends = [e for e in ends if e is not None]
+    ends = [e for e in (terminal_ts(tl) for tl in timelines) if e is not None]
 
     if not starts or not ends:
         return None

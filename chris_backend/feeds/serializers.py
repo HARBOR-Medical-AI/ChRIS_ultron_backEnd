@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, override
+
 from django.contrib.auth.models import User, Group
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.utils import IntegrityError
@@ -15,9 +19,14 @@ from .models import (
     FeedUserPermission,
 )
 
+if TYPE_CHECKING:
+    from core.models import ChrisFolder
+
 
 class NoteSerializer(serializers.HyperlinkedModelSerializer):
-    feed = serializers.HyperlinkedRelatedField(view_name="feed-detail", read_only=True)
+    feed: serializers.HyperlinkedRelatedField[Feed] = (
+        serializers.HyperlinkedRelatedField(view_name="feed-detail", read_only=True)
+    )
 
     class Meta:
         model = Note
@@ -37,13 +46,18 @@ class TagSerializer(serializers.HyperlinkedModelSerializer):
 class TaggingSerializer(serializers.HyperlinkedModelSerializer):
     tag_id = serializers.ReadOnlyField(source="tag.id")
     feed_id = serializers.ReadOnlyField(source="feed.id")
-    feed = serializers.HyperlinkedRelatedField(view_name="feed-detail", read_only=True)
-    tag = serializers.HyperlinkedRelatedField(view_name="tag-detail", read_only=True)
+    feed: serializers.HyperlinkedRelatedField[Feed] = (
+        serializers.HyperlinkedRelatedField(view_name="feed-detail", read_only=True)
+    )
+    tag: serializers.HyperlinkedRelatedField[Tag] = serializers.HyperlinkedRelatedField(
+        view_name="tag-detail", read_only=True
+    )
 
     class Meta:
         model = Tagging
         fields = ("url", "id", "tag_id", "feed_id", "tag", "feed")
 
+    @override
     def create(self, validated_data):
         """Overriden to handle the error when trying to create an already existing tagging."""
         try:
@@ -117,10 +131,14 @@ class FeedSerializer(serializers.HyperlinkedModelSerializer):
     finished_jobs = serializers.SerializerMethodField()
     errored_jobs = serializers.SerializerMethodField()
     cancelled_jobs = serializers.SerializerMethodField()
-    folder = serializers.HyperlinkedRelatedField(
-        view_name="chrisfolder-detail", read_only=True
+    folder: serializers.HyperlinkedRelatedField[ChrisFolder] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="chrisfolder-detail", read_only=True
+        )
     )
-    note = serializers.HyperlinkedRelatedField(view_name="note-detail", read_only=True)
+    note: serializers.HyperlinkedRelatedField[Note] = (
+        serializers.HyperlinkedRelatedField(view_name="note-detail", read_only=True)
+    )
     group_permissions = serializers.HyperlinkedIdentityField(
         view_name="feedgrouppermission-list"
     )
@@ -133,7 +151,9 @@ class FeedSerializer(serializers.HyperlinkedModelSerializer):
     plugin_instances = serializers.HyperlinkedIdentityField(
         view_name="feed-plugininstance-list"
     )
-    owner = serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
+    owner: serializers.HyperlinkedRelatedField[User] = (
+        serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
+    )
 
     class Meta:
         model = Feed
@@ -176,6 +196,7 @@ class FeedSerializer(serializers.HyperlinkedModelSerializer):
             "deletion_error",
         )
 
+    @override
     def update(self, instance, validated_data):
         """Overriden to grant or remove public access to the feed's folder and all its
         descendant folders, link files and files depending on the new public status of
@@ -208,53 +229,53 @@ class FeedSerializer(serializers.HyperlinkedModelSerializer):
                 )
         return public
 
-    def get_created_jobs(self, obj) -> int:
+    def get_created_jobs(self, obj: Feed) -> int:
         """Overriden to get the number of plugin instances in 'created' status."""
         if "created" not in [status[0] for status in STATUS_CHOICES]:
             raise KeyError("Undefined plugin instance execution status: 'created'.")
         return obj.created_jobs if hasattr(obj, "created_jobs") else 0
 
-    def get_waiting_jobs(self, obj) -> int:
+    def get_waiting_jobs(self, obj: Feed) -> int:
         """Overriden to get the number of plugin instances in 'waiting' status."""
         if "waiting" not in [status[0] for status in STATUS_CHOICES]:
             msg = "Undefined plugin instance execution status: 'waiting'."
             raise KeyError(msg)
         return obj.waiting_jobs if hasattr(obj, "waiting_jobs") else 0
 
-    def get_copying_jobs(self, obj) -> int:
+    def get_copying_jobs(self, obj: Feed) -> int:
         """Overriden to get the number of plugin instances in 'copying' status."""
         if "copying" not in [status[0] for status in STATUS_CHOICES]:
             msg = "Undefined plugin instance execution status: 'copying'."
             raise KeyError(msg)
         return obj.copying_jobs if hasattr(obj, "copying_jobs") else 0
 
-    def get_scheduled_jobs(self, obj) -> int:
+    def get_scheduled_jobs(self, obj: Feed) -> int:
         """Overriden to get the number of plugin instances in 'scheduled' status."""
         if "scheduled" not in [status[0] for status in STATUS_CHOICES]:
             raise KeyError("Undefined plugin instance execution status: 'scheduled'.")
         return obj.scheduled_jobs if hasattr(obj, "scheduled_jobs") else 0
 
-    def get_started_jobs(self, obj) -> int:
+    def get_started_jobs(self, obj: Feed) -> int:
         """Overriden to get the number of plugin instances in 'started' status."""
         if "started" not in [status[0] for status in STATUS_CHOICES]:
             raise KeyError("Undefined plugin instance execution status: 'started'.")
         return obj.started_jobs if hasattr(obj, "started_jobs") else 0
 
-    def get_uploading_jobs(self, obj) -> int:
+    def get_uploading_jobs(self, obj: Feed) -> int:
         """Overriden to get the number of plugin instances in 'uploading' status."""
         if "uploading" not in [status[0] for status in STATUS_CHOICES]:
             msg = "Undefined plugin instance execution status: 'uploading'."
             raise KeyError(msg)
         return obj.uploading_jobs if hasattr(obj, "uploading_jobs") else 0
 
-    def get_registering_jobs(self, obj) -> int:
+    def get_registering_jobs(self, obj: Feed) -> int:
         """Overriden to get the number of plugin instances in 'registeringFiles' status."""
         if "registeringFiles" not in [status[0] for status in STATUS_CHOICES]:
             msg = "Undefined plugin instance execution status: 'registeringFiles'."
             raise KeyError(msg)
         return obj.registering_jobs if hasattr(obj, "registering_jobs") else 0
 
-    def get_finished_jobs(self, obj) -> int:
+    def get_finished_jobs(self, obj: Feed) -> int:
         """Overriden to get the number of plugin instances in 'finishedSuccessfully' status."""
         if "finishedSuccessfully" not in [status[0] for status in STATUS_CHOICES]:
             raise KeyError(
@@ -262,7 +283,7 @@ class FeedSerializer(serializers.HyperlinkedModelSerializer):
             )
         return obj.finished_jobs if hasattr(obj, "finished_jobs") else 0
 
-    def get_errored_jobs(self, obj) -> int:
+    def get_errored_jobs(self, obj: Feed) -> int:
         """Overriden to get the number of plugin instances in 'finishedWithError' status."""
         if "finishedWithError" not in [status[0] for status in STATUS_CHOICES]:
             raise KeyError(
@@ -270,7 +291,7 @@ class FeedSerializer(serializers.HyperlinkedModelSerializer):
             )
         return obj.errored_jobs if hasattr(obj, "errored_jobs") else 0
 
-    def get_cancelled_jobs(self, obj) -> int:
+    def get_cancelled_jobs(self, obj: Feed) -> int:
         """Overriden to get the number of plugin instances in 'cancelled' status."""
         if "cancelled" not in [status[0] for status in STATUS_CHOICES]:
             raise KeyError("Undefined plugin instance execution status: 'cancelled'.")
@@ -283,9 +304,11 @@ class FeedGroupPermissionSerializer(serializers.HyperlinkedModelSerializer):
     feed_name = serializers.ReadOnlyField(source="feed.name")
     group_id = serializers.ReadOnlyField(source="group.id")
     group_name = serializers.ReadOnlyField(source="group.name")
-    feed = serializers.HyperlinkedRelatedField(view_name="feed-detail", read_only=True)
-    group = serializers.HyperlinkedRelatedField(
-        view_name="group-detail", read_only=True
+    feed: serializers.HyperlinkedRelatedField[Feed] = (
+        serializers.HyperlinkedRelatedField(view_name="feed-detail", read_only=True)
+    )
+    group: serializers.HyperlinkedRelatedField[Group] = (
+        serializers.HyperlinkedRelatedField(view_name="group-detail", read_only=True)
     )
 
     class Meta:
@@ -302,6 +325,7 @@ class FeedGroupPermissionSerializer(serializers.HyperlinkedModelSerializer):
             "grp_name",
         )
 
+    @override
     def create(self, validated_data):
         """Overriden to handle the error when trying to grant access permission to a group
         that already has the permission granted. Also a link file in the SHARED folder
@@ -345,8 +369,12 @@ class FeedUserPermissionSerializer(serializers.HyperlinkedModelSerializer):
     feed_name = serializers.ReadOnlyField(source="feed.name")
     user_id = serializers.ReadOnlyField(source="user.id")
     user_username = serializers.ReadOnlyField(source="user.username")
-    feed = serializers.HyperlinkedRelatedField(view_name="feed-detail", read_only=True)
-    user = serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
+    feed: serializers.HyperlinkedRelatedField[Feed] = (
+        serializers.HyperlinkedRelatedField(view_name="feed-detail", read_only=True)
+    )
+    user: serializers.HyperlinkedRelatedField[User] = (
+        serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
+    )
 
     class Meta:
         model = FeedUserPermission
@@ -362,6 +390,7 @@ class FeedUserPermissionSerializer(serializers.HyperlinkedModelSerializer):
             "username",
         )
 
+    @override
     def create(self, validated_data):
         """Overriden to handle the error when trying to grant access permission to a user
         that already has the permission granted. Also a link file in the SHARED folder
@@ -399,7 +428,9 @@ class FeedUserPermissionSerializer(serializers.HyperlinkedModelSerializer):
 
 class CommentSerializer(serializers.HyperlinkedModelSerializer):
     owner_username = serializers.ReadOnlyField(source="owner.username")
-    feed = serializers.HyperlinkedRelatedField(view_name="feed-detail", read_only=True)
+    feed: serializers.HyperlinkedRelatedField[Feed] = (
+        serializers.HyperlinkedRelatedField(view_name="feed-detail", read_only=True)
+    )
 
     class Meta:
         model = Comment

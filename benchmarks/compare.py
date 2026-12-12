@@ -25,7 +25,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from .models import RunData, describe_sampler
 from .report import csv_cell, markdown_table, record_digests
@@ -102,8 +102,8 @@ class LevelDelta:
 
 @dataclass(frozen=True)
 class AxisShift:
-    topology: str
-    axis: str
+    topology: Optional[str]
+    axis: Optional[str]
     baseline_level: Optional[int]  # None = no breaking point (clean to cap)
     candidate_level: Optional[int]
     direction: str  # "regressed" | "improved" | "unchanged"
@@ -221,7 +221,7 @@ def _current_names(env: dict) -> dict:
     }
 
 
-def _dig(env: dict, path: tuple) -> object:
+def _dig(env: dict, path: tuple) -> Any:
     cur: object = env
 
     for key in path:
@@ -376,15 +376,15 @@ def _workload_plugin_diffs(base: dict, cand: dict) -> list[FieldDiff]:
     return diffs + _block_diffs("workload_plugins", base_digests, cand_digests, WARNING)
 
 
-def _other_digests(a, b) -> bool:
+def _other_digests(a: object, b: object) -> bool:
     """Return ``True`` when both image references include SHA-256 digests and those digests
     differ; otherwise return ``False``.
     """
-    a, b = (
+    da, db = (
         ref.rpartition("@")[2] if isinstance(ref, str) and "@sha256:" in ref else None
         for ref in (a, b)
     )
-    return a is not None and b is not None and a != b
+    return da is not None and db is not None and da != db
 
 
 def _limits_diffs(base: dict, cand: dict) -> list[FieldDiff]:
@@ -466,7 +466,10 @@ def _postgres_diffs(base: dict, cand: dict) -> list[FieldDiff]:
 
 
 def classify_delta(
-    metric: str, baseline, candidate, policy: DeltaPolicy
+    metric: str,
+    baseline: Optional[float],
+    candidate: Optional[float],
+    policy: DeltaPolicy,
 ) -> MetricDelta:
     if baseline is None or candidate is None:
         # one-sided values must not masquerade as UNCHANGED (a CSV consumer filtering
@@ -489,7 +492,11 @@ def _index(levels: list[dict]) -> dict[tuple, dict]:
     return {(r.get("topology"), r.get("axis"), r.get("level")): r for r in levels}
 
 
-def _level_flag(base_verdict, cand_verdict, metrics: tuple[MetricDelta, ...]) -> str:
+def _level_flag(
+    base_verdict: Optional[str],
+    cand_verdict: Optional[str],
+    metrics: tuple[MetricDelta, ...],
+) -> str:
     if base_verdict is None or cand_verdict is None:
         return ONLY_ONE_RUN
 

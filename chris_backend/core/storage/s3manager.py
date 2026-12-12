@@ -13,9 +13,10 @@ import contextlib
 import logging
 import time
 from itertools import batched
-from typing import AnyStr, Callable, Iterator, List, Optional
+from typing import Any, AnyStr, Callable, Iterator, List, Optional, override
 
 import boto3
+from botocore.client import BaseClient
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
@@ -66,6 +67,7 @@ class S3Manager(ObjectStorageManager):
             else:
                 return self._client
 
+    @override
     def create_container(self) -> None:
         """Create the S3 bucket if it does not already exist."""
         client = self.__get_client()
@@ -74,7 +76,7 @@ class S3Manager(ObjectStorageManager):
         except ClientError as e:
             error_code = int(e.response["Error"]["Code"])
             if error_code == 404:
-                create_kwargs = {"Bucket": self.bucket_name}
+                create_kwargs: dict[str, Any] = {"Bucket": self.bucket_name}
                 region = self.conn_params.get("region_name")
                 if region and region != "us-east-1":
                     create_kwargs["CreateBucketConfiguration"] = {
@@ -85,6 +87,7 @@ class S3Manager(ObjectStorageManager):
                 logger.error(str(e))
                 raise
 
+    @override
     def _objects(
         self, prefix: str, limit: Optional[int] = None
     ) -> Iterator[StorageObject]:
@@ -122,12 +125,13 @@ class S3Manager(ObjectStorageManager):
             request["ContinuationToken"] = resp["NextContinuationToken"]
 
     @staticmethod
-    def _list(client, request: dict) -> dict:
+    def _list(client: BaseClient, request: dict) -> dict:
         """The response to one listing request, made again on a failure, up to 5 tries."""
         attempt = 1
         while True:
             try:
-                return client.list_objects_v2(**request)
+                response: dict = client.list_objects_v2(**request)
+                return response
             except ClientError as e:
                 logger.error(str(e))
                 if attempt == 5:
@@ -135,33 +139,35 @@ class S3Manager(ObjectStorageManager):
                 attempt += 1
                 time.sleep(0.4)
 
+    @override
     def obj_exists(self, file_path: str) -> bool:
         """Return True if an object exists at the exact key."""
         client = self.__get_client()
-        for i in range(5):
+        attempt = 1
+        while True:
             try:
                 client.head_object(Bucket=self.bucket_name, Key=file_path)
+                return True
             except ClientError as e:
                 if e.response["Error"]["Code"] == "404":
                     return False
                 logger.error(str(e))
-                if i == 4:
+                if attempt == 5:
                     raise
+                attempt += 1
                 time.sleep(0.4)
-            else:
-                return True
 
+    @override
     def upload_obj(
         self, file_path: str, contents: AnyStr, content_type: Optional[str] = None
     ) -> None:
         """Upload data to S3 at the given key."""
-        if isinstance(contents, str):
-            contents = contents.encode("utf-8")
+        body = contents.encode("utf-8") if isinstance(contents, str) else contents
         client = self.__get_client()
         put_kwargs = {
             "Bucket": self.bucket_name,
             "Key": file_path,
-            "Body": contents,
+            "Body": body,
         }
         if content_type:
             put_kwargs["ContentType"] = content_type
@@ -176,19 +182,24 @@ class S3Manager(ObjectStorageManager):
             else:
                 break
 
+    @override
     def download_obj(self, file_path: str) -> bytes:
         """Download object data from S3."""
         client = self.__get_client()
-        for i in range(5):
+        attempt = 1
+        while True:
             try:
                 resp = client.get_object(Bucket=self.bucket_name, Key=file_path)
-                return resp["Body"].read()
+                data: bytes = resp["Body"].read()
+                return data
             except ClientError as e:
                 logger.error(str(e))
-                if i == 4:
+                if attempt == 5:
                     raise
+                attempt += 1
                 time.sleep(0.4)
 
+    @override
     def copy_obj(self, src: str, dst: str) -> None:
         """Copy an object within the same bucket. One that is not there raises at once
         (``is_missing``): no request made again for it.
@@ -213,6 +224,7 @@ class S3Manager(ObjectStorageManager):
                 break
 
     @contextlib.contextmanager
+    @override
     def _copier(self) -> Iterator[Callable[[str, str], None]]:
         """``copy_obj``: a boto3 client may be shared by threads, but not made by several at
         once, so it is made here, in the calling thread, before any copy.
@@ -220,6 +232,7 @@ class S3Manager(ObjectStorageManager):
         self.__get_client()
         yield self.copy_obj
 
+    @override
     def delete_obj(self, file_path: str) -> None:
         """Delete an object from S3: one that is not there counts as deleted (S3 itself
         answers so; some S3-compatible services answer 404).
@@ -238,11 +251,13 @@ class S3Manager(ObjectStorageManager):
             else:
                 break
 
+    @override
     def is_missing(self, error: Exception) -> bool:
         return isinstance(error, ClientError) and error.response.get("Error", {}).get(
             "Code"
         ) in ("404", "NoSuchKey")
 
+    @override
     def delete_path(self, path: str) -> None:
         """Delete the object at ``path`` and every object under the folder ``path``, 1,000
         keys per DeleteObjects request (its limit), sent as the listing goes. A key that

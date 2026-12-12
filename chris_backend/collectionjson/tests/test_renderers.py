@@ -170,6 +170,16 @@ class TestUrlRewrite(SimpleGetTest):
         self.assertEqual(self.collection.href, rewritten_url)
 
 
+class TestApiRoot(SimpleGetTest):
+    endpoint = "/rest-api/root/"
+
+    def test_the_root_s_entries_become_links(self):
+        links = [(link.rel, link.href) for link in self.collection.links]
+
+        self.assertEqual(links, [("dummy", "http://testserver/rest-api/dummy/")])
+        self.assertEqual(len(self.collection.items), 0)
+
+
 @override_settings(ROOT_URLCONF="collectionjson.tests.test_renderers")
 class TestEmpty(TestCase):
     def test_empty_content_works(self):
@@ -191,4 +201,5 @@ urlpatterns = [
     path("rest-api/parse-error/", views.ParseErrorView.as_view()),
     path("rest-api/url-rewrite/", views.UrlRewriteView.as_view()),
     path("rest-api/empty/", views.EmptyView.as_view()),
+    path("rest-api/root/", views.ApiRootView.as_view()),
 ]

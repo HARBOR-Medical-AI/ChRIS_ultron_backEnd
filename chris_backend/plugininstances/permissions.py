@@ -1,3 +1,5 @@
+from typing import override
+
 from rest_framework import permissions
 
 
@@ -10,6 +12,7 @@ class IsOwnerOrChrisOrHasFeedPermissionReadOnlyOrPublicFeedReadOnly(
     access permission or to any user if the object's feed is public.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
         user = request.user
 
@@ -29,5 +32,6 @@ class IsNotDeleteFSPluginInstance(permissions.BasePermission):
     'fs'.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
         return request.method != "DELETE" or obj.plugin.meta.type != "fs"

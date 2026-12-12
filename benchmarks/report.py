@@ -365,7 +365,7 @@ def _peak_io_note(rows: list[dict]) -> list[str]:
     ]
 
 
-def _human_bytes(n: int) -> str:
+def _human_bytes(n: int | None) -> str:
     size = float(n or 0)
 
     for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
@@ -475,7 +475,7 @@ def _limits_section(limits: dict) -> list[str]:
     if not limits:
         return []
 
-    def size(value) -> str:
+    def size(value: int | None) -> str:
         return "unlimited" if value == -1 else _human_bytes(value) if value else "—"
 
     shm = "/dev/shm"  # nosec B108 - a column heading, not a path
@@ -534,7 +534,7 @@ def markdown_table(headers: list[str], rows: list[list]) -> list[str]:
     and newlines in cell values are escaped so they cannot break the table.
     """
 
-    def cell(value) -> str:
+    def cell(value: object) -> str:
         if value is None:
             return "—"
         return str(value).replace("\n", " ").replace("|", "\\|")
@@ -549,7 +549,7 @@ def markdown_table(headers: list[str], rows: list[list]) -> list[str]:
     return out
 
 
-def csv_cell(value) -> str:
+def csv_cell(value: object) -> str:
     """One RFC 4180 CSV cell; lists join with '; ', embedded quotes are doubled."""
     if isinstance(value, (list, tuple)):
         value = "; ".join(str(v) for v in value)
@@ -561,7 +561,7 @@ def csv_cell(value) -> str:
     return text
 
 
-def _auth_cell(mode) -> str:
+def _auth_cell(mode: object) -> str:
     if mode == "token":
         return "token"
 
@@ -573,8 +573,10 @@ def _auth_cell(mode) -> str:
     return str(mode)
 
 
-def _group_by_axis(levels: Iterable[dict]) -> dict[tuple[str, str], list[dict]]:
-    grouped: dict[tuple[str, str], list[dict]] = {}
+def _group_by_axis(
+    levels: Iterable[dict],
+) -> dict[tuple[str | None, str | None], list[dict]]:
+    grouped: dict[tuple[str | None, str | None], list[dict]] = {}
 
     for lv in levels:
         grouped.setdefault((lv.get("topology"), lv.get("axis")), []).append(lv)

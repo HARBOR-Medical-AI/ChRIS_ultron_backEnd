@@ -140,9 +140,10 @@ def collect_environment(
         container = docker.find_service(service)
 
         if container is not None:
+            image = container.image
             images[service] = {
-                "image_id": container.image.id,
-                "tags": container.image.tags,
+                "image_id": image.id if image else None,
+                "tags": image.tags if image else [],
             }
     return {
         "collected_at": datetime.now(timezone.utc).isoformat(),

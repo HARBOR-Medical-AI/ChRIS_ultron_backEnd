@@ -1,3 +1,5 @@
+from typing import override
+
 from django.contrib.auth.models import User, Group
 from django.shortcuts import get_object_or_404
 from django.conf import settings
@@ -19,6 +21,7 @@ class UserCreate(generics.ListCreateAPIView):
     queryset = User.objects.all()
     serializer_class = UserSerializer
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to append a collection+json write template."""
         response = services.get_list_response(self, [])
@@ -38,6 +41,7 @@ class UserGroupList(generics.ListAPIView):
     serializer_class = GroupSerializer
     permission_classes = (permissions.IsAuthenticated, IsUserOrChrisOrReadOnly)
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to return a list of the groups for the queried user.
         Document-level link relations are also added to the response.
@@ -62,6 +66,7 @@ class UserDetail(generics.RetrieveUpdateAPIView):
     serializer_class = UserSerializer
     permission_classes = (permissions.IsAuthenticated, IsUserOrChrisOrReadOnly)
 
+    @override
     def retrieve(self, request, *args, **kwargs):
         """Overriden to append a collection+json template."""
         instance = self.get_object()
@@ -70,6 +75,7 @@ class UserDetail(generics.RetrieveUpdateAPIView):
         template_data = {"password": "", "email": ""}  # nosec B105 - empty fields
         return services.append_collection_template(response, template_data)
 
+    @override
     def perform_update(self, serializer):
         """Overriden to update user's password and email when requested by a PUT request."""
         serializer.save(email=serializer.validated_data.get("email"))
@@ -89,6 +95,7 @@ class GroupList(generics.ListCreateAPIView):
     queryset = Group.objects.all()
     permission_classes = (permissions.IsAuthenticated, IsAdminOrReadOnly)
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to append a collection+json template to the response."""
         response = super(GroupList, self).list(request, *args, **kwargs)
@@ -131,6 +138,7 @@ class GroupUserList(generics.ListCreateAPIView):
     serializer_class = GroupUserSerializer
     permission_classes = (permissions.IsAuthenticated, IsAdminOrReadOnly)
 
+    @override
     def perform_create(self, serializer):
         """Overriden to provide a user and group before first saving to the DB."""
         user = serializer.validated_data.pop("username")
@@ -145,6 +153,7 @@ class GroupUserList(generics.ListCreateAPIView):
             )
         serializer.save(user=user, group=group)
 
+    @override
     def list(self, request, *args, **kwargs):
         """Overriden to return a list of the group users for the queried group.
         A query list, document-level link relations and a collection+json template
@@ -185,6 +194,7 @@ class GroupUserListQuerySearch(generics.ListAPIView):
     permission_classes = (permissions.IsAuthenticated, IsAdminOrReadOnly)
     filterset_class = GroupUserFilter
 
+    @override
     def get_queryset(self):
         """Overriden to return a custom queryset that is comprised by the group-specific
         group users.

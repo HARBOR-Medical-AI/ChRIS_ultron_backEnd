@@ -184,6 +184,15 @@ class PluginInstanceModelTests(ModelTests):
         self.assertTrue(len(folders) > nfolders)
         self.assertIn(pl_inst.output_folder, folders)
 
+    def test_get_previous_and_get_output_folder_refuse_a_missing_one(self):
+        """Test that get_previous and get_output_folder raise ValueError for None."""
+        plg_inst = PluginInstance()
+
+        with self.assertRaisesRegex(ValueError, "has no previous instance"):
+            plg_inst.get_previous()
+        with self.assertRaisesRegex(ValueError, "has no output folder"):
+            plg_inst.get_output_folder()
+
     def test_get_root_instance(self):
         """Test whether custom get_root_instance method returns the root 'fs' plugin
         instance for a give plugin instance.

@@ -64,11 +64,13 @@ def build_feed(
     except (ChrisApiError, KeyError, ValueError) as exc:
         feed = (
             FeedRef(feed_id, root_id, tuple(i.instance_id for i in instances))
-            if feed_id is not None
+            if feed_id is not None and root_id is not None
             else None
         )
         return FeedBuild(feed=feed, instances=instances, error=str(exc))
 
+    if feed_id is None or root_id is None:  # a topology without a node
+        return FeedBuild(feed=None, error="the topology has no node")
     return FeedBuild(
         feed=FeedRef(feed_id, root_id, tuple(i.instance_id for i in instances)),
         instances=instances,

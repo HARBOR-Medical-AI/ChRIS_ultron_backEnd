@@ -1,10 +1,14 @@
+from __future__ import annotations
+
 import os
+from typing import override
 
 from django.contrib.auth.models import User, Group
 from django.db.utils import IntegrityError
 from rest_framework import serializers
 from rest_framework.reverse import reverse
-from drf_spectacular.utils import OpenApiTypes, extend_schema_field
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 
 from collectionjson.fields import ItemLinkField
 from core.models import (
@@ -18,6 +22,7 @@ from core.models import (
     LinkFileGroupPermission,
     LinkFileUserPermission,
     holds_running_output,
+    stored_name,
 )
 from core.serializers import (
     ChrisFileSerializer,
@@ -30,8 +35,11 @@ from core.serializers import (
 class FileBrowserFolderSerializer(serializers.HyperlinkedModelSerializer):
     path = serializers.CharField(max_length=1024, required=False)
     owner_username = serializers.ReadOnlyField(source="owner.username")
-    parent = serializers.HyperlinkedRelatedField(
-        view_name="chrisfolder-detail", read_only=True
+    # DRF's metaclass moves declared fields off the class: this hides no Field.parent
+    parent: serializers.HyperlinkedRelatedField[ChrisFolder] = (
+        serializers.HyperlinkedRelatedField(  # type: ignore[assignment]
+            view_name="chrisfolder-detail", read_only=True
+        )
     )
     children = serializers.HyperlinkedIdentityField(view_name="chrisfolder-child-list")
     files = serializers.HyperlinkedIdentityField(view_name="chrisfolder-file-list")
@@ -44,7 +52,9 @@ class FileBrowserFolderSerializer(serializers.HyperlinkedModelSerializer):
     user_permissions = serializers.HyperlinkedIdentityField(
         view_name="folderuserpermission-list"
     )
-    owner = serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
+    owner: serializers.HyperlinkedRelatedField[User] = (
+        serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
+    )
 
     class Meta:
         model = ChrisFolder
@@ -73,6 +83,7 @@ class FileBrowserFolderSerializer(serializers.HyperlinkedModelSerializer):
             "deletion_error",
         )
 
+    @override
     def create(self, validated_data):
         """Overriden to set the parent folder. It also creates non-existent ancestors and
         sets their permissions to be the same as the first existing ancestor.
@@ -112,6 +123,7 @@ class FileBrowserFolderSerializer(serializers.HyperlinkedModelSerializer):
             top_created_folder.grant_user_permission(ancestor.owner, "w")
         return folder
 
+    @override
     def update(self, instance, validated_data):
         """Overriden to grant or remove public access to the folder and all its
         descendant folders, link files and files depending on the new public status of
@@ -194,6 +206,7 @@ class FileBrowserFolderSerializer(serializers.HyperlinkedModelSerializer):
                 )
         return public
 
+    @override
     def validate(self, data):
         """Overriden to validate that required fields are in data when creating or
         updating a folder. Also to verify that the user's home or feeds folder is not
@@ -258,11 +271,13 @@ class FileBrowserFolderGroupPermissionSerializer(
     folder_path = serializers.ReadOnlyField(source="folder.path")
     group_id = serializers.ReadOnlyField(source="group.id")
     group_name = serializers.ReadOnlyField(source="group.name")
-    folder = serializers.HyperlinkedRelatedField(
-        view_name="chrisfolder-detail", read_only=True
+    folder: serializers.HyperlinkedRelatedField[ChrisFolder] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="chrisfolder-detail", read_only=True
+        )
     )
-    group = serializers.HyperlinkedRelatedField(
-        view_name="group-detail", read_only=True
+    group: serializers.HyperlinkedRelatedField[Group] = (
+        serializers.HyperlinkedRelatedField(view_name="group-detail", read_only=True)
     )
 
     class Meta:
@@ -288,6 +303,7 @@ class FileBrowserFolderGroupPermissionSerializer(
                 "grp_name"
             ].read_only = True  # set to read-only before validation
 
+    @override
     def create(self, validated_data):
         """Overriden to handle the error when trying to create a permission for a group that
         already has a permission granted. Also a link file in the SHARED folder
@@ -324,6 +340,7 @@ class FileBrowserFolderGroupPermissionSerializer(
             )
         return group
 
+    @override
     def validate(self, data):
         """Overriden to validate that required fields are in data when creating or
         updating a permission.
@@ -349,10 +366,14 @@ class FileBrowserFolderUserPermissionSerializer(serializers.HyperlinkedModelSeri
     folder_path = serializers.ReadOnlyField(source="folder.path")
     user_id = serializers.ReadOnlyField(source="user.id")
     user_username = serializers.ReadOnlyField(source="user.username")
-    folder = serializers.HyperlinkedRelatedField(
-        view_name="chrisfolder-detail", read_only=True
+    folder: serializers.HyperlinkedRelatedField[ChrisFolder] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="chrisfolder-detail", read_only=True
+        )
     )
-    user = serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
+    user: serializers.HyperlinkedRelatedField[User] = (
+        serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
+    )
 
     class Meta:
         model = FolderUserPermission
@@ -377,6 +398,7 @@ class FileBrowserFolderUserPermissionSerializer(serializers.HyperlinkedModelSeri
                 "username"
             ].read_only = True  # set to read-only before validation
 
+    @override
     def create(self, validated_data):
         """Overriden to handle the error when trying to create a permission for a user that
         already has a permission granted. Also a link file in the SHARED folder
@@ -413,6 +435,7 @@ class FileBrowserFolderUserPermissionSerializer(serializers.HyperlinkedModelSeri
             )
         return user
 
+    @override
     def validate(self, data):
         """Overriden to validate that required fields are in data when creating or
         updating a permission.
@@ -465,6 +488,7 @@ class FileBrowserFileSerializer(ChrisFileSerializer):
         if self.instance is not None:  # on update
             self.fields["fname"].read_only = True  # set to read-only before validation
 
+    @override
     def update(self, instance, validated_data):
         """Overriden to grant or remove public access to the file and/or move it to a new
         path.
@@ -547,6 +571,7 @@ class FileBrowserFileSerializer(ChrisFileSerializer):
                 )
         return public
 
+    @override
     def validate(self, data):
         """Overriden to validate that at least one of two fields are in data when
         updating a file.
@@ -570,11 +595,13 @@ class FileBrowserFileGroupPermissionSerializer(serializers.HyperlinkedModelSeria
     file_fname = serializers.SerializerMethodField()
     group_id = serializers.ReadOnlyField(source="group.id")
     group_name = serializers.ReadOnlyField(source="group.name")
-    file = serializers.HyperlinkedRelatedField(
-        view_name="chrisfile-detail", read_only=True
+    file: serializers.HyperlinkedRelatedField[ChrisFile] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="chrisfile-detail", read_only=True
+        )
     )
-    group = serializers.HyperlinkedRelatedField(
-        view_name="group-detail", read_only=True
+    group: serializers.HyperlinkedRelatedField[Group] = (
+        serializers.HyperlinkedRelatedField(view_name="group-detail", read_only=True)
     )
 
     class Meta:
@@ -600,9 +627,10 @@ class FileBrowserFileGroupPermissionSerializer(serializers.HyperlinkedModelSeria
                 "grp_name"
             ].read_only = True  # set to read-only before validation
 
-    def get_file_fname(self, obj) -> str:
-        return obj.file.fname.name
+    def get_file_fname(self, obj: FileGroupPermission) -> str:
+        return stored_name(obj.file.fname)
 
+    @override
     def create(self, validated_data):
         """Overriden to handle the error when trying to create a permission for a group that
         already has a permission granted. Also a link file in the SHARED folder
@@ -639,6 +667,7 @@ class FileBrowserFileGroupPermissionSerializer(serializers.HyperlinkedModelSeria
             )
         return group
 
+    @override
     def validate(self, data):
         """Overriden to validate that required fields are in data when creating or
         updating a permission.
@@ -664,10 +693,14 @@ class FileBrowserFileUserPermissionSerializer(serializers.HyperlinkedModelSerial
     file_fname = serializers.SerializerMethodField()
     user_id = serializers.ReadOnlyField(source="user.id")
     user_username = serializers.ReadOnlyField(source="user.username")
-    file = serializers.HyperlinkedRelatedField(
-        view_name="chrisfile-detail", read_only=True
+    file: serializers.HyperlinkedRelatedField[ChrisFile] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="chrisfile-detail", read_only=True
+        )
     )
-    user = serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
+    user: serializers.HyperlinkedRelatedField[User] = (
+        serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
+    )
 
     class Meta:
         model = FileUserPermission
@@ -692,9 +725,10 @@ class FileBrowserFileUserPermissionSerializer(serializers.HyperlinkedModelSerial
                 "username"
             ].read_only = True  # set to read-only before validation
 
-    def get_file_fname(self, obj) -> str:
-        return obj.file.fname.name
+    def get_file_fname(self, obj: FileUserPermission) -> str:
+        return stored_name(obj.file.fname)
 
+    @override
     def create(self, validated_data):
         """Overriden to handle the error when trying to create a permission for a user that
         already has a permission granted. Also a link file in the SHARED folder
@@ -731,6 +765,7 @@ class FileBrowserFileUserPermissionSerializer(serializers.HyperlinkedModelSerial
             )
         return user
 
+    @override
     def validate(self, data):
         """Overriden to validate that required fields are in data when creating or
         updating a permission.
@@ -790,6 +825,7 @@ class FileBrowserLinkFileSerializer(ChrisFileSerializer):
             self.fields["fname"].read_only = True  # set to read-only before validation
             self.fields["path"].read_only = True
 
+    @override
     def update(self, instance, validated_data):
         """Overriden to grant or remove public access to the file and/or move it to a new
         path.
@@ -911,6 +947,7 @@ class FileBrowserLinkFileSerializer(ChrisFileSerializer):
                 )
         return public
 
+    @override
     def validate(self, data):
         """Overriden to validate that at least one of two fields are in data when
         updating a link file. Also to verify that the user's home's system-predefined
@@ -959,11 +996,13 @@ class FileBrowserLinkFileGroupPermissionSerializer(
     link_file_fname = serializers.SerializerMethodField()
     group_id = serializers.ReadOnlyField(source="group.id")
     group_name = serializers.ReadOnlyField(source="group.name")
-    link_file = serializers.HyperlinkedRelatedField(
-        view_name="chrislinkfile-detail", read_only=True
+    link_file: serializers.HyperlinkedRelatedField[ChrisLinkFile] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="chrislinkfile-detail", read_only=True
+        )
     )
-    group = serializers.HyperlinkedRelatedField(
-        view_name="group-detail", read_only=True
+    group: serializers.HyperlinkedRelatedField[Group] = (
+        serializers.HyperlinkedRelatedField(view_name="group-detail", read_only=True)
     )
 
     class Meta:
@@ -989,9 +1028,10 @@ class FileBrowserLinkFileGroupPermissionSerializer(
                 "grp_name"
             ].read_only = True  # set to read-only before validation
 
-    def get_link_file_fname(self, obj) -> str:
-        return obj.link_file.fname.name
+    def get_link_file_fname(self, obj: LinkFileGroupPermission) -> str:
+        return stored_name(obj.link_file.fname)
 
+    @override
     def create(self, validated_data):
         """Overriden to handle the error when trying to create a permission for a group that
         already has a permission granted. Also a link file in the SHARED folder
@@ -1028,6 +1068,7 @@ class FileBrowserLinkFileGroupPermissionSerializer(
             )
         return group
 
+    @override
     def validate(self, data):
         """Overriden to validate that required fields are in data when creating or
         updating a permission.
@@ -1055,10 +1096,14 @@ class FileBrowserLinkFileUserPermissionSerializer(
     link_file_fname = serializers.SerializerMethodField()
     user_id = serializers.ReadOnlyField(source="user.id")
     user_username = serializers.ReadOnlyField(source="user.username")
-    link_file = serializers.HyperlinkedRelatedField(
-        view_name="chrislinkfile-detail", read_only=True
+    link_file: serializers.HyperlinkedRelatedField[ChrisLinkFile] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="chrislinkfile-detail", read_only=True
+        )
     )
-    user = serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
+    user: serializers.HyperlinkedRelatedField[User] = (
+        serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
+    )
 
     class Meta:
         model = LinkFileUserPermission
@@ -1083,9 +1128,10 @@ class FileBrowserLinkFileUserPermissionSerializer(
                 "username"
             ].read_only = True  # set to read-only before validation
 
-    def get_link_file_fname(self, obj) -> str:
-        return obj.link_file.fname.name
+    def get_link_file_fname(self, obj: LinkFileUserPermission) -> str:
+        return stored_name(obj.link_file.fname)
 
+    @override
     def create(self, validated_data):
         """Overriden to handle the error when trying to create a permission for a user that
         already has a permission granted. Also a link file in the SHARED folder
@@ -1122,6 +1168,7 @@ class FileBrowserLinkFileUserPermissionSerializer(
             )
         return user
 
+    @override
     def validate(self, data):
         """Overriden to validate that required fields are in data when creating or
         updating a permission.

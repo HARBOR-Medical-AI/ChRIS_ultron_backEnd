@@ -421,10 +421,13 @@ bench-run *args: check-builder
     just bench-compose '--profile cube --profile bench build benchmark'
     just bench-compose '--profile cube --profile bench run --rm benchmark python -m benchmarks.run_bench {{ args }}'
 
-# Run the harness unit tests inside the benchmark image.
+# mypy reads [tool.mypy] of benchmarks/pyproject.toml, and its cache stays in the container.
+#
+# Type-check the harness, then run its unit tests inside the benchmark image.
 [group('(6) benchmarks')]
 bench-test *args: check-builder
     just bench-compose '--profile cube --profile bench build benchmark'
+    just bench-compose '--profile cube --profile bench run --rm --no-deps benchmark python -m mypy --config-file benchmarks/pyproject.toml --cache-dir /tmp/mypy'
     just bench-compose '--profile cube --profile bench run --rm --no-deps benchmark python -m pytest -p no:cacheprovider benchmarks/tests {{ args }}'
 
 # Control-plane RED load test (Locust). Args pass through, e.g.
