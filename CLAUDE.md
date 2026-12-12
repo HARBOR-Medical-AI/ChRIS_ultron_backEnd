@@ -98,6 +98,19 @@ Python tools are dev dependencies for `just lint`. `[tool.mypy]` in `pyproject.t
   states (the descendant walk's one query per node). Their detail views use `assertNumQueries`.
   Give the added rows every relation the serializer reads, or a missing join goes unnoticed.
 
+## Comments and docstrings
+
+- Comment why, not what. Code that explains itself gets no comment.
+- Docstrings follow PEP 257: a one-line imperative summary on the line of the opening quotes.
+- A function of 5 code lines or fewer gets a one-line docstring, if any. It says what the function is for, without repeating names from its own code.
+- Sentences: aim for 20 words and one comma; the checks refuse more than 25 words or 2 commas.
+  Comment blocks: 3 lines at most.
+- A method that overrides one of a base class carries `@override` (`typing`). mypy requires
+  it where it sees the base; add it by hand on an untyped one (Celery, channels,
+  django-auth-ldap). Tests and migrations go without it. Its docstring says what the method
+  does, not that it overrides.
+- Run `just check` before reporting work as done.
+
 ## Architecture
 
 ### Settings and entry points

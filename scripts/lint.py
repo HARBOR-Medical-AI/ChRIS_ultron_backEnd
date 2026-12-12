@@ -2,8 +2,9 @@
 
 Codacy fails a pull request on any new issue. This runs the tools behind nearly all its
 Python findings. Bandit reads pyproject.toml, as Codacy's does. pyflakes and dodgy are
-what Codacy's Prospector runs. Pylint runs with Codacy's plugin and rules. Every issue is
-listed, whatever master has. A line that Prospector reads as a file-wide noqa, in a
+what Codacy's Prospector runs. Pylint runs with Codacy's plugin and rules. Ruff checks
+the docstring and comment rules of pyproject.toml, and comments.py the rest. Every issue
+is listed, whatever master has. A line that Prospector reads as a file-wide noqa, in a
 string or not, is an issue too. It would hide every pyflakes and dodgy issue there.
 
     just lint
@@ -13,9 +14,9 @@ string or not, is an issue too. It would hide every pyflakes and dodgy issue the
 
 The recipes list the files with git on the host. They pass the list on stdin, separated
 by NUL characters. A listed path that is not a file is skipped. ``fix`` applies Ruff's
-fixes for the pyflakes issues, then checks. It applies safe fixes only, unless
-``--unsafe``. ``format`` applies Ruff's default style, and ``format --check`` prints the
-diff instead.
+fixes for the pyflakes issues and its safe docstring-layout fixes, then checks. It
+applies Ruff's unsafe pyflakes fixes too with ``--unsafe``. ``format`` applies Ruff's
+default style, and ``format --check`` prints the diff instead.
 
 Exit status: 0 when clean, 1 on any issue or file to format, 2 when a tool failed. It
 is also 2 for a stdin list that names no file here, or a path argument that is no file:
@@ -27,12 +28,15 @@ import json
 import re
 import subprocess  # nosec B404 - runs the tools with fixed argument lists
 import sys
+import tokenize
 from abc import ABC, abstractmethod
 from collections.abc import Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, TextIO, override
+
+import comments
 
 # The Pylint rules of Codacy's coding standard for CUBE, as its API lists them.
 PYLINT_RULES = """
@@ -62,6 +66,10 @@ class Issue:
     line: int
     rule: str
     message: str
+
+    @override
+    def __str__(self) -> str:
+        return f"{self.path}:{self.line}: {self.rule} {self.message}"
 
 
 class ToolError(Exception):
@@ -251,7 +259,66 @@ class Pylint(Tool):
         ]
 
 
-TOOLS: tuple[Tool, ...] = (Bandit(), Pyflakes(), Dodgy(), FileNoqa(), Pylint())
+class Ruff(Tool):
+    """Ruff with the settings of pyproject.toml: its docstring and comment rules."""
+
+    name = "Ruff"
+
+    def __init__(self, binary: str = "ruff") -> None:
+        self.binary = binary
+
+    @override
+    def check(self, files: Sequence[str]) -> list[Issue]:
+        # a noqa must not silence the comment rules: the text gets rewritten instead
+        cmd = [self.binary, "check", "--no-cache", "--ignore-noqa"]
+        cmd += ["--output-format=json", *files]
+        out = run(cmd)
+        return [
+            self.issue(
+                self.named(d["filename"]),
+                d["location"]["row"],
+                d["code"] or "syntax",
+                d["message"],
+            )
+            for d in json.loads(out)
+        ]
+
+    @staticmethod
+    def named(path: str) -> str:
+        """Name a file Ruff reports from the current folder, or in full outside it."""
+        try:
+            return str(Path(path).relative_to(Path.cwd()))
+        except ValueError:
+            return path
+
+
+class Comments(Tool):
+    """The rules of comments.py, which Ruff does not have."""
+
+    name = "comments"
+
+    @override
+    def check(self, files: Sequence[str]) -> list[Issue]:
+        issues = []
+
+        for path in files:
+            try:
+                found = comments.check_file(path)
+            except (SyntaxError, UnicodeDecodeError, tokenize.TokenError) as e:
+                raise ToolError(f"comments.py could not read {path}: {e}") from None
+            issues += [self.issue(f.path, f.line, f.rule, f.message) for f in found]
+        return issues
+
+
+TOOLS: tuple[Tool, ...] = (
+    Bandit(),
+    Pyflakes(),
+    Dodgy(),
+    FileNoqa(),
+    Pylint(),
+    Ruff(),
+    Comments(),
+)
 
 
 def check(files: Sequence[str], tools: Sequence[Tool] = TOOLS) -> list[Issue]:
@@ -303,7 +370,7 @@ def apply_edits(path: str | Path, edits: Sequence[Edit]) -> None:
     """Apply Ruff's edits to a file.
 
     Rows and columns start at 1 and count code points, and an edit's end is exclusive.
-    Rows end at \\n, \\r\\n or \\r as Ruff's do. The line ends stay as they are. A byte
+    Rows end at any line end, as Ruff's do, and the line ends stay as they are. A byte
     order mark stays in front: Ruff's columns leave it out.
     """
     with open(path, encoding="utf-8", newline="") as f:
@@ -360,8 +427,8 @@ class Fixer:
     ) -> dict[tuple, list[tuple[int, list[Edit]]]]:
         """Return Ruff's fixes for the F rules, by file, rule and subject.
 
-        Each fix is a pair of its row and its edits. Only safe fixes are kept, unless the
-        fixer is unsafe.
+        Each fix is a pair of its row and its edits. An unsafe fixer keeps unsafe fixes
+        too, else only safe ones are kept.
         """
         cmd = [
             "ruff",
@@ -377,7 +444,7 @@ class Fixer:
             fix = d.get("fix")
 
             if fix and fix["edits"] and (self.unsafe or fix["applicability"] == "safe"):
-                path = str(Path(d["filename"]).relative_to(Path.cwd()))
+                path = Ruff.named(d["filename"])
                 row = d["location"]["row"]
                 key = (path, d["code"], subject(d["message"], row))
                 fixes.setdefault(key, []).append((row, fix["edits"]))
@@ -398,6 +465,11 @@ class Fixer:
         return best[1]
 
 
+def fix_docstring_layout(files: Sequence[str]) -> None:
+    """Apply Ruff's safe fixes for the rules of pyproject.toml: docstring layout."""
+    run(["ruff", "check", "--no-cache", "--fix", "--silent", *files])
+
+
 def format_files(files: Sequence[str], check_only: bool) -> int:
     """Apply Ruff's default style, or print its diff, and return Ruff's exit status."""
     options = ["--check", "--diff"] if check_only else []
@@ -407,18 +479,13 @@ def format_files(files: Sequence[str], check_only: bool) -> int:
     return proc.returncode
 
 
-def listed_names(stream: TextIO) -> list[str]:
-    """Return the names of a NUL-separated list."""
-    return [name for name in stream.read().split("\0") if name]
-
-
 def command_line() -> argparse.ArgumentParser:
     """Return the parser of the command line."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check", help="list every issue")
     fix = commands.add_parser(
-        "fix", help="apply Ruff's fixes to the pyflakes issues, then check"
+        "fix", help="apply Ruff's fixes to pyflakes and layout issues, then check"
     )
     fix.add_argument(
         "--unsafe", action="store_true", help="apply Ruff's unsafe fixes too"
@@ -438,28 +505,18 @@ def command_line() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None) -> int:
     """Run a command and return its exit status."""
     args = command_line().parse_args(argv)
-    if args.paths:
-        missing = [p for p in args.paths if not Path(p).is_file()]
-        if missing:
-            print(f"Not a file: {', '.join(missing)}", file=sys.stderr)
-            return 2
-        files = list(args.paths)
-    else:
-        names = listed_names(stdin or sys.stdin)
-        if not names:
-            print("No file listed on stdin: is this a git checkout?", file=sys.stderr)
-            return 2
-        files = sorted({name for name in names if Path(name).is_file()})
-        # given no file, Ruff and flake8 would take the current folder
-        if not files:
-            print("No listed file is here: is the checkout mounted?", file=sys.stderr)
-            return 2
+    try:
+        files = comments.files_to_check(args.paths, stdin or sys.stdin)
+    except comments.FileListError as e:
+        print(e, file=sys.stderr)
+        return 2
     try:
         if args.command == "format":
             return format_files(files, args.check)
         if args.command == "fix":
             applied = Fixer(args.unsafe).fix(files)
             print(f"Applied {applied} fixes" if applied else "No issue Ruff can fix")
+            fix_docstring_layout(files)
 
         issues = check(files)
         report(issues, len(files))

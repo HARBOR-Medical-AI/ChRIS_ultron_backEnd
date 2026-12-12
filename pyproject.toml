@@ -53,7 +53,7 @@ dev = [
     "flake8>=7.3",  # used by `just lint` for the pyflakes Codacy's Prospector runs
     "bandit>=1.9.4",  # used by `just lint`
     "dodgy>=0.2.1",  # used by `just lint` and Codacy's Prospector
-    "ruff>=0.17.3",  # used by `just lint-fix` and `just format`
+    "ruff>=0.17.3",  # used by `just lint`, `lint-fix`, `format`, `format-check` and the edit hook
     "daphne>=4.2.3",  # required by (django) channels.testing
     "mypy>=2.4.1",  # used by `just typecheck`
     # Django's and DRF's type stubs and their mypy plugins
@@ -75,6 +75,19 @@ environments = [
     "sys_platform == 'linux'",
     "sys_platform == 'darwin'",
 ]
+
+# Ruff's docstring and comment rules, for `just lint` and editors. `just format` runs
+# `ruff format --isolated`, which ignores them, so the style stays Ruff's default.
+[tool.ruff.lint]
+select = ["D", "W505", "ERA001"]
+ignore = ["D1"]            # no docstring is required: that would add text
+extend-select = ["D212"]   # the summary starts on the line of the opening quotes
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257"
+
+[tool.ruff.lint.pycodestyle]
+max-doc-length = 88
 
 # Bandit's settings, for `just lint` and Codacy alike. The tests' asserts, fixture
 # passwords and ignored errors are no risk.

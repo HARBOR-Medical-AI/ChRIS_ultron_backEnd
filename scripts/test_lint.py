@@ -5,6 +5,7 @@ A test that runs the tools works in a temporary folder of its own.
 
 import contextlib
 import io
+import shutil
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -109,17 +110,24 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(self.report([], 2), "No issues in 2 Python files\n")
 
 
+# the project's settings, so the tests check with the rules CUBE's files follow
+PYPROJECT = Path(__file__).resolve().parent.parent / "pyproject.toml"
+
 # split in two, or Prospector's file-wide noqa would silence this file too
 FILE_NOQA = "# flake8:" + " noqa\n"
 
 
 class FolderTestCase(unittest.TestCase):
-    """A temporary folder as the working directory, and lint.py's main run in it."""
+    """A temporary folder as the working directory, and lint.py's main run in it.
+
+    The folder has a copy of the project's pyproject.toml.
+    """
 
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.enterContext(contextlib.chdir(directory.name))
+        shutil.copy(PYPROJECT, "pyproject.toml")
 
     def write(self, files: dict[str, str]) -> None:
         for name, text in files.items():
@@ -216,7 +224,6 @@ class CheckTests(FolderTestCase):
     def test_bandit_reads_its_settings_in_pyproject_toml(self) -> None:
         self.write(
             {
-                "pyproject.toml": '[tool.bandit]\nexclude_dirs = ["*/tests/*"]\n',
                 "a.py": "def f(x):\n    assert x\n",
                 "app/tests/test_a.py": "def test(x):\n    assert x\n",
             }
@@ -227,8 +234,28 @@ class CheckTests(FolderTestCase):
         self.assertIn("\na.py\n      2  Bandit B101", out)
         self.assertNotIn("app/tests/test_a.py", out)
 
+    def test_the_docstring_and_comment_rules_are_checked(self) -> None:
+        long = " ".join(["word"] * 26)
+        self.write(
+            {"a.py": f'def f():\n    """Returns one."""\n    return 1\n\n\n# {long}.\n'}
+        )
+
+        status, out, err = self.main("check", "a.py")
+
+        self.assertEqual(status, 1, out + err)
+        self.assertIn("Ruff D401", out)
+        self.assertIn("comments long-sentence", out)
+
+    def test_a_noqa_does_not_silence_ruff_s_rules(self) -> None:
+        self.write({"a.py": 'def f():\n    """Returns one."""  # noqa\n    return 1\n'})
+
+        status, out, err = self.main("check", "a.py")
+
+        self.assertEqual(status, 1, out + err)
+        self.assertIn("Ruff D401", out)
+
     def test_dodgy_skips_what_prospector_s_noqa_silences(self) -> None:
-        secret = 'DB_PASSWORD = "s3cr3t-value"'  # noqa  # nosec B105 - a sample
+        secret = 'DB_PASSWORD = "s3cr3t-value"'  # noqa  # nosec B105 nosemgrep - a sample
         self.write(
             {
                 "a.py": f"{secret}\n",

@@ -120,14 +120,16 @@ test-unit-coverage: start-ancillary
     @just storage={{ storage }} run coverage xml
 
 # The tools behind nearly all of Codacy's Python findings: Bandit, pyflakes, dodgy and
-# Pylint with Codacy's rules. They check every Python file git lists. See scripts/lint.py.
+# Pylint with Codacy's rules. Ruff's docstring rules and comments.py check comments too.
+# They read every Python file git lists. See scripts/lint.py.
 #
 # List the issues of every Python file: exit 1 on any, 2 if a tool failed.
 [group('(3) development')]
 lint:
     @just python-files | just storage={{ storage }} dev-run python scripts/lint.py check
 
-# Ruff's fixes for the pyflakes issues `lint` reports, safe ones only unless `--unsafe`.
+# Ruff's safe fixes for the pyflakes and docstring-layout issues `lint` reports, and its
+# unsafe pyflakes fixes too with `--unsafe`.
 #
 # Fix the issues Ruff can fix, then list what is left.
 [group('(3) development')]
