@@ -71,9 +71,22 @@ postscript: (chrisomatic 'postscript.yml')
 [group('(1) start-up')]
 migrate: (run 'python manage.py migrate --noinput')
 
-# Create database migrations.
+# Django formats new migrations only with Black, which the dev image lacks.
+#
+# Create database migrations, then format every Python file git lists.
 [group('(3) development')]
-makemigrations: (run 'python manage.py makemigrations')
+makemigrations *args:
+    @just storage={{ storage }} run python manage.py makemigrations {{ args }}
+    @just storage={{ storage }} format
+
+# git then runs the hooks of .githooks/ rather than .git/hooks/. The pre-push hook runs
+# `just check`, and `just bench-test` when a push changes benchmarks/.
+#
+# Turn on this repository's git hooks in this clone (run once).
+[group('(1) start-up')]
+code-setup:
+    git config core.hooksPath .githooks
+    @echo "Each push now runs 'just check' first. 'git push --no-verify' skips it once."
 
 # Run tests, e.g. `just test pacsfiles`
 [group('(3) development')]
@@ -106,66 +119,85 @@ test-unit-coverage: start-ancillary
     @just storage={{ storage }} run coverage run manage.py test --force-color --exclude-tag integration
     @just storage={{ storage }} run coverage xml
 
-# Codacy fails a pull request on any issue its merge-base (git) does not have.
-# `lint` runs the checks behind nearly all of Codacy's findings (Bandit, pyflakes, dodgy,
-# Pylint, and `uv audit` for Trivy) on the files changed since the merge-base with
-# origin/master and lists the issues only the working tree has, with the advisories of a
-# changed lockfile that Codacy may call new all the same (marked ?); `--all` lists the
-# older ones too, `--base` names another branch. See scripts/lint.py.
+# The tools behind nearly all of Codacy's Python findings: Bandit, pyflakes, dodgy and
+# Pylint with Codacy's rules. They check every Python file git lists. See scripts/lint.py.
 #
-# List the issues Codacy would report as new on this branch.
+# List the issues of every Python file: exit 1 on any, 2 if a tool failed.
 [group('(3) development')]
-lint *args: (run-script 'lint.py' 'check' args)
+lint:
+    @just python-files | just storage={{ storage }} dev-run python scripts/lint.py check
 
-# Ruff fixes unused imports and f-strings without placeholders, with `--unsafe` unused
-# variables too, only where `lint` reports them as new and never on an older issue's line.
+# Ruff's fixes for the pyflakes issues `lint` reports, safe ones only unless `--unsafe`.
 #
-# Fix the new issues Ruff can fix then list what is left.
+# Fix the issues Ruff can fix, then list what is left.
 [group('(3) development')]
-lint-fix *args: (run-script 'lint.py' 'fix' args)
+lint-fix *args:
+    @just python-files | just storage={{ storage }} dev-run python scripts/lint.py fix {{ args }}
 
-# Ruff's default style on the lines changed since the merge-base with origin/master
-# (uncommitted ones included) and the statements they are in, and on the whole of files
-# new to git; `--base` names another branch. Reformatting a line that carries an older
-# issue makes it new to Codacy: `just lint` comes after. See scripts/reformat.py.
-#
-# Format with Ruff the lines of Python this branch changed.
+# Format every Python file git lists in Ruff's default style.
 [group('(3) development')]
-format *args: (run-script 'reformat.py' 'format' args)
+format:
+    @just python-files | just storage={{ storage }} dev-run python scripts/lint.py format
 
 # Print as a diff what `format` would change, and exit 1 if anything.
 [group('(3) development')]
-format-check *args: (run-script 'reformat.py' 'check' args)
+format-check:
+    @just python-files | just storage={{ storage }} dev-run python scripts/lint.py format --check
 
-# mypy, with the Django and DRF plugins, checks the whole project twice: in a copy of the
-# working tree and in the tree of its merge-base with origin/master, both with [tool.mypy]
-# of pyproject.toml. Only the errors the working tree adds are listed. `--strict` adds
-# mypy's strict checks (advisory: it exits 1 on new errors too, but the recipe without it
-# is the check), `--tests` checks the test modules too, `--all` also lists the older
-# errors of the changed files, `--base` names another branch. See scripts/typecheck.py.
+# mypy reads [tool.mypy] of pyproject.toml: the folders to check, without tests and
+# migrations. Its cache stays in the container.
 #
-# List the mypy errors this branch adds.
+# List the type errors mypy finds: exit 1 on any.
 [group('(3) development')]
-typecheck *args: (run-script 'typecheck.py' 'check' args)
+typecheck: (dev-run 'mypy --cache-dir=/tmp/mypy')
 
 # Run scripts/test_*.py in the dev image.
 [group('(3) development')]
-scripts-test:
+scripts-test: (dev-run 'python -m unittest discover -s scripts')
+
+# CI's Checks job runs the same four recipes. Each one runs even when one before failed.
+#
+# Check formatting, lint, types and the scripts' tests, as CI does.
+[group('(3) development')]
+check:
+    #!/bin/sh
+    failed=''
+    for recipe in format-check lint typecheck scripts-test; do
+        just storage='{{ storage }}' "$recipe" || failed="$failed $recipe"
+    done
+    if [ -n "$failed" ]; then
+        echo "just check failed:$failed" >&2
+        exit 1
+    fi
+
+# `uv audit` asks OSV about the locked packages, without the dev group, as Codacy's Trivy.
+# Its data grows daily, so CI runs this daily and on lockfile changes, never as a gate.
+#
+# List the known advisories of the packages of both lockfiles.
+[group('(3) development')]
+audit:
+    #!/bin/sh
+    status=0
+    for project in . benchmarks; do
+        just storage='{{ storage }}' uv audit --frozen --no-dev \
+            --preview-features audit-command --directory "$project" || status=1
+    done
+    exit "$status"
+
+# git lists the files on the host and skips nested checkouts such as .claude/worktrees/.
+# No git runs in the container.
+#
+# List the Python files git tracks or does not ignore, NUL-separated.
+[group('helper function')]
+python-files:
+    @git ls-files -z --cached --others --exclude-standard -- '*.py'
+
+# Run a command in the dev image, with the repository at /w and stdin passed through.
+[group('helper function')]
+dev-run +command:
     @just storage={{ storage }} docker-compose --profile=cube run --rm --no-deps -T \
         -v '{{ justfile_directory() }}:/w:z' -w /w -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 \
-        chris python -m unittest discover -s scripts -p 'test_*.py'
-
-# The repository is mounted at /w, with the host's global git excludes (core.excludesFile)
-# so that the files they ignore stay ignored.
-#
-# Run a script of scripts/ in the dev image.
-[group('helper function')]
-run-script script command *args:
-    @excludes="$(git config --path --get core.excludesFile || echo "${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore")"; \
-    just storage={{ storage }} docker-compose --profile=cube run --rm --no-deps -T \
-        -v '{{ justfile_directory() }}:/w:z' -w /w -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 \
-        $([ -f "$excludes" ] && echo "-v $excludes:/etc/git-excludes:ro -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=core.excludesFile -e GIT_CONFIG_VALUE_0=/etc/git-excludes") \
-        chris python scripts/{{ script }} {{ command }} {{ args }}
+        chris {{ command }}
 
 # Start dependency services.
 [group('(1) start-up')]

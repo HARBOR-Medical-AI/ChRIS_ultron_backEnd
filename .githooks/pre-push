@@ -1,0 +1,40 @@
+#!/bin/sh
+# Run CI's checks before a push, and the harness's tests too when it changes benchmarks/.
+# `just code-setup` turns this hook on, and `git push --no-verify` skips it once.
+# The checks read the checked-out tree, not the commits that the push sends.
+set -eu
+
+head=$(git rev-parse HEAD)
+sends=no
+bench=no
+while read -r local_ref local_sha _remote_ref _remote_sha; do
+    # a deleted branch is pushed as zeros only
+    case "$local_sha" in *[!0]*) ;; *) continue ;; esac
+    sends=yes
+
+    # an annotated tag names a tag object: compare the commit it points at
+    commit=$(git rev-parse -q --verify "$local_sha^{commit}" || echo "$local_sha")
+    if [ "$commit" != "$head" ]; then
+        echo "pre-push: $local_ref is not what is checked out: the checks read HEAD" >&2
+    fi
+    if [ -n "$(git log -1 --format=%H "$local_sha" --not --remotes -- benchmarks)" ]; then
+        bench=yes
+    fi
+done
+
+# a push that only deletes branches sends no code
+if [ "$sends" = no ]; then
+    exit 0
+fi
+
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    echo "pre-push: the checks see your uncommitted changes too" >&2
+fi
+if [ -n "$(git ls-files --others --exclude-standard -- '*.py')" ]; then
+    echo "pre-push: the checks see your untracked Python files too" >&2
+fi
+
+just check
+if [ "$bench" = yes ]; then
+    just bench-test
+fi

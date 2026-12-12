@@ -76,11 +76,10 @@ environments = [
     "sys_platform == 'darwin'",
 ]
 
-# mypy's settings for `just typecheck` (scripts/typecheck.py) which lists the errors a
-# branch adds. Most of CUBE is not annotated, so the bodies of unannotated functions are
-# checked too; `--strict` adds mypy's strict checks. `just typecheck --tests` drops the
-# last two exclusions. The Django plugin imports the settings module. It names one
-# that imports without any service running.
+# mypy's settings for `just typecheck`, which lists every error. Most of CUBE is not
+# annotated, so the bodies of unannotated functions are checked too. Test modules and
+# migrations are left out. The Django plugin imports the settings module named below: it
+# imports without any service running.
 [tool.mypy]
 files = ["chris_backend", "scripts"]
 exclude = ["/migrations/", "/tests/", "^scripts/test_[^/]*\\.py$"]
