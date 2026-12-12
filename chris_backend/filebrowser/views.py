@@ -119,10 +119,10 @@ class FileBrowserFolderListQuerySearch(generics.ListAPIView):
             return ChrisFolder.objects.none()
 
         user = self.request.user
-        id = self.request.GET.get("id")
-        pk_dict = {"id": id}
+        folder_id = self.request.GET.get("id")
+        pk_dict = {"id": folder_id}
 
-        if id is None:
+        if folder_id is None:
             path = self.request.GET.get("path", "")
             path = path.strip("/")
             pk_dict = {"path": path}

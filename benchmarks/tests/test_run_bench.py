@@ -76,7 +76,7 @@ def test_filter_tier_axis_drops_topologies_without_it():
         load_tier("full"), topology=None, axis="layers", cap=None, repeat=None
     )
     # only the diamonds have a 'layers' axis
-    assert set(f.topology_axes) == {"diamond", "diamond_constant"}  # nosec B101 - pytest assertion
+    assert set(f.topology_axes) == {"diamond", "diamond_constant"}
 
 
 def test_filter_tier_rejects_unknown_topology_and_axis():
@@ -138,24 +138,22 @@ def test_apply_file_count_fails_a_scenario_that_registered_other_files():
             wrong = apply_file_count(
                 classification, {"files_delta": registered, "files_expected": 50}
             )
-            assert wrong.verdict is Verdict.FAIL  # nosec B101 - pytest assertion
-            assert wrong.criteria == (  # nosec B101 - pytest assertion
+            assert wrong.verdict is Verdict.FAIL
+            assert wrong.criteria == (
                 *classification.criteria,
                 f"files_registered:{registered}/50",
             )
         assert (
-            apply_file_count(  # nosec B101 - pytest assertion
-                classification, {"files_delta": 50, "files_expected": 50}
-            )
+            apply_file_count(classification, {"files_delta": 50, "files_expected": 50})
             is classification
         )
 
     # a scenario that failed otherwise keeps its criteria: its count proves nothing more
     hard = Classification(Verdict.FAIL, ("no_progress",))
-    assert apply_file_count(hard, {"files_delta": 0, "files_expected": 50}) is hard  # nosec B101 - pytest assertion
+    assert apply_file_count(hard, {"files_delta": 0, "files_expected": 50}) is hard
     # nor does the count of one that started while the last cleanup's deletions went on
     assert (
-        apply_file_count(  # nosec B101 - pytest assertion
+        apply_file_count(
             passed, {"files_delta": 40, "files_expected": 50}, settled=False
         )
         is passed
@@ -253,7 +251,7 @@ def test_level_row_rolls_up_db_counters_as_the_worst_repeat_per_window():
     ]
     row = _level_row(LevelResult("diamond", "layers", 8, Verdict.PASS, (), reps))
 
-    assert row["db_counters"] == {  # nosec B101 - pytest assertion
+    assert row["db_counters"] == {
         "workload": {"num_requested": 2, "wal_bytes": 900},
         "cleanup": {"temp_bytes": 70},
     }
@@ -266,7 +264,7 @@ def test_level_row_surfaces_a_counter_reset_instead_of_a_number():
     ]
     row = _level_row(LevelResult("diamond", "layers", 8, Verdict.PASS, (), reps))
 
-    assert row["db_counters"] == {"workload": {"reset": True}}  # nosec B101 - pytest assertion
+    assert row["db_counters"] == {"workload": {"reset": True}}
 
 
 def test_level_row_keeps_the_container_counters_of_a_reset_repeat():
@@ -277,7 +275,7 @@ def test_level_row_keeps_the_container_counters_of_a_reset_repeat():
     row = _level_row(LevelResult("diamond", "layers", 8, Verdict.PASS, (), reps))
 
     workload = row["db_counters"]["workload"]
-    assert workload == {"reset": True, "cgroup_oom_kill": 1}  # nosec B101 - pytest assertion
+    assert workload == {"reset": True, "cgroup_oom_kill": 1}
 
 
 def _resources_scenario(resources, sampler):
@@ -339,13 +337,13 @@ def test_level_row_leaves_out_what_was_not_measured_and_rolls_up_the_sampler():
     )
 
     # a service with no CPU window has no CPU peak, and no job had one either
-    assert row["peak_cpu_pct"] == {"chris": 30.0}  # nosec B101 - pytest assertion
-    assert row["peak_job_cpu_pct"] is None  # nosec B101 - pytest assertion
-    assert row["peak_mem_bytes"] == {"db": 300, "chris": 150}  # nosec B101 - pytest assertion
-    assert row["peak_mem_anon_bytes"] == {"db": 200}  # nosec B101 - pytest assertion
-    assert row["cpu_throttled_s"] == {"db": 0.5}  # nosec B101 - pytest assertion
-    assert row["peak_write_bytes"] == {"db": 10}  # nosec B101 - pytest assertion
-    assert row["sampler"] == {  # nosec B101 - pytest assertion
+    assert row["peak_cpu_pct"] == {"chris": 30.0}
+    assert row["peak_job_cpu_pct"] is None
+    assert row["peak_mem_bytes"] == {"db": 300, "chris": 150}
+    assert row["peak_mem_anon_bytes"] == {"db": 200}
+    assert row["cpu_throttled_s"] == {"db": 0.5}
+    assert row["peak_write_bytes"] == {"db": 10}
+    assert row["sampler"] == {
         "interval_s": 1.0,
         "queue_interval_s": 0.5,
         "max_tick_s": 0.4,
@@ -375,7 +373,7 @@ def test_level_row_of_scenarios_without_a_sampler_summary_has_an_empty_block():
         )
     )
 
-    assert row["sampler"] == {}  # nosec B101 - pytest assertion
+    assert row["sampler"] == {}
 
 
 def test_level_row_without_db_counters_has_an_empty_block():
@@ -390,7 +388,7 @@ def test_level_row_without_db_counters_has_an_empty_block():
         )
     )
 
-    assert row["db_counters"] == {}  # nosec B101 - pytest assertion
+    assert row["db_counters"] == {}
 
 
 # -- Postgres counter windows and run totals ------------------------------------------------
@@ -557,10 +555,10 @@ def test_scenario_counter_windows_match_the_resource_samples_and_cleanup(
         "waits stop",
         "persist",
     ]
-    assert [e for e in events if isinstance(e, str)] == expected  # nosec B101 - pytest assertion
+    assert [e for e in events if isinstance(e, str)] == expected
     workload, cleanup = result.db_counters["workload"], result.db_counters["cleanup"]
-    assert workload == {"wal_bytes": 100, "seconds": 5.0}  # nosec B101 - pytest assertion
-    assert cleanup == {"wal_bytes": 30, "seconds": 3.0}  # nosec B101 - pytest assertion
+    assert workload == {"wal_bytes": 100, "seconds": 5.0}
+    assert cleanup == {"wal_bytes": 30, "seconds": 3.0}
 
 
 def test_the_wait_events_cover_the_workload_and_the_cleanup(monkeypatch, tmp_path):
@@ -571,22 +569,18 @@ def test_the_wait_events_cover_the_workload_and_the_cleanup(monkeypatch, tmp_pat
     )
     windows = runner.fake_waits.windows
 
-    assert runner.fake_waits.docker is runner.docker  # nosec B101 - pytest assertion
-    assert windows["workload"][0] == result.started_at  # nosec B101 - pytest assertion
-    assert (
-        windows["workload"][1]
-        == result.ended_at  # nosec B101 - pytest assertion
-        == windows["cleanup"][0]
-    )
-    assert windows["cleanup"][1] >= result.ended_at  # nosec B101 - pytest assertion
-    assert result.waits == {"samples": 1}  # nosec B101 - pytest assertion
-    assert events[-1][-1] == _Waits.samples  # nosec B101 - pytest assertion
+    assert runner.fake_waits.docker is runner.docker
+    assert windows["workload"][0] == result.started_at
+    assert windows["workload"][1] == result.ended_at == windows["cleanup"][0]
+    assert windows["cleanup"][1] >= result.ended_at
+    assert result.waits == {"samples": 1}
+    assert events[-1][-1] == _Waits.samples
 
     runner, _ = _scenario_runner(monkeypatch, tmp_path, cleanup=False)
     runner.run_scenario(
         make_scenario_params(runner.tier.baseline, 2.0, "linear", "depth", 1, 0)
     )
-    assert runner.fake_waits.windows["cleanup"] is None  # nosec B101 - pytest assertion
+    assert runner.fake_waits.windows["cleanup"] is None
 
 
 def test_a_scenario_that_raises_still_ends_its_wait_events_session(
@@ -606,7 +600,7 @@ def test_a_scenario_that_raises_still_ends_its_wait_events_session(
             make_scenario_params(runner.tier.baseline, 2.0, "linear", "depth", 1, 0)
         )
 
-    assert (events[0], events[-1]) == ("waits start", "waits stop")  # nosec B101 - pytest assertion
+    assert (events[0], events[-1]) == ("waits start", "waits stop")
 
 
 def test_a_scenario_rolls_up_and_persists_the_samples_of_its_workload_window(
@@ -619,10 +613,10 @@ def test_a_scenario_rolls_up_and_persists_the_samples_of_its_workload_window(
     _, _, resources, queues, _ = events[-1]
 
     # the cleanup's late sample is in neither the rollup nor the persisted files
-    assert set(result.resources) == {"db"}  # nosec B101 - pytest assertion
-    assert (resources, queues) == ([IN_WINDOW], [])  # nosec B101 - pytest assertion
-    assert result.sampler == runner.fake_sampler.summary()  # nosec B101 - pytest assertion
-    assert runner.fake_sampler.docker is runner.sampler_docker  # nosec B101 - pytest assertion
+    assert set(result.resources) == {"db"}
+    assert (resources, queues) == ([IN_WINDOW], [])
+    assert result.sampler == runner.fake_sampler.summary()
+    assert runner.fake_sampler.docker is runner.sampler_docker
 
 
 def test_a_scenario_checks_the_files_its_topology_produces_for_all_its_feeds(
@@ -636,10 +630,10 @@ def test_a_scenario_checks_the_files_its_topology_produces_for_all_its_feeds(
     lost = runner.run_scenario(params)
 
     expected = topologies.build("linear", params).expected_files * 4
-    assert runner.files_expected == expected  # nosec B101 - pytest assertion
-    assert passed.classification.verdict is not Verdict.FAIL  # nosec B101 - pytest assertion
-    assert lost.classification.verdict is Verdict.FAIL  # nosec B101 - pytest assertion
-    assert lost.classification.criteria[-1] == (  # nosec B101 - pytest assertion
+    assert runner.files_expected == expected
+    assert passed.classification.verdict is not Verdict.FAIL
+    assert lost.classification.verdict is Verdict.FAIL
+    assert lost.classification.criteria[-1] == (
         f"files_registered:{expected - 1}/{expected}"
     )
 
@@ -654,8 +648,8 @@ def test_a_scenario_after_a_cleanup_that_did_not_settle_leaves_its_count_uncheck
         make_scenario_params(runner.tier.baseline, 2.0, "linear", "depth", 1, 0)
     )
 
-    assert result.classification.verdict is not Verdict.FAIL  # nosec B101 - pytest assertion
-    assert "files_registered_unchecked" in result.notes  # nosec B101 - pytest assertion
+    assert result.classification.verdict is not Verdict.FAIL
+    assert "files_registered_unchecked" in result.notes
 
 
 def test_a_failed_scenario_that_keeps_its_feeds_leaves_the_next_unchecked(
@@ -669,9 +663,9 @@ def test_a_failed_scenario_that_keeps_its_feeds_leaves_the_next_unchecked(
     failed = runner.run_scenario(params)
     after = runner.run_scenario(params)
 
-    assert failed.classification.verdict is Verdict.FAIL  # nosec B101 - pytest assertion
-    assert not runner.settled  # nosec B101 - pytest assertion
-    assert "files_registered_unchecked" in after.notes  # nosec B101 - pytest assertion
+    assert failed.classification.verdict is Verdict.FAIL
+    assert not runner.settled
+    assert "files_registered_unchecked" in after.notes
 
 
 def _quiescing_runner(*readings):
@@ -708,8 +702,8 @@ def test_a_cleanup_that_does_not_quiesce_leaves_cube_unsettled():
         [SimpleNamespace(feed_id=1)], {"feeds": 1, "instances": 1}, notes
     )
 
-    assert not runner.settled  # nosec B101 - pytest assertion
-    assert notes == ["quiesce_incomplete_after_0s"]  # nosec B101 - pytest assertion
+    assert not runner.settled
+    assert notes == ["quiesce_incomplete_after_0s"]
 
 
 def test_cube_settles_only_back_at_the_counts_of_the_last_settled_scenario():
@@ -720,13 +714,13 @@ def test_cube_settles_only_back_at_the_counts_of_the_last_settled_scenario():
     before = {"feeds": 1, "instances": 5}  # the earlier feed was still counted
 
     runner._cleanup_and_quiesce([SimpleNamespace(feed_id=2)], before, [])
-    assert not runner.settled  # nosec B101 - pytest assertion
+    assert not runner.settled
 
     # a scenario that built no feed settles once the counts are back there
     runner = _quiescing_runner((0, 0))
     runner.settled, runner.quiet_counts = False, {"feeds": 0, "instances": 0}
     runner._cleanup_and_quiesce([], {"feeds": 1, "instances": 5}, [])
-    assert runner.settled  # nosec B101 - pytest assertion
+    assert runner.settled
 
 
 def test_a_count_that_fails_in_the_cleanup_leaves_cube_unsettled():
@@ -736,13 +730,13 @@ def test_a_count_that_fails_in_the_cleanup_leaves_cube_unsettled():
     runner._cleanup_and_quiesce(
         [SimpleNamespace(feed_id=1)], {"feeds": 1, "instances": 1}, notes
     )
-    assert not runner.settled  # nosec B101 - pytest assertion
-    assert notes == ["quiesce_incomplete_after_0s"]  # nosec B101 - pytest assertion
+    assert not runner.settled
+    assert notes == ["quiesce_incomplete_after_0s"]
 
     runner = _quiescing_runner(None)
     runner.settled, runner.quiet_counts = False, {"feeds": 0, "instances": 0}
     runner._cleanup_and_quiesce([], {"feeds": 0, "instances": 0}, [])
-    assert not runner.settled  # nosec B101 - pytest assertion
+    assert not runner.settled
 
 
 def test_a_passing_scenario_that_keeps_its_feeds_leaves_cube_settled(
@@ -754,8 +748,8 @@ def test_a_passing_scenario_that_keeps_its_feeds_leaves_cube_settled(
         make_scenario_params(runner.tier.baseline, 2.0, "linear", "depth", 1, 0)
     )
 
-    assert result.classification.verdict is not Verdict.FAIL  # nosec B101 - pytest assertion
-    assert runner.settled  # nosec B101 - pytest assertion
+    assert result.classification.verdict is not Verdict.FAIL
+    assert runner.settled
 
 
 def test_db_deltas_record_the_files_the_topology_produces():
@@ -767,8 +761,8 @@ def test_db_deltas_record_the_files_the_topology_produces():
         {"feeds": 2, "instances": 4, "files": 10}, [SimpleNamespace(feed_id=1)], 60
     )
 
-    assert (deltas["files_delta"], deltas["files_expected"]) == (60, 60)  # nosec B101 - pytest assertion
-    assert deltas["registered_output_bytes"] == 5  # nosec B101 - pytest assertion
+    assert (deltas["files_delta"], deltas["files_expected"]) == (60, 60)
+    assert deltas["registered_output_bytes"] == 5
 
 
 def test_a_scenario_that_starts_unsettled_keeps_the_last_settled_counts(
@@ -781,11 +775,11 @@ def test_a_scenario_that_starts_unsettled_keeps_the_last_settled_counts(
     runner._global_counts = lambda: {"feeds": 3, "instances": 9, "files": 0}
 
     runner.run_scenario(params)
-    assert runner.quiet_counts == {"feeds": 0, "instances": 0}  # nosec B101 - pytest assertion
+    assert runner.quiet_counts == {"feeds": 0, "instances": 0}
 
     runner.settled = True
     runner.run_scenario(params)
-    assert runner.quiet_counts == {"feeds": 3, "instances": 9, "files": 0}  # nosec B101 - pytest assertion
+    assert runner.quiet_counts == {"feeds": 3, "instances": 9, "files": 0}
 
 
 def test_a_scenario_that_keeps_its_feeds_has_no_cleanup_window(monkeypatch, tmp_path):
@@ -794,8 +788,8 @@ def test_a_scenario_that_keeps_its_feeds_has_no_cleanup_window(monkeypatch, tmp_
         make_scenario_params(runner.tier.baseline, 2.0, "linear", "depth", 1, 0)
     )
 
-    assert events.count("snapshot") == 2  # nosec B101 - pytest assertion
-    assert result.db_counters["cleanup"] is None  # nosec B101 - pytest assertion
+    assert events.count("snapshot") == 2
+    assert result.db_counters["cleanup"] is None
 
 
 def test_db_snapshot_survives_failing_reads(monkeypatch):
@@ -811,10 +805,10 @@ def test_db_snapshot_survives_failing_reads(monkeypatch):
     monkeypatch.setattr(run_bench, "server_counters", broken)
 
     # the container half is still read, and nothing escapes into the scenario or run
-    assert runner._db_snapshot() == {"cgroup_write_bytes": 10}  # nosec B101 - pytest assertion
+    assert runner._db_snapshot() == {"cgroup_write_bytes": 10}
 
     runner.docker.cgroup_counters = broken
-    assert runner._db_snapshot() == {}  # nosec B101 - pytest assertion
+    assert runner._db_snapshot() == {}
 
 
 def _run_runner(monkeypatch, tmp_path, snapshots, sleeps):
@@ -855,11 +849,11 @@ def test_run_totals_wait_for_the_statistics_to_settle(monkeypatch, tmp_path):
     ]
     summary = _run_runner(monkeypatch, tmp_path, snapshots, sleeps).run()
 
-    assert sleeps == [RUN_STATS_SETTLE_S]  # nosec B101 - pytest assertion
+    assert sleeps == [RUN_STATS_SETTLE_S]
     run_delta = summary["db_counters"]["run"]
-    assert run_delta == {"num_requested": 0, "seconds": 60.0}  # nosec B101 - pytest assertion
+    assert run_delta == {"num_requested": 0, "seconds": 60.0}
     attribution = summary["environment"]["attribution"]
-    assert attribution["db_counters"] is True  # nosec B101 - pytest assertion
+    assert attribution["db_counters"] is True
 
 
 def test_run_without_readable_counters_skips_the_wait_and_says_why(
@@ -868,15 +862,15 @@ def test_run_without_readable_counters_skips_the_wait_and_says_why(
     sleeps = []
     summary = _run_runner(monkeypatch, tmp_path, [{}, {}], sleeps).run()
 
-    assert sleeps == []  # nosec B101 - pytest assertion
-    assert summary["db_counters"]["run"] is None  # nosec B101 - pytest assertion
+    assert sleeps == []
+    assert summary["db_counters"]["run"] is None
     attribution = summary["environment"]["attribution"]
-    assert attribution["db_counters"] == (  # nosec B101 - pytest assertion
+    assert attribution["db_counters"] == (
         "Postgres counters unreadable: psql: FATAL:  sorry, too many clients already"
     )
     # the empty settings block was reported as it happened
     out = capsys.readouterr().out
-    assert "could not read the Postgres settings" in out  # nosec B101 - pytest assertion
+    assert "could not read the Postgres settings" in out
 
 
 # -- workload plugins ------------------------------------------------------------------
@@ -941,16 +935,16 @@ def test_build_workload_manifest_carries_versions_and_images_keyed_by_role():
         "image": IMAGE,
     }
 
-    assert m["fs"] == expected  # nosec B101 - pytest assertion
+    assert m["fs"] == expected
     # Docker could not tell
-    assert m["ts"]["image"] is None  # nosec B101 - pytest assertion
+    assert m["ts"]["image"] is None
 
 
 def test_the_pinned_registrations_with_their_images_present_match():
     images = dict.fromkeys(_pinned_registrations(), IMAGE)
     problems = _mismatches(_pinned_registrations(), images, docker_available=True)
 
-    assert problems == []  # nosec B101 - pytest assertion
+    assert problems == []
 
 
 def test_another_registered_version_is_a_mismatch_naming_both():
@@ -968,7 +962,7 @@ def test_another_registered_version_is_a_mismatch_naming_both():
         "not only the pinned 1.0.13"
     ]
 
-    assert _mismatches(plugins) == expected  # nosec B101 - pytest assertion
+    assert _mismatches(plugins) == expected
 
 
 def test_another_version_or_image_reference_is_a_mismatch():
@@ -982,7 +976,7 @@ def test_another_version_or_image_reference_is_a_mismatch():
         "fnndsc/dbg-bigfiles@sha256:b956",
     ]
 
-    assert _mismatches(plugins) == expected  # nosec B101 - pytest assertion
+    assert _mismatches(plugins) == expected
 
 
 def test_an_absent_image_is_a_mismatch_only_when_docker_can_tell():
@@ -993,16 +987,16 @@ def test_an_absent_image_is_a_mismatch_only_when_docker_can_tell():
         "not present"
     ]
 
-    assert _mismatches(plugins, images, True) == expected  # nosec B101 - pytest assertion
-    assert _mismatches(plugins, images, False) == []  # nosec B101 - pytest assertion
+    assert _mismatches(plugins, images, True) == expected
+    assert _mismatches(plugins, images, False) == []
 
 
 def test_an_image_docker_could_not_read_is_a_mismatch_with_its_error():
     images = {PluginRole.FS: IMAGE, PluginRole.TS: {"error": "500 Server Error"}}
     problems = _mismatches(_pinned_registrations(), images, docker_available=True)
 
-    assert len(problems) == 1  # nosec B101 - pytest assertion
-    assert "could not be read: 500 Server Error" in problems[0]  # nosec B101 - pytest assertion
+    assert len(problems) == 1
+    assert "could not be read: 500 Server Error" in problems[0]
 
 
 def test_an_unpinned_or_unregistered_workload_plugin_is_a_mismatch():
@@ -1016,18 +1010,18 @@ def test_an_unpinned_or_unregistered_workload_plugin_is_a_mismatch():
         "pl-simpledsapp is not pinned in benchmarks/chrisomatic/benchmark.yml",
     ]
 
-    assert sorted(_mismatches(plugins)) == expected  # nosec B101 - pytest assertion
+    assert sorted(_mismatches(plugins)) == expected
 
 
 def test_pin_mismatch_message_lists_the_problems_and_each_remedy():
     msg = pin_mismatch_message(PINS, ["one", "two"])
     listed = "benchmarks/chrisomatic/benchmark.yml pins:\n  - one\n  - two\n"
 
-    assert listed in msg  # nosec B101 - pytest assertion
+    assert listed in msg
     # the pin bench-start was given comes first: a reset would delete the dev data
-    assert msg.index("--plugins") < msg.index("bench-nuke")  # nosec B101 - pytest assertion
-    assert "'just bench-start benchmark.yml'" in msg  # nosec B101 - pytest assertion
-    assert "'just bench-pull-plugins benchmark.yml'" in msg  # nosec B101 - pytest assertion
+    assert msg.index("--plugins") < msg.index("bench-nuke")
+    assert "'just bench-start benchmark.yml'" in msg
+    assert "'just bench-pull-plugins benchmark.yml'" in msg
 
 
 def test_resolve_plugin_records_a_plugin_cube_does_not_have():
@@ -1036,7 +1030,7 @@ def test_resolve_plugin_records_a_plugin_cube_does_not_have():
 
     record = resolve_plugin(SimpleNamespace(get_plugin=missing), "dbg-bigfiles")
 
-    assert record["matches"] == 0 and record["id"] is None  # nosec B101 - pytest assertion
+    assert record["matches"] == 0 and record["id"] is None
 
 
 def test_resolve_plugin_raises_other_api_errors():
@@ -1050,7 +1044,7 @@ def test_resolve_plugin_raises_other_api_errors():
 def test_committed_pin_pins_every_workload_plugin():
     names = set(run_bench.PLUGIN_NAMES.values())
 
-    assert names <= set(load_pins().plugins)  # nosec B101 - pytest assertion
+    assert names <= set(load_pins().plugins)
 
 
 def _connect(monkeypatch, tmp_path, registered, images=None, missing=()):
@@ -1081,7 +1075,7 @@ def _connect(monkeypatch, tmp_path, registered, images=None, missing=()):
     return BenchmarkRunner(
         url="http://chris:8000/api/v1/",
         username="chris",
-        password="chris1234",  # nosec B106 - the dev stack's test user
+        password="chris1234",
         tier=load_tier("smoke"),
         pins=load_pins(),
         store=ResultsStore(tmp_path),
@@ -1099,8 +1093,8 @@ def test_runner_starts_on_the_pinned_registrations(monkeypatch, tmp_path):
     runner = _connect(monkeypatch, tmp_path, registered, images)
     expected = dict.fromkeys(PluginRole, IMAGE)
 
-    assert set(runner.plugin_ids) == set(PluginRole)  # nosec B101 - pytest assertion
-    assert runner.plugin_images == expected  # nosec B101 - pytest assertion
+    assert set(runner.plugin_ids) == set(PluginRole)
+    assert runner.plugin_images == expected
 
 
 def test_runner_refuses_to_start_on_other_registrations(monkeypatch, tmp_path):
@@ -1132,7 +1126,7 @@ def test_runner_refuses_to_start_without_a_worker_of_cube_s(monkeypatch, tmp_pat
 def test_missing_services_says_none_when_docker_cannot_tell():
     docker = SimpleNamespace(available=False, find_service=None)
 
-    assert run_bench.missing_services(docker, ("chris",)) == []  # nosec B101 - pytest assertion
+    assert run_bench.missing_services(docker, ("chris",)) == []
 
 
 def test_runner_refuses_to_start_when_a_pinned_image_is_absent(monkeypatch, tmp_path):
@@ -1151,21 +1145,21 @@ def test_runner_lists_a_plugin_cube_does_not_have_with_the_other_problems(
         _connect(monkeypatch, tmp_path, registered)
     message = str(refused.value)
 
-    assert "dbg-bigfiles is not registered" in message  # nosec B101 - pytest assertion
-    assert "pl-simpledsapp 2.1.4 is registered" in message  # nosec B101 - pytest assertion
+    assert "dbg-bigfiles is not registered" in message
+    assert "pl-simpledsapp 2.1.4 is registered" in message
 
 
 def test_run_records_how_it_samples(monkeypatch, tmp_path):
     env = _run_runner(monkeypatch, tmp_path, [{}, {}], []).run()["environment"]
 
-    assert env["sampler"] == sampler_record(  # nosec B101 - pytest assertion
+    assert env["sampler"] == sampler_record(
         run_bench.STATS_INTERVAL_S,
         run_bench.QUEUE_INTERVAL_S,
         run_bench.SAMPLER_WORKERS,
         queues=CELERY_QUEUES,
     )
-    assert env["attribution"]["resource_sampling"] is True  # nosec B101 - pytest assertion
-    assert env["attribution"]["wait_events"] == "no engine"  # nosec B101 - pytest assertion
+    assert env["attribution"]["resource_sampling"] is True
+    assert env["attribution"]["wait_events"] == "no engine"
 
 
 def test_a_scenario_persists_the_samples_its_rollups_used(tmp_path):
@@ -1198,14 +1192,14 @@ def test_a_scenario_persists_the_samples_its_rollups_used(tmp_path):
     scenario = json.loads(
         (runner.store.run_dir / f"scenarios/{sid}/scenario.json").read_text()
     )
-    assert scenario["observer"]["sampler"]["ticks"] == 4  # nosec B101 - pytest assertion
+    assert scenario["observer"]["sampler"]["ticks"] == 4
     rows = runner.store.read_jsonl("docker_stats.jsonl")
     persisted = [(r["container"], r["cpu_pct"]) for r in rows]
-    assert persisted == [("db", None)]  # nosec B101 - pytest assertion
-    assert len(runner.store.read_jsonl("queue_depths.jsonl")) == 1  # nosec B101 - pytest assertion
-    assert scenario["waits"] == {"samples": 1}  # nosec B101 - pytest assertion
+    assert persisted == [("db", None)]
+    assert len(runner.store.read_jsonl("queue_depths.jsonl")) == 1
+    assert scenario["waits"] == {"samples": 1}
     persisted = runner.store.read_jsonl(f"scenarios/{sid}/pg_waits.jsonl")
-    assert persisted == waits  # nosec B101 - pytest assertion
+    assert persisted == waits
 
 
 def test_run_records_why_the_resources_were_not_sampled(monkeypatch, tmp_path):
@@ -1216,7 +1210,7 @@ def test_run_records_why_the_resources_were_not_sampled(monkeypatch, tmp_path):
     env = runner.run()["environment"]
 
     reason = env["attribution"]["resource_sampling"]
-    assert reason == "permission denied"  # nosec B101 - pytest assertion
+    assert reason == "permission denied"
 
 
 def test_run_records_the_plugins_images_and_the_pin(monkeypatch, tmp_path):
@@ -1225,8 +1219,8 @@ def test_run_records_the_plugins_images_and_the_pin(monkeypatch, tmp_path):
     runner.plugin_images = {PluginRole.FS: IMAGE}
     env = runner.run()["environment"]
 
-    assert env["workload_plugins"]["fs"]["image"] == IMAGE  # nosec B101 - pytest assertion
-    assert env["workload_plugins_pin"] == runner.pins.record()  # nosec B101 - pytest assertion
+    assert env["workload_plugins"]["fs"]["image"] == IMAGE
+    assert env["workload_plugins_pin"] == runner.pins.record()
 
 
 def test_main_checks_against_the_pin_it_is_given(monkeypatch, tmp_path):
@@ -1247,4 +1241,4 @@ def test_main_checks_against_the_pin_it_is_given(monkeypatch, tmp_path):
     monkeypatch.setattr(run_bench, "BenchmarkRunner", Runner)
     run_bench.main(["--plugins", str(pin), "--results-dir", str(tmp_path / "results")])
 
-    assert seen["pins"] == load_pins(pin)  # nosec B101 - pytest assertion
+    assert seen["pins"] == load_pins(pin)

@@ -71,7 +71,7 @@ TASK_QUEUES = {
     "plugininstances.tasks.delete_plugin_instances_jobs_from_remote": PERIODIC,
     # Celery's own, which django-celery-beat's scheduler runs daily (result_expires)
     "celery.backend_cleanup": PERIODIC,
-    "plugininstances.tasks.sum": SUBMIT,
+    "plugininstances.tasks.add": SUBMIT,
     "core.celery.debug_task": SUBMIT,
 }
 

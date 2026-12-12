@@ -59,7 +59,7 @@ RUN_COUNTERS = (
     "seconds",
 )
 
-_VERDICT_SEVERITY = {"PASS": 0, "DEGRADED": 1, "FAIL": 2}
+_VERDICT_SEVERITY = {"PASS": 0, "DEGRADED": 1, "FAIL": 2}  # nosec B105 - not a password
 
 
 # --- data contracts ---------------------------------------------------------------------

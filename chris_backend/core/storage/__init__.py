@@ -12,8 +12,6 @@ Note to developers: historically, *ChRIS* was tightly-coupled to OpenStack Swift
 variable and function names use Swift terminology.
 """
 
-from typing import Dict
-
 from .storagemanager import (
     StorageManager,
     StorageObject,

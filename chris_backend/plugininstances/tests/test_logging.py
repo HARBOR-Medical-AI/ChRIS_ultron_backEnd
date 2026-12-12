@@ -7,7 +7,7 @@ settings.
 import json
 import logging
 import os
-import subprocess  # nosec B404 - runs this interpreter on a literal program
+import subprocess
 import sys
 from unittest import mock
 
@@ -339,7 +339,7 @@ print(json.dumps({'handlers': sorted(settings.LOGGING['handlers']),
 
     def test_the_benchmark_logs_the_apps_at_info_and_writes_no_file(self):
         env = {**os.environ, "DJANGO_SETTINGS_MODULE": "config.settings.benchmark"}
-        process = subprocess.run(  # nosec B603 nosemgrep - a literal program
+        process = subprocess.run(  # nosemgrep - a literal program
             [sys.executable, "-c", self.PROGRAM],
             env=env,
             text=True,

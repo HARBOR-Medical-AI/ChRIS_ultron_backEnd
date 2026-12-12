@@ -118,7 +118,7 @@ def test_build_dispatch():
     assert build("linear", P()).kind == "linear"
     assert build("fanout_fanin", P()).kind == "fanout_fanin"
     assert build("diamond", P()).kind == "diamond"
-    assert build("diamond_constant", P()).kind == "diamond_constant"  # nosec B101 - pytest assertion
+    assert build("diamond_constant", P()).kind == "diamond_constant"
 
 
 # -- constant-data diamond -------------------------------------------------------------
@@ -140,20 +140,20 @@ def test_constant_data_filters_keep_each_file_once(branches):
     filters = constant_data_filters(branches)
     names = _names(1000, layer=2)
 
-    assert len(filters) == branches  # nosec B101 - pytest assertion
+    assert len(filters) == branches
     # CUBE splits the parameter on commas and keeps it in a 600-character field
-    assert all("," not in f for f in filters)  # nosec B101 - pytest assertion
-    assert len(",".join(filters)) <= 600  # nosec B101 - pytest assertion
+    assert all("," not in f for f in filters)
+    assert len(",".join(filters)) <= 600
     kept = [sum(1 for f in filters if re.search(f, name)) for name in names]
-    assert kept == [1] * len(names)  # nosec B101 - pytest assertion
+    assert kept == [1] * len(names)
 
 
 def test_constant_data_filters_past_the_tenth_branch_keep_nothing():
     filters = constant_data_filters(12)
     names = _names(100, layer=1)
 
-    assert filters[10:] == ("(?!)", "(?!)")  # nosec B101 - pytest assertion
-    assert not any(re.search(f, n) for f in filters[10:] for n in names)  # nosec B101 - pytest assertion
+    assert filters[10:] == ("(?!)", "(?!)")
+    assert not any(re.search(f, n) for f in filters[10:] for n in names)
 
 
 def test_constant_data_filters_reject_no_branches():
@@ -167,24 +167,23 @@ def test_diamond_constant_pairs_each_branch_with_its_filter():
     )
     merge = _by_key(topo)["merge1"]
 
-    assert topo.kind == "diamond_constant"  # nosec B101 - pytest assertion
+    assert topo.kind == "diamond_constant"
     # the executor lists the parents in this order, which CUBE pairs with the filters
-    assert merge.parents == ("l1b0", "l1b1", "l1b2", "l1b3")  # nosec B101 - pytest assertion
-    assert merge.params == {  # nosec B101 - pytest assertion
+    assert merge.parents == ("l1b0", "l1b1", "l1b2", "l1b3")
+    assert merge.params == {
         "filter": "[048][.]dat$,[159][.]dat$,[26][.]dat$,[37][.]dat$",
         "groupByInstance": True,
     }
-    assert merge.output_files == 10  # nosec B101 - pytest assertion
+    assert merge.output_files == 10
 
 
 def test_diamond_constant_has_the_shape_of_the_diamond():
     constant = build_layered_diamond(3, 2, 5, "1KiB", constant_data=True)
     multiplying = build_layered_diamond(3, 2, 5, "1KiB")
 
-    assert (
-        [(n.key, n.role, n.parents) for n in constant.nodes]  # nosec B101 - pytest assertion
-        == [(n.key, n.role, n.parents) for n in multiplying.nodes]
-    )
+    assert [(n.key, n.role, n.parents) for n in constant.nodes] == [
+        (n.key, n.role, n.parents) for n in multiplying.nodes
+    ]
 
 
 # -- expected files --------------------------------------------------------------------
@@ -194,7 +193,7 @@ def test_diamond_constant_has_the_shape_of_the_diamond():
 @pytest.mark.parametrize("depth,file_count", [(1, 1), (2, 10), (4, 100000)])
 def test_linear_expected_files(depth, file_count):
     topo = build_linear(depth, file_count, "1KiB")
-    assert topo.expected_files == file_count * (1 + depth)  # nosec B101 - pytest assertion
+    assert topo.expected_files == file_count * (1 + depth)
 
 
 @pytest.mark.parametrize(
@@ -203,7 +202,7 @@ def test_linear_expected_files(depth, file_count):
 def test_fanout_fanin_expected_files(branches, merges, file_count):
     topo = build_fanout_fanin(branches, file_count, "1KiB", merges=merges)
     expected = file_count * (1 + branches + merges * branches)
-    assert topo.expected_files == expected  # nosec B101 - pytest assertion
+    assert topo.expected_files == expected
 
 
 @pytest.mark.parametrize(
@@ -213,12 +212,12 @@ def test_fanout_fanin_expected_files(branches, merges, file_count):
 def test_diamond_expected_files(branches, layers, file_count):
     topo = build_layered_diamond(branches, layers, file_count, "1KiB")
     grown = sum(branches**layer for layer in range(1, layers + 1))
-    assert topo.expected_files == file_count * (1 + 2 * grown)  # nosec B101 - pytest assertion
+    assert topo.expected_files == file_count * (1 + 2 * grown)
 
 
 def test_diamond_expected_files_match_a_measured_run():
     # diamond · layers = 8 registered 1,747,610 files (run 2026-09-17T072731Z)
-    assert build_layered_diamond(4, 8, 10, "1KiB").expected_files == 1_747_610  # nosec B101 - pytest assertion
+    assert build_layered_diamond(4, 8, 10, "1KiB").expected_files == 1_747_610
 
 
 @pytest.mark.parametrize(
@@ -228,4 +227,4 @@ def test_diamond_constant_expected_files(branches, layers, file_count):
     topo = build_layered_diamond(
         branches, layers, file_count, "1KiB", constant_data=True
     )
-    assert topo.expected_files == file_count * (1 + layers * (branches + 1))  # nosec B101 - pytest assertion
+    assert topo.expected_files == file_count * (1 + layers * (branches + 1))

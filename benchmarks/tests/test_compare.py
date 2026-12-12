@@ -133,9 +133,9 @@ def test_postgres_setting_difference_is_a_caution():
     )
     by_field = {d.field: d for d in c.diffs}
 
-    assert c.status == "caution"  # nosec B101 - pytest assertion
-    assert by_field["postgres.shared_buffers"].candidate == "1GB"  # nosec B101 - pytest assertion
-    assert by_field["postgres.TimeZone"].severity == "warning"  # nosec B101 - pytest assertion
+    assert c.status == "caution"
+    assert by_field["postgres.shared_buffers"].candidate == "1GB"
+    assert by_field["postgres.TimeZone"].severity == "warning"
 
 
 def test_unrecorded_postgres_settings_give_a_single_caution():
@@ -143,8 +143,8 @@ def test_unrecorded_postgres_settings_give_a_single_caution():
     c = check_comparability(_env(), _env(postgres=_pg()))
     pg = [d for d in c.diffs if d.field.startswith("postgres")]
 
-    assert c.status == "caution"  # nosec B101 - pytest assertion
-    assert [(d.field, d.baseline, d.candidate) for d in pg] == [  # nosec B101 - pytest assertion
+    assert c.status == "caution"
+    assert [(d.field, d.baseline, d.candidate) for d in pg] == [
         ("postgres", "not recorded", "recorded")
     ]
 
@@ -160,8 +160,8 @@ def test_table_options_and_alter_system_overrides_are_cautions():
         for d in check_comparability(_env(postgres=_pg()), _env(postgres=altered)).diffs
     }
 
-    assert "postgres.altered" in fields  # nosec B101 - pytest assertion
-    assert "postgres.table_options.core_chrisfile" in fields  # nosec B101 - pytest assertion
+    assert "postgres.altered" in fields
+    assert "postgres.table_options.core_chrisfile" in fields
 
 
 def _limits(shm):
@@ -181,9 +181,9 @@ def test_container_limit_difference_is_a_caution():
     )
     shm = [d for d in c.diffs if d.field == "limits.db.shm_size"]
 
-    assert c.status == "caution"  # nosec B101 - pytest assertion
+    assert c.status == "caution"
     changes = [(d.baseline, d.candidate) for d in shm]
-    assert changes == [(67108864, 1073741824)]  # nosec B101 - pytest assertion
+    assert changes == [(67108864, 1073741824)]
 
 
 def test_unrecorded_limits_give_a_single_caution():
@@ -191,7 +191,7 @@ def test_unrecorded_limits_give_a_single_caution():
         d.field for d in check_comparability(_env(), _env(limits=_limits(1))).diffs
     ]
 
-    assert fields == ["limits"]  # nosec B101 - pytest assertion
+    assert fields == ["limits"]
 
 
 def test_db_broker_and_cache_image_differences_are_informational():
@@ -201,9 +201,9 @@ def test_db_broker_and_cache_image_differences_are_informational():
             _env(images={service: {"image_id": "sha256:b"}}),
         )
 
-        assert c.status == "comparable"  # nosec B101 - pytest assertion
+        assert c.status == "comparable"
         severities = [d.severity for d in c.diffs if d.field == f"images.{service}"]
-        assert severities == ["info"]  # nosec B101 - pytest assertion
+        assert severities == ["info"]
 
 
 def test_broker_image_missing_from_an_older_run_is_informational():
@@ -213,8 +213,8 @@ def test_broker_image_missing_from_an_older_run_is_informational():
 
     diffs = [(d.field, d.severity) for d in c.diffs]
 
-    assert c.status == "comparable"  # nosec B101 - pytest assertion
-    assert diffs == [("images.chris-broker", "info")]  # nosec B101 - pytest assertion
+    assert c.status == "comparable"
+    assert diffs == [("images.chris-broker", "info")]
 
 
 def test_a_run_from_before_the_rename_compares_under_the_current_names():
@@ -233,14 +233,14 @@ def test_a_run_from_before_the_rename_compares_under_the_current_names():
     }
     expected = {"limits.chris-broker.cpus": (2.0, 1.0, "warning")}
 
-    assert diffs == expected  # nosec B101 - pytest assertion
+    assert diffs == expected
 
     # in either order: a run made later from an older checkout records the old name too
     mirrored = {
         d.field: (d.candidate, d.baseline, d.severity)
         for d in check_comparability(new, old).diffs
     }
-    assert mirrored == expected  # nosec B101 - pytest assertion
+    assert mirrored == expected
 
 
 def test_a_later_run_that_records_an_old_name_shows_it():
@@ -251,7 +251,7 @@ def test_a_later_run_that_records_an_old_name_shows_it():
     fields = sorted(d.field for d in check_comparability(new, leftover).diffs)
 
     assert fields == [
-        "limits.dragonflydb.cpus",  # nosec B101 - pytest assertion
+        "limits.dragonflydb.cpus",
         "limits.dragonflydb.mem_limit",
     ]
 
@@ -270,19 +270,15 @@ def test_runs_sampled_differently_are_a_caution():
         (d.field, d.baseline, d.candidate, d.severity)
         for d in check_comparability(_env(), _env(sampler=SAMPLER)).diffs
     ]
-    assert rows == [  # nosec B101 - pytest assertion
-        ("sampler", "not recorded", "recorded", "warning")
-    ]
+    assert rows == [("sampler", "not recorded", "recorded", "warning")]
 
     slower = _env(sampler={**SAMPLER, "interval_s": 2.0})
     rows = [
         (d.field, d.baseline, d.candidate, d.severity)
         for d in check_comparability(_env(sampler=SAMPLER), slower).diffs
     ]
-    assert rows == [("sampler.interval_s", 1.0, 2.0, "warning")]  # nosec B101 - pytest assertion
-    assert not check_comparability(  # nosec B101 - pytest assertion
-        _env(sampler=SAMPLER), _env(sampler=SAMPLER)
-    ).diffs
+    assert rows == [("sampler.interval_s", 1.0, 2.0, "warning")]
+    assert not check_comparability(_env(sampler=SAMPLER), _env(sampler=SAMPLER)).diffs
 
 
 # -- delta classification ------------------------------------------------------------------
@@ -463,7 +459,7 @@ def test_trend_tables_follow_a_dotted_metric_into_nested_values():
     ]
     ((_, _, rows),) = trend_tables(runs, "peak_write_bytes.db")
 
-    assert rows[0] == [8, 300, 200, 100]  # nosec B101 - pytest assertion
+    assert rows[0] == [8, 300, 200, 100]
 
 
 def test_trend_tables_find_a_renamed_service_under_its_old_name_in_older_runs_only():
@@ -485,7 +481,7 @@ def test_trend_tables_find_a_renamed_service_under_its_old_name_in_older_runs_on
     ]
     ((_, _, rows),) = trend_tables(runs, "peak_cpu_pct.chris-broker")
 
-    assert rows[0] == [8, 7.5, 0.0, None]  # nosec B101 - pytest assertion
+    assert rows[0] == [8, 7.5, 0.0, None]
 
 
 # -- CLI ---------------------------------------------------------------------------------
@@ -568,11 +564,11 @@ def test_trend_tables_reach_per_process_type_counters_and_tolerate_scalars():
     ]
     ((_, _, rows),) = trend_tables(runs, f"db_counters.workload.{io_key}")
 
-    assert rows[0] == [1, 10, 20]  # nosec B101 - pytest assertion
+    assert rows[0] == [1, 10, 20]
 
     # a path through a scalar finds nothing rather than failing
     ((_, _, rows),) = trend_tables(runs, "makespan_median_s.x")
-    assert rows[0] == [1, None, None]  # nosec B101 - pytest assertion
+    assert rows[0] == [1, None, None]
 
 
 def test_a_trend_of_a_sampled_metric_says_how_each_run_was_sampled(tmp_path):
@@ -591,7 +587,7 @@ def test_a_trend_of_a_sampled_metric_says_how_each_run_was_sampled(tmp_path):
                 str(old),
                 str(new),
                 "--out",
-                str(out),  # nosec B101 - pytest assertion
+                str(out),
                 "--metric",
                 "peak_cpu_pct.db",
             ]
@@ -603,7 +599,7 @@ def test_a_trend_of_a_sampled_metric_says_how_each_run_was_sampled(tmp_path):
         "lower bounds); B: one-shot reads, CPU between consecutive readings: every "
         "1.0 s, queues every 0.5 s, 8 workers._"
     )
-    assert note in (out / "compare.md").read_text()  # nosec B101 - pytest assertion
+    assert note in (out / "compare.md").read_text()
 
     # a metric the sampler does not produce gets no note
     assert (
@@ -612,7 +608,7 @@ def test_a_trend_of_a_sampled_metric_says_how_each_run_was_sampled(tmp_path):
                 str(old),
                 str(new),
                 "--out",
-                str(out),  # nosec B101 - pytest assertion
+                str(out),
                 "--metric",
                 "makespan_median_s",
             ]
@@ -620,7 +616,7 @@ def test_a_trend_of_a_sampled_metric_says_how_each_run_was_sampled(tmp_path):
         == 0
     )
     md = (out / "compare.md").read_text()
-    assert "sampled differently" not in md  # nosec B101 - pytest assertion
+    assert "sampled differently" not in md
 
 
 def _trend_note(tmp_path, envs, metric, row):
@@ -654,7 +650,7 @@ def test_a_trend_says_so_whatever_part_of_the_sampler_differs(tmp_path):
                 metric,
                 row,
             )
-            assert len(note) == 1, (metric, other["sampler"])  # nosec B101 - pytest assertion
+            assert len(note) == 1, (metric, other["sampler"])
 
     # runs sampled alike get no note
     alike = _trend_note(
@@ -663,7 +659,7 @@ def test_a_trend_says_so_whatever_part_of_the_sampler_differs(tmp_path):
         "peak_queue_depth.main2",
         rows["peak_queue_depth.main2"],
     )
-    assert alike == []  # nosec B101 - pytest assertion
+    assert alike == []
 
 
 def test_main_finds_a_renamed_services_metric_in_older_runs(tmp_path):
@@ -675,14 +671,14 @@ def test_main_finds_a_renamed_services_metric_in_older_runs(tmp_path):
 
     assert (
         main(
-            [str(p) for p in paths]  # nosec B101 - pytest assertion
+            [str(p) for p in paths]
             + ["--out", str(out), "--metric", "peak_cpu_pct.chris-broker"]
         )
         == 0
     )
     md = (out / "compare.md").read_text()
-    assert "| 1 | 7.5 | 5.2 |" in md  # nosec B101 - pytest assertion
-    assert "not found" not in md  # nosec B101 - pytest assertion
+    assert "| 1 | 7.5 | 5.2 |" in md
+    assert "not found" not in md
 
 
 def test_main_renders_a_two_run_trend_for_an_explicit_metric(tmp_path):
@@ -694,18 +690,18 @@ def test_main_renders_a_two_run_trend_for_an_explicit_metric(tmp_path):
 
     assert (
         main(
-            [str(p) for p in paths]  # nosec B101 - pytest assertion
+            [str(p) for p in paths]
             + ["--out", str(out), "--metric", "peak_write_bytes.db"]
         )
         == 0
     )
     md = (out / "compare.md").read_text()
-    assert "## Trend — peak_write_bytes.db across 2 runs" in md  # nosec B101 - pytest assertion
-    assert "| 1 | 300 | 200 |" in md  # nosec B101 - pytest assertion
+    assert "## Trend — peak_write_bytes.db across 2 runs" in md
+    assert "| 1 | 300 | 200 |" in md
 
     # without --metric two runs keep the short report
-    assert main([str(p) for p in paths] + ["--out", str(out)]) == 0  # nosec B101 - pytest assertion
-    assert "## Trend" not in (out / "compare.md").read_text()  # nosec B101 - pytest assertion
+    assert main([str(p) for p in paths] + ["--out", str(out)]) == 0
+    assert "## Trend" not in (out / "compare.md").read_text()
 
 
 def test_render_markdown_shows_whole_run_counters_side_by_side():
@@ -715,10 +711,10 @@ def test_render_markdown_shows_whole_run_counters_side_by_side():
     cand.summary["db_counters"] = {"run": {"reset": True, "cgroup_oom_kill": 1}}
     md = render_markdown(compare_runs(base, cand))
 
-    assert "## Postgres over the whole run" in md  # nosec B101 - pytest assertion
-    assert "| num_requested | 17 | — | — |" in md  # nosec B101 - pytest assertion
-    assert "| reset | — | True | — |" in md  # nosec B101 - pytest assertion
-    assert "| cgroup_oom_kill | — | 1 | — |" in md  # nosec B101 - pytest assertion
+    assert "## Postgres over the whole run" in md
+    assert "| num_requested | 17 | — | — |" in md
+    assert "| reset | — | True | — |" in md
+    assert "| cgroup_oom_kill | — | 1 | — |" in md
 
 
 def test_whole_run_counters_include_wal_zero_fill():
@@ -731,14 +727,14 @@ def test_whole_run_counters_include_wal_zero_fill():
     }
     md = render_markdown(compare_runs(base, cand))
 
-    assert "| wal_init_bytes | — | 1073741824 | — |" in md  # nosec B101 - pytest assertion
-    assert "| cgroup_write_bytes | 1000 | 900 | -10.0% |" in md  # nosec B101 - pytest assertion
+    assert "| wal_init_bytes | — | 1073741824 | — |" in md
+    assert "| cgroup_write_bytes | 1000 | 900 | -10.0% |" in md
 
 
 def test_render_markdown_omits_run_counters_for_older_runs():
     md = render_markdown(compare_runs(_run("A", [_lvl()]), _run("B", [_lvl()])))
 
-    assert "Postgres over the whole run" not in md  # nosec B101 - pytest assertion
+    assert "Postgres over the whole run" not in md
 
 
 def test_main_trend_accepts_a_dotted_metric(tmp_path):
@@ -754,14 +750,14 @@ def test_main_trend_accepts_a_dotted_metric(tmp_path):
 
     assert (
         main(
-            [str(p) for p in paths]  # nosec B101 - pytest assertion
+            [str(p) for p in paths]
             + ["--out", str(out), "--metric", "db_counters.workload.num_requested"]
         )
         == 0
     )
     md = (out / "compare.md").read_text()
-    assert "| 1 | 0 | 1 | 2 |" in md  # nosec B101 - pytest assertion
-    assert "not found" not in md  # nosec B101 - pytest assertion
+    assert "| 1 | 0 | 1 | 2 |" in md
+    assert "not found" not in md
 
 
 def test_render_markdown_echoes_policy_thresholds():
@@ -816,7 +812,7 @@ def _severities(base, cand, **cand_env):
 def test_identical_workload_plugins_are_comparable():
     status, severities = _severities(_plugins(), _plugins())
 
-    assert (status, severities) == ("comparable", {})  # nosec B101 - pytest assertion
+    assert (status, severities) == ("comparable", {})
 
 
 def test_another_workload_plugin_name_or_version_is_a_blocker():
@@ -826,8 +822,8 @@ def test_another_workload_plugin_name_or_version_is_a_blocker():
     ):
         status, severities = _severities(_plugins(), other)
 
-        assert status == "not_comparable"  # nosec B101 - pytest assertion
-        assert severities == {field: "blocker"}  # nosec B101 - pytest assertion
+        assert status == "not_comparable"
+        assert severities == {field: "blocker"}
 
 
 def test_another_reference_to_the_same_image_is_information():
@@ -838,16 +834,16 @@ def test_another_reference_to_the_same_image_is_information():
     )
     status, severities = _severities(_plugins(), other)
 
-    assert status == "comparable"  # nosec B101 - pytest assertion
-    assert severities == {REFERENCE: "info"}  # nosec B101 - pytest assertion
+    assert status == "comparable"
+    assert severities == {REFERENCE: "info"}
 
 
 def test_other_image_digests_or_a_local_build_are_a_caution():
     for digests in (("fnndsc/pl-topologicalcopy@sha256:2e1b",), ()):
         status, severities = _severities(_plugins(), _plugins(digests=digests))
 
-        assert status == "caution"  # nosec B101 - pytest assertion
-        assert severities == {DIGESTS: "warning"}  # nosec B101 - pytest assertion
+        assert status == "caution"
+        assert severities == {DIGESTS: "warning"}
 
 
 def test_two_references_to_other_digests_are_a_caution_without_image_records():
@@ -855,8 +851,8 @@ def test_two_references_to_other_digests_are_a_caution_without_image_records():
     other = _plugins(dock_image="fnndsc/pl-topologicalcopy@sha256:2e1b", digests=None)
     status, severities = _severities(_plugins(digests=None), other)
 
-    assert status == "caution"  # nosec B101 - pytest assertion
-    assert severities == {REFERENCE: "warning"}  # nosec B101 - pytest assertion
+    assert status == "caution"
+    assert severities == {REFERENCE: "warning"}
 
 
 def test_images_recorded_for_some_roles_only_are_a_caution():
@@ -864,8 +860,8 @@ def test_images_recorded_for_some_roles_only_are_a_caution():
     cand = {**base, "fs": {**base["fs"], "image": None}}
     status, severities = _severities(base, cand)
 
-    assert status == "caution"  # nosec B101 - pytest assertion
-    assert severities == {"workload_plugins.fs.digests": "warning"}  # nosec B101 - pytest assertion
+    assert status == "caution"
+    assert severities == {"workload_plugins.fs.digests": "warning"}
 
 
 def test_another_pin_with_the_same_plugins_is_information():
@@ -881,8 +877,8 @@ def test_another_pin_with_the_same_plugins_is_information():
         "workload_plugins_pin.sha256": "info",
     }
 
-    assert c.status == "comparable"  # nosec B101 - pytest assertion
-    assert severities == expected  # nosec B101 - pytest assertion
+    assert c.status == "comparable"
+    assert severities == expected
 
 
 def test_a_baseline_without_image_records_gives_a_single_caution():
@@ -898,8 +894,8 @@ def test_a_baseline_without_image_records_gives_a_single_caution():
         "workload_plugins_pin.sha256": "info",
     }
 
-    assert status == "caution"  # nosec B101 - pytest assertion
-    assert severities == expected  # nosec B101 - pytest assertion
+    assert status == "caution"
+    assert severities == expected
 
 
 def test_a_run_before_workload_plugins_were_recorded_gives_a_single_caution():
@@ -907,4 +903,4 @@ def test_a_run_before_workload_plugins_were_recorded_gives_a_single_caution():
     diffs = [(d.field, d.baseline, d.candidate) for d in c.diffs]
     expected = [("workload_plugins", "not recorded", "recorded")]
 
-    assert diffs == expected  # nosec B101 - pytest assertion
+    assert diffs == expected

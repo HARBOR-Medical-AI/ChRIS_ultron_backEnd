@@ -4,7 +4,6 @@ import django_filters
 from django_filters.rest_framework import FilterSet
 
 from pipelines.models import Pipeline
-from plugininstances.enums import STATUS_CHOICES
 
 
 # Mapping of (annotation field name) -> (plugin-instance status string).
@@ -22,10 +21,6 @@ JOBS_STATUS_FIELDS = (
     ("finished_jobs", "finishedSuccessfully"),
     ("errored_jobs", "finishedWithError"),
     ("cancelled_jobs", "cancelled"),
-)
-assert {s for _, s in JOBS_STATUS_FIELDS} <= {c[0] for c in STATUS_CHOICES}, (
-    "workflows.JOBS_STATUS_FIELDS references a status missing from "
-    "plugininstances.enums.STATUS_CHOICES"
 )
 
 

@@ -274,7 +274,7 @@ class WorkflowSerializerTests(SerializerTests):
                     ]
                 )
             )
-        with self.assertRaises(serializers.ValidationError) as e:
+        with self.assertRaises(serializers.ValidationError):
             workflow_serializer.validate_nodes_info(
                 json.dumps(
                     [

@@ -5,6 +5,7 @@ from django.test import TestCase
 from django.conf import settings
 from django.contrib.auth.models import User, AnonymousUser
 from rest_framework import serializers
+from rest_framework.fields import SkipField
 from rest_framework.test import APIRequestFactory
 from pfconclient.exceptions import PfconRequestException
 
@@ -317,32 +318,19 @@ class PluginSerializerTests(SerializerTests):
             PluginSerializer.validate_app_workers_descriptor(descriptor_dict)
 
     def test_validate_app_cpu_descriptor(self):
-        """Test whether custom validate_app_cpu_descriptor method raises a ValidationError
-        when the app cpu descriptor cannot be converted to a fields.CPUInt.
-        """
+        """Test that validate_app_cpu_descriptor reads millicores only."""
+        validate = PluginSerializer.validate_app_cpu_descriptor
+        self.assertEqual(validate({"name": "max_cpu_limit", "value": "100m"}), 100)
         with self.assertRaises(serializers.ValidationError):
-            descriptor_dict = {"name": "min_cpu_limit", "value": "100me"}
-            PluginSerializer.validate_app_cpu_descriptor(descriptor_dict)
-            descriptor_dict = {"name": "max_cpu_limit", "value": "100m"}
-            self.assertEqual(
-                100, PluginSerializer.validate_app_cpu_descriptor(descriptor_dict)
-            )
+            validate({"name": "min_cpu_limit", "value": "100me"})
 
     def test_validate_app_memory_descriptor(self):
-        """Test whether custom validate_app_memory_descriptor method raises a ValidationError
-        when the app memory descriptor cannot be converted to a fields.MemoryInt.
-        """
+        """Test that validate_app_memory_descriptor reads Mi and Gi only."""
+        validate = PluginSerializer.validate_app_memory_descriptor
+        self.assertEqual(validate({"name": "min_memory_limit", "value": "100Mi"}), 100)
+        self.assertEqual(validate({"name": "max_memory_limit", "value": "1Gi"}), 1024)
         with self.assertRaises(serializers.ValidationError):
-            descriptor_dict = {"name": "min_memory_limit", "value": "100me"}
-            PluginSerializer.validate_app_cpu_descriptor(descriptor_dict)
-            descriptor_dict = {"name": "min_memory_limit", "value": "100mi"}
-            self.assertEqual(
-                100, PluginSerializer.validate_app_cpu_descriptor(descriptor_dict)
-            )
-            descriptor_dict = {"name": "max_memory_limit", "value": "100gi"}
-            self.assertEqual(
-                100, PluginSerializer.validate_app_cpu_descriptor(descriptor_dict)
-            )
+            validate({"name": "min_memory_limit", "value": "100me"})
 
     def test_validate_app_gpu_descriptor(self):
         """Test whether custom validate_app_gpu_descriptor method raises a ValidationError
@@ -552,6 +540,11 @@ class PluginSerializerTests(SerializerTests):
 
 
 class PluginParameterSerializerTests(SerializerTests):
+    def test_the_default_getter_leaves_drf_field_get_default_alone(self):
+        """Test that get_default still raises SkipField, as DRF's Field does."""
+        with self.assertRaises(SkipField):
+            PluginParameterSerializer().get_default()
+
     def test_validate_validates_parameters_of_path_type_and_optional(self):
         """Test whether overriden validate method raises a ValidationError when
         a plugin parameter is optional anf of type 'path' or 'unextpath'.

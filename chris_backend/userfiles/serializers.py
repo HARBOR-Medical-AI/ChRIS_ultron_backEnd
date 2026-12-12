@@ -125,7 +125,7 @@ class UserFileSerializer(ChrisFileSerializer):
         under a home/'s subdirectory for which the user has write permission.
         """
         if "," in upload_path:
-            raise serializers.ValidationError([f"Invalid path. Cannot contain commas."])
+            raise serializers.ValidationError(["Invalid path. Cannot contain commas."])
 
         upload_path = upload_path.strip().strip("/")
         validate_plain_path(upload_path)

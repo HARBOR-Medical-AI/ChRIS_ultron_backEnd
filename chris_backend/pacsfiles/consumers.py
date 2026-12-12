@@ -1,6 +1,6 @@
 import json
 from typing import Optional, Self
-from django.http import HttpRequest, StreamingHttpResponse
+from django.http import StreamingHttpResponse
 import rest_framework.permissions
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
@@ -9,24 +9,16 @@ from rest_framework import permissions
 
 # from django.views import View
 from rest_framework.views import View
-from rest_framework import generics
 from rest_framework.request import Request
 
 import asyncio
 
-import nats
-from nats.aio.client import Client
 from pacsfiles.lonk import (
     LonkClient,
-    LonkDone,
-    LonkError,
-    LonkProgress,
     validate_subscription,
     LonkWsSubscription,
     Lonk,
     validate_unsubscription,
-    subject_of,
-    _serialize_to_lonkws,
 )
 from pacsfiles.permissions import IsChrisOrIsPACSUserReadOnly
 
@@ -73,7 +65,7 @@ class PACSFileProgressSSE(View):
             errmsg = f"unable to subscribe: e: {err}"
             print(
                 f"[ERROR] consumer.pacs_file_progress_sse: pacs_name: {pacs_name} e: {err}"
-            )  # noqa
+            )
             yield self._event_response(
                 self._err_msg(await self._safe_close_client(client, errmsg))
             )
@@ -145,7 +137,7 @@ class PACSFileProgressSSE(View):
             if not msg:
                 return None, None
             return msg, None
-        except asyncio.QueueEmpty as e:
+        except asyncio.QueueEmpty:
             return None, None
         except Exception as e:
             return None, e
@@ -204,24 +196,6 @@ class PACSFileProgressSSE(View):
         series_instance_uids = series_instance_uids_str.split(",")
 
         return pacs_name, series_instance_uids
-
-    def _msg_to_response(
-        self: Self,
-        msg: LonkProgress | LonkError | LonkDone | LonkWsSubscription,
-        the_progress: dict,
-    ) -> tuple[dict, dict]:
-        ret = {}
-        if isinstance(msg, LonkProgress):
-            n_dicom = msg.ndicom
-
-            pass
-        elif isinstance(msg, LonkError):
-            pass
-        elif isinstance(msg, LonkDone):
-            pass
-        elif isinstance(msg, LonkWsSubscription):
-            pass
-        pass
 
 
 class PACSFileProgress(AsyncJsonWebsocketConsumer):

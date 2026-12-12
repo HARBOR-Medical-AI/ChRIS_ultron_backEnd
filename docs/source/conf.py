@@ -60,7 +60,7 @@ master_doc = "index"
 
 # General information about the project.
 project = "chris ultron backend"
-copyright = "2016, FNNDSC Devs"
+copyright = "2016, FNNDSC Devs"  # pylint: disable=redefined-builtin
 author = "FNNDSC Devs"
 
 # The version info for the project you're documenting, acts as replacement for

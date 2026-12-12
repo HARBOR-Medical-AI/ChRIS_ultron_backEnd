@@ -1,7 +1,6 @@
 import logging
-from unittest import mock
 
-from django.test import TestCase, tag
+from django.test import TestCase
 from django.conf import settings
 
 from core.models import ChrisFolder
@@ -37,7 +36,7 @@ class UserProxyModelTests(ModelTests):
         """Test whether overriden save method assigns predefined groups to the user the
         first time the user is saved.
         """
-        with mock_storage("users.models.settings") as storage_manager:
+        with mock_storage("users.models.settings"):
             # create user
             user = UserProxy.objects.create_user(
                 username=self.username, password=self.password
@@ -59,7 +58,7 @@ class UserProxyModelTests(ModelTests):
         """Test whether overriden save method creates predefined folders under the
         user's home directory the first time the user is saved.
         """
-        with mock_storage("users.models.settings") as storage_manager:
+        with mock_storage("users.models.settings"):
             # create user
             user = UserProxy.objects.create_user(
                 username=self.username, password=self.password
@@ -85,7 +84,7 @@ class UserProxyModelTests(ModelTests):
         """Test whether overriden save method creates predefined link files under the
         user's home directory the first time the user is saved.
         """
-        with mock_storage("users.models.settings") as storage_manager:
+        with mock_storage("users.models.settings"):
             # create user
             user = UserProxy.objects.create_user(
                 username=self.username, password=self.password

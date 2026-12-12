@@ -1,8 +1,7 @@
 import logging
-from unittest import mock
 
 from django.contrib.auth.models import User
-from django.test import TestCase, tag
+from django.test import TestCase
 from django.conf import settings
 
 from plugins.models import PluginMeta, Plugin, PluginParameter, DefaultIntParameter

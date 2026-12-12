@@ -328,9 +328,9 @@ class PluginInstanceSplitSerializer(serializers.HyperlinkedModelSerializer):
         if not plg_topologcopy:
             raise serializers.ValidationError(
                 [
-                    f"Could not find plugin "
-                    f"'pl-topologicalcopy'. Please contact "
-                    f"your ChRIS admin."
+                    "Could not find plugin "
+                    "'pl-topologicalcopy'. Please contact "
+                    "your ChRIS admin."
                 ]
             )
         if (

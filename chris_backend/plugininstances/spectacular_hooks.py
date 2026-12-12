@@ -9,7 +9,8 @@ def additionalproperties_for_plugins_instances_create(result, **_kwargs):
     if "PluginInstanceRequest" not in result["components"]["schemas"]:
         return result
     plugin_instance_request = result["components"]["schemas"]["PluginInstanceRequest"]
-    assert plugin_instance_request["type"] == "object"
+    if plugin_instance_request["type"] != "object":
+        raise ValueError("the PluginInstanceRequest schema is not an object")
     plugin_instance_request["additionalProperties"] = {}
     plugin_instance_request["properties"]["previous_id"] = {
         "type": "integer",

@@ -1,4 +1,7 @@
+import io
+import itertools
 import logging
+from contextlib import redirect_stderr
 from unittest import mock
 
 from django.test import TestCase
@@ -151,7 +154,53 @@ class PluginManagerTests(TestCase):
         exception when the compute respource argument doesn't exist in the DB.
         """
         with self.assertRaises(NameError):
-            self.pl_manager.register_plugin("testapp", "0.1", "dummy")
+            self.pl_manager.register_plugin_by_url(
+                "http://chris-store.local/api/v1/plugins/1/", "dummy"
+            )
+
+    def test_manager_register_needs_a_name_or_a_url(self):
+        usage = io.StringIO()
+        with self.assertRaises(SystemExit) as cm, redirect_stderr(usage):
+            self.pl_manager.run(["register", "host"])
+
+        self.assertEqual(cm.exception.code, 2)
+        self.assertIn("--pluginname --pluginurl is required", usage.getvalue())
+
+    def test_manager_register_refuses_an_empty_name_or_url(self):
+        """Test that an empty or blank name or url exits 2 and registers no plugin."""
+        options = itertools.product(("--pluginname", "--pluginurl"), ("", " "))
+        for option, value in options:
+            with self.subTest(option=option, value=value):
+                usage = io.StringIO()
+                with (
+                    mock.patch.object(self.pl_manager, "register_plugin") as by_name,
+                    mock.patch.object(
+                        self.pl_manager, "register_plugin_by_url"
+                    ) as by_url,
+                    self.assertRaises(SystemExit) as cm,
+                    redirect_stderr(usage),
+                ):
+                    self.pl_manager.run(["register", "host", option, value])
+
+                self.assertEqual(cm.exception.code, 2)
+                self.assertIn("must not be empty", usage.getvalue())
+                by_name.assert_not_called()
+                by_url.assert_not_called()
+
+    def test_manager_register_passes_a_name_or_a_url_on(self):
+        """Test that register passes the plugin's name and version, or its url, on."""
+        url = "https://chrisstore.co/api/v1/plugins/1/"
+        with (
+            mock.patch.object(self.pl_manager, "register_plugin") as by_name,
+            mock.patch.object(self.pl_manager, "register_plugin_by_url") as by_url,
+        ):
+            self.pl_manager.run(
+                ["register", "host", "--pluginname", "pl-x", "--pluginversion", "1.0"]
+            )
+            self.pl_manager.run(["register", "host", "--pluginurl", url])
+
+        by_name.assert_called_once_with("pl-x", "1.0", "host", None)
+        by_url.assert_called_once_with(url, "host", None)
 
     def test_mananger_can_remove_plugin(self):
         """Test whether the manager can remove an existing plugin from the system."""
@@ -166,7 +215,7 @@ class PluginManagerTests(TestCase):
         of one with a job) before the cascade deletes them.
         """
         plugin = Plugin.objects.get(meta__name=self.plugin_fs_name, version="0.1")
-        user = User.objects.create_user(username="foo", password="bar")  # nosec B106 - a test user
+        user = User.objects.create_user(username="foo", password="bar")
         for status in ("created", "started", "finishedSuccessfully"):
             inst = PluginInstance.objects.create(
                 plugin=plugin, owner=user, compute_resource=self.compute_resource

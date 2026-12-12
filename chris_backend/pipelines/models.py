@@ -430,8 +430,8 @@ class PluginPiping(models.Model):
         """Custom method to raise an exception if any of the plugin parameters associated to
         the piping doesn't have a default value.
         """
-        for type in DEFAULT_PIPING_PARAMETER_MODELS:
-            typed_parameters = getattr(self, type + "_param")
+        for param_type in DEFAULT_PIPING_PARAMETER_MODELS:
+            typed_parameters = getattr(self, param_type + "_param")
 
             for parameter in typed_parameters.all():
                 if parameter.value is None:

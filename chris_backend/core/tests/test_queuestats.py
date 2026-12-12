@@ -12,7 +12,7 @@ from django.test import SimpleTestCase
 
 from core.celery import PUBLISHED_AT_HEADER, app
 from core.management.commands import queuestats
-from plugininstances.tasks import sum as sum_task
+from plugininstances.tasks import add as add_task
 
 
 class FakeRedisChannel:
@@ -161,7 +161,7 @@ class QueueStatsTests(SimpleTestCase):
             conn.default_channel.queue_purge("celery")
         self.addCleanup(self.purge_the_tests_queue)
 
-        sum_task.apply_async((1, 2))  # the test runner routes it to 'celery'
+        add_task.apply_async((1, 2))  # the test runner routes it to 'celery'
         stats = queuestats.queue_stats(app, ("celery",))
 
         row = stats["queues"][0]

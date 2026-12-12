@@ -26,7 +26,7 @@ class UserCreate(generics.ListCreateAPIView):
         if settings.DISABLE_USER_ACCOUNT_CREATION:
             return response
 
-        template_data = {"username": "", "password": "", "email": ""}
+        template_data = {"username": "", "password": "", "email": ""}  # nosec B105 - empty fields
         return services.append_collection_template(response, template_data)
 
 
@@ -67,7 +67,7 @@ class UserDetail(generics.RetrieveUpdateAPIView):
         instance = self.get_object()
         serializer = self.get_serializer(instance)
         response = Response(serializer.data)
-        template_data = {"password": "", "email": ""}
+        template_data = {"password": "", "email": ""}  # nosec B105 - empty fields
         return services.append_collection_template(response, template_data)
 
     def perform_update(self, serializer):

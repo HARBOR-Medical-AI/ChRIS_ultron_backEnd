@@ -144,7 +144,7 @@ class FileBrowserFolderSerializer(serializers.HyperlinkedModelSerializer):
         Also to check whether the folder already exists.
         """
         if "," in path:
-            raise serializers.ValidationError([f"Invalid path. Cannot contain commas."])
+            raise serializers.ValidationError(["Invalid path. Cannot contain commas."])
 
         # remove leading and trailing slashes
         path = path.strip().strip("/")

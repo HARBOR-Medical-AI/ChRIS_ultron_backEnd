@@ -3,17 +3,15 @@ from unittest.mock import patch, Mock
 
 from django.test import TestCase, tag, override_settings
 from django.conf import settings
-from django.contrib.auth.models import User, Group
-from django.urls import reverse
+from django.contrib.auth.models import User
 
-from rest_framework import status
 from rest_framework.exceptions import ValidationError
 
 from celery.exceptions import Retry
 
 from core.models import ChrisFolder
 from core.storage import connect_storage
-from pacsfiles.models import PACS, PACSSeries, PACSFile
+from pacsfiles.models import PACS, PACSSeries
 from pacsfiles.tasks import register_pacs_series, delete_pacs_series
 
 

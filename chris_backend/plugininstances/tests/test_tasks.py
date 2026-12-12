@@ -1,7 +1,7 @@
 import logging
 import time
 from datetime import timedelta
-from unittest import mock, skip
+from unittest import mock
 
 from django.test import TestCase, TransactionTestCase, tag
 from django.contrib.auth.models import User

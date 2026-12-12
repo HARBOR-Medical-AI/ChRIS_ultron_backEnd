@@ -55,7 +55,7 @@ class UserProxy(User):
                 pacs_grp = Group.objects.get(name="pacs_users")
             except Group.DoesNotExist:
                 logger.error(
-                    f"Error while retrieving groups: ['all_users', 'pacs_users']"
+                    "Error while retrieving groups: ['all_users', 'pacs_users']"
                 )
                 raise
 

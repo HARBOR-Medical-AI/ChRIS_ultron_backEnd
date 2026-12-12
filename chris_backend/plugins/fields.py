@@ -15,13 +15,13 @@ class MemoryInt(int):
             suffix = memory_str[-2:]
             if suffix == "Gi":
                 memory_int = int(memory_str[:-2]) * 1024
-                assert memory_int > 0
             elif suffix == "Mi":
                 memory_int = int(memory_str[:-2])
-                assert memory_int > 0
             else:
                 raise ValueError
-        except (IndexError, ValueError, AssertionError):
+            if memory_int <= 0:
+                raise ValueError
+        except (IndexError, ValueError):
             raise ValueError(
                 "Memory format incorrect. Format is xMi or xGi where x is an integer."
             )
@@ -38,9 +38,9 @@ class CPUInt(int):
             return super(CPUInt, cls).__new__(cls, cpu_str)
         try:
             cpu_int = int(cpu_str[:-1])
-            assert cpu_str[-1] == "m"
-            assert cpu_int > 0
-        except (IndexError, ValueError, AssertionError):
+            if cpu_str[-1] != "m" or cpu_int <= 0:
+                raise ValueError
+        except (IndexError, ValueError):
             raise ValueError(
                 "CPU format incorrect. Format is xm where x is an integer in millicores."
             )

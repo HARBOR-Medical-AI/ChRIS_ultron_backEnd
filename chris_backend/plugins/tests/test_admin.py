@@ -433,6 +433,9 @@ class PluginAdminFormTests(TestCase):
             self.assertIsNone(form.instance.pk)
             with self.assertRaises(forms.ValidationError):
                 form.clean(form)
+            register_plugin_mock.assert_called_once_with(
+                self.plugin_name, self.plugin_version, self.compute_resource.name
+            )
 
     def test_clean_raises_validation_error_if_compute_resources_is_NONE(self):
         """Test whether overriden clean method raises a ValidationError when compute
@@ -458,6 +461,7 @@ class PluginAdminFormTests(TestCase):
             }
             with self.assertRaises(forms.ValidationError):
                 form.clean(form)
+            register_plugin_mock.assert_not_called()
 
 
 class PluginAdminTests(TestCase):
@@ -579,6 +583,7 @@ class PluginAdminTests(TestCase):
                 pl_admin.UploadFileForm, "is_valid", return_value=True
             ) as is_valid_mock:
                 plugin_admin.add_plugins_from_file_view(request_mock)
+                is_valid_mock.assert_called_once()
                 plugin_admin.register_plugins_from_file.assert_called_with(
                     request_mock.FILES["file"]
                 )
@@ -877,7 +882,6 @@ class PluginAdminSerializerTests(PluginAdminFormTests):
         """Test whether overriden create also creates a new plugin meta when creating a
         plugin with a new name that doesn't already exist in the system.
         """
-        user = User.objects.get(username=self.username)
         validated_data = self.plg_repr.copy()
         validated_data["name"] = "testapp"
         validated_data["parameters"][0]["type"] = "string"
@@ -896,7 +900,6 @@ class PluginAdminSerializerTests(PluginAdminFormTests):
         """Test whether overriden create does not create a new plugin meta when creating a
         plugin version with a name that already exists in the system.
         """
-        user = User.objects.get(username=self.username)
         validated_data = self.plg_repr.copy()
         validated_data["parameters"][0]["type"] = "string"
         validated_data["version"] = "0.2.2"
@@ -970,27 +973,19 @@ class PluginAdminSerializerTests(PluginAdminFormTests):
             pl_admin.PluginAdminSerializer.validate_app_workers_descriptor(0)
 
     def test_validate_app_cpu_descriptor(self):
-        """Test whether custom validate_app_cpu_descriptor method raises a ValidationError
-        when the app cpu descriptor cannot be converted to a fields.CPUInt.
-        """
+        """Test that validate_app_cpu_descriptor reads millicores only."""
+        validate = pl_admin.PluginAdminSerializer.validate_app_cpu_descriptor
+        self.assertEqual(validate("100m"), 100)
         with self.assertRaises(serializers.ValidationError):
-            pl_admin.PluginAdminSerializer.validate_app_cpu_descriptor("100me")
-            self.assertEqual(
-                100, pl_admin.PluginAdminSerializer.validate_app_cpu_descriptor("100m")
-            )
+            validate("100me")
 
     def test_validate_app_memory_descriptor(self):
-        """Test whether custom validate_app_memory_descriptor method raises a ValidationError
-        when the app memory descriptor cannot be converted to a fields.MemoryInt.
-        """
+        """Test that validate_app_memory_descriptor reads Mi and Gi only."""
+        validate = pl_admin.PluginAdminSerializer.validate_app_memory_descriptor
+        self.assertEqual(validate("100Mi"), 100)
+        self.assertEqual(validate("1Gi"), 1024)
         with self.assertRaises(serializers.ValidationError):
-            pl_admin.PluginAdminSerializer.validate_app_cpu_descriptor("100me")
-            self.assertEqual(
-                100, pl_admin.PluginAdminSerializer.validate_app_cpu_descriptor("100mi")
-            )
-            self.assertEqual(
-                100, pl_admin.PluginAdminSerializer.validate_app_cpu_descriptor("100gi")
-            )
+            validate("100me")
 
     def test_validate_app_parameters_type(self):
         """Test whether custom validate_app_parameters method raises a ValidationError when

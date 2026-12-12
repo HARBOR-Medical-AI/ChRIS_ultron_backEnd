@@ -132,11 +132,11 @@ def test_sweep_says_whether_each_step_started_healthy_and_recovered(tmp_path):
     md = render(str(tmp_path))
 
     stats = "900 | 9 | 1.0% | 10 | 1 | 2 | 3"
-    assert "| Healthy before | Recovered |" in md  # nosec B101 - pytest assertion
-    assert f"| 100 | {stats} | yes | yes, 6 s |" in md  # nosec B101 - pytest assertion
-    assert f"| 200 | {stats} | yes | **no** |" in md  # nosec B101 - pytest assertion
+    assert "| Healthy before | Recovered |" in md
+    assert f"| 100 | {stats} | yes | yes, 6 s |" in md
+    assert f"| 200 | {stats} | yes | **no** |" in md
     # the 400-user step has no recovery file
-    assert f"| 400 | {stats} | ? | ? |" in md  # nosec B101 - pytest assertion
+    assert f"| 400 | {stats} | ? | ? |" in md
 
 
 def test_sweep_without_recovery_files_keeps_its_columns(tmp_path):
@@ -146,8 +146,8 @@ def test_sweep_without_recovery_files_keeps_its_columns(tmp_path):
     )
     md = render(str(tmp_path))
 
-    assert "Recovered" not in md  # nosec B101 - pytest assertion
-    assert "| 25 | 500 | 0 | 0.0% | 67 | 22 | 61 | 190 |\n" in md  # nosec B101 - pytest assertion
+    assert "Recovered" not in md
+    assert "| 25 | 500 | 0 | 0.0% | 67 | 22 | 61 | 190 |\n" in md
 
 
 def test_recovery_without_pool_counters_is_flagged(tmp_path):
@@ -156,4 +156,4 @@ def test_recovery_without_pool_counters_is_flagged(tmp_path):
     md = render(str(tmp_path))
 
     expected = "Healthy before: **no**. Recovered: yes, 0 s (pools not checked)."
-    assert expected in md  # nosec B101 - pytest assertion
+    assert expected in md

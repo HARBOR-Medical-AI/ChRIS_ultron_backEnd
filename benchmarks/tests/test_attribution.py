@@ -99,11 +99,9 @@ def test_depths_send_the_llens_together_on_one_connection():
     server.close()
 
     expected = {q: n for n, q in enumerate(CELERY_QUEUES, 1)}
-    assert depths == expected  # nosec B101 - pytest assertion
-    assert received[1] == b"".join(  # nosec B101 - pytest assertion
-        encode_command("LLEN", q) for q in CELERY_QUEUES
-    )
-    assert "status" in CELERY_QUEUES and "main2" not in CELERY_QUEUES  # nosec B101 - pytest assertion
+    assert depths == expected
+    assert received[1] == b"".join(encode_command("LLEN", q) for q in CELERY_QUEUES)
+    assert "status" in CELERY_QUEUES and "main2" not in CELERY_QUEUES
 
 
 def _one_reply_server(reply):
@@ -128,7 +126,7 @@ def test_depths_of_a_short_or_garbled_reply_are_empty():
         server = _one_reply_server(reply)
         client = BrokerClient("127.0.0.1", server.getsockname()[1], timeout=2.0)
 
-        assert client.depths() == {}, reply  # nosec B101 - pytest assertion
+        assert client.depths() == {}, reply
         server.close()
 
 
@@ -182,8 +180,8 @@ def test_sampler_records_the_wait_of_a_busy_status_queue_alone():
         StatsSampler(NoDocker(), sink, broker=broker)._sample_queues()
         waits = {sample.queue: sample.waited_s for sample in sink.queues()}
 
-        assert broker.asked == asked  # nosec B101 - pytest assertion
-        assert waits == {q: (12.5 if q == "status" and asked else None) for q in depths}  # nosec B101 - pytest assertion
+        assert broker.asked == asked
+        assert waits == {q: (12.5 if q == "status" and asked else None) for q in depths}
 
 
 def test_queue_rollup_s_fresh_peak_leaves_out_the_samples_with_an_expired_check():
@@ -198,22 +196,22 @@ def test_queue_rollup_s_fresh_peak_leaves_out_the_samples_with_an_expired_check(
     ]
     roll = queue_rollup(samples)
 
-    assert roll["status"]["depth_peak"] == 40  # nosec B101 - pytest assertion
-    assert roll["status"]["depth_peak_fresh"] == 6  # nosec B101 - pytest assertion
-    assert "depth_peak_fresh" not in roll["submit"]  # nosec B101 - pytest assertion
+    assert roll["status"]["depth_peak"] == 40
+    assert roll["status"]["depth_peak_fresh"] == 6
+    assert "depth_peak_fresh" not in roll["submit"]
 
 
 def test_queue_rollup_s_fresh_peak_follows_the_run_s_pending_ttl():
     samples = [QueueSample(0, "status", 5, 15.0), QueueSample(1, "status", 9, 25.0)]
 
-    assert queue_rollup(samples, 20.0)["status"]["depth_peak_fresh"] == 5  # nosec B101 - pytest assertion
-    assert queue_rollup(samples, 120.0)["status"]["depth_peak_fresh"] == 9  # nosec B101 - pytest assertion
+    assert queue_rollup(samples, 20.0)["status"]["depth_peak_fresh"] == 5
+    assert queue_rollup(samples, 120.0)["status"]["depth_peak_fresh"] == 9
 
 
 def test_the_pending_ttl_is_the_one_the_envelope_gives_the_run():
-    assert pending_ttl_s({"CUBE_CELERY_PENDING_TTL": "20"}) == 20.0  # nosec B101 - pytest assertion
-    assert pending_ttl_s({}) == PENDING_TTL_S  # nosec B101 - pytest assertion
-    assert pending_ttl_s({"CUBE_CELERY_PENDING_TTL": "soon"}) == PENDING_TTL_S  # nosec B101 - pytest assertion
+    assert pending_ttl_s({"CUBE_CELERY_PENDING_TTL": "20"}) == 20.0
+    assert pending_ttl_s({}) == PENDING_TTL_S
+    assert pending_ttl_s({"CUBE_CELERY_PENDING_TTL": "soon"}) == PENDING_TTL_S
 
 
 def test_queue_rollup_s_fresh_peak_of_a_status_queue_that_stayed_empty_is_0():
@@ -225,16 +223,16 @@ def test_queue_rollup_s_fresh_peak_of_a_status_queue_that_stayed_empty_is_0():
     ]
     roll = queue_rollup(samples)
 
-    assert roll["status"]["depth_peak_fresh"] == 0  # nosec B101 - pytest assertion
-    assert "depth_peak_fresh" not in roll["submit"]  # nosec B101 - pytest assertion
-    assert "depth_peak_fresh" not in roll["main2"]  # nosec B101 - pytest assertion
+    assert roll["status"]["depth_peak_fresh"] == 0
+    assert "depth_peak_fresh" not in roll["submit"]
+    assert "depth_peak_fresh" not in roll["main2"]
 
 
 def test_queue_rollup_has_no_fresh_peak_for_a_status_queue_whose_waits_were_unread():
     # messages without CUBE's stamp: the queue held some, and none's wait could be read
     samples = [QueueSample(0, "status", 0), QueueSample(1, "status", 3, None)]
 
-    assert "depth_peak_fresh" not in queue_rollup(samples)["status"]  # nosec B101 - pytest assertion
+    assert "depth_peak_fresh" not in queue_rollup(samples)["status"]
 
 
 def test_oldest_wait_reads_the_stamp_of_the_message_a_worker_takes_next():
@@ -253,7 +251,7 @@ def test_oldest_wait_reads_the_stamp_of_the_message_a_worker_takes_next():
         server = _one_reply_server(reply)
         client = BrokerClient("127.0.0.1", server.getsockname()[1], timeout=2.0)
 
-        assert client.oldest_wait("status", 112.5) == wait, reply  # nosec B101 - pytest assertion
+        assert client.oldest_wait("status", 112.5) == wait, reply
         server.close()
 
 
@@ -273,11 +271,11 @@ def test_restart_service_waits_its_timeout_and_never_raises():
         container if service == "worker-mains" else None
     )
 
-    assert client.restart_service("worker-mains") is True  # nosec B101 - pytest assertion
+    assert client.restart_service("worker-mains") is True
     container.restart.assert_called_once_with(timeout=30)
-    assert client.restart_service("gone") is False  # nosec B101 - pytest assertion
+    assert client.restart_service("gone") is False
     container.restart.side_effect = RuntimeError("the engine timed out")
-    assert client.restart_service("worker-mains") is False  # nosec B101 - pytest assertion
+    assert client.restart_service("worker-mains") is False
 
 
 def test_queue_rollup_peak_and_mean():
@@ -327,12 +325,12 @@ def test_snapshot_keeps_every_statement_by_default():
     docker = FakeDbDocker()
     rows = PgStatStatements(docker).snapshot()
 
-    assert "LIMIT" not in docker.sql[-1]  # nosec B101 - pytest assertion
-    assert docker.sql[-1].rstrip().endswith("ORDER BY total_exec_time DESC")  # nosec B101 - pytest assertion
-    assert rows[0]["query"] == "UPDATE feeds_feed SET name = $1"  # nosec B101 - pytest assertion
+    assert "LIMIT" not in docker.sql[-1]
+    assert docker.sql[-1].rstrip().endswith("ORDER BY total_exec_time DESC")
+    assert rows[0]["query"] == "UPDATE feeds_feed SET name = $1"
     # the temp blocks and WAL a statement wrote name the one behind a spill or a burst
-    assert rows[0]["temp_blks_written"] == 128  # nosec B101 - pytest assertion
-    assert rows[0]["wal_fpi"] == 1  # nosec B101 - pytest assertion
+    assert rows[0]["temp_blks_written"] == 128
+    assert rows[0]["wal_fpi"] == 1
 
 
 def test_statement_columns_follow_the_select_list():
@@ -342,14 +340,14 @@ def test_statement_columns_follow_the_select_list():
         re.search(rf"\b{column}\b", select_list).start() for column in STATEMENT_COLUMNS
     ]
 
-    assert positions == sorted(positions)  # nosec B101 - pytest assertion
+    assert positions == sorted(positions)
 
 
 def test_snapshot_limit_is_optional():
     docker = FakeDbDocker()
     PgStatStatements(docker).snapshot(limit=15)
 
-    assert docker.sql[-1].endswith("ORDER BY total_exec_time DESC LIMIT 15")  # nosec B101 - pytest assertion
+    assert docker.sql[-1].endswith("ORDER BY total_exec_time DESC LIMIT 15")
 
 
 def test_connection_states_counts_connections_by_client_and_state():
@@ -366,8 +364,8 @@ def test_connection_states_counts_connections_by_client_and_state():
         {"client_addr": "local", "state": "active", "count": 1},
     ]
 
-    assert "pg_stat_activity" in docker.sql[-1]  # nosec B101 - pytest assertion
-    assert rows == expected  # nosec B101 - pytest assertion
+    assert "pg_stat_activity" in docker.sql[-1]
+    assert rows == expected
 
 
 def test_connection_states_is_empty_when_psql_cannot_run():
@@ -375,7 +373,7 @@ def test_connection_states_is_empty_when_psql_cannot_run():
         def exec_in_service(self, service, cmd):
             return -1, "service 'db' not running"
 
-    assert connection_states(DownDocker()) == []  # nosec B101 - pytest assertion
+    assert connection_states(DownDocker()) == []
 
 
 # -- server settings and counters ------------------------------------------------------------
@@ -414,52 +412,52 @@ def test_server_settings_keeps_values_as_text():
     recorded = server_settings(docker, ("random_page_cost", "no_such_setting"))
 
     # strings, so archived runs compare as text; no ALTER SYSTEM override -> []
-    assert recorded["settings"]["random_page_cost"] == "1.1"  # nosec B101 - pytest assertion
-    assert recorded["altered"] == []  # nosec B101 - pytest assertion
+    assert recorded["settings"]["random_page_cost"] == "1.1"
+    assert recorded["altered"] == []
     # the asked-for names the server knows, and every configured one
-    assert recorded["key_settings"] == [  # nosec B101 - pytest assertion
+    assert recorded["key_settings"] == [
         "max_wal_size",
         "random_page_cost",
     ]
     # the tracked tables' storage parameters only
-    assert recorded["table_options"] == {  # nosec B101 - pytest assertion
+    assert recorded["table_options"] == {
         "core_chrisfile": ["autovacuum_vacuum_scale_factor=0.02"]
     }
-    assert docker.sql[-1] == SETTINGS_SQL  # nosec B101 - pytest assertion
+    assert docker.sql[-1] == SETTINGS_SQL
 
 
 def test_settings_sql_records_every_setting_and_only_overrides_in_effect():
     # every setting, so a run on another configuration file still has every name
     every_setting = "current_setting(name) ORDER BY name) FROM pg_settings)"
-    assert every_setting in SETTINGS_SQL  # nosec B101 - pytest assertion
+    assert every_setting in SETTINGS_SQL
     # pg_file_settings would also list ALTER SYSTEM lines that -c overrides or that
     # await a reload; pg_settings.sourcefile names only the file a value came from
-    assert "pg_file_settings" not in SETTINGS_SQL  # nosec B101 - pytest assertion
+    assert "pg_file_settings" not in SETTINGS_SQL
     auto_conf = "sourcefile LIKE '%/postgresql.auto.conf'"
-    assert auto_conf in SETTINGS_SQL  # nosec B101 - pytest assertion
+    assert auto_conf in SETTINGS_SQL
 
 
 def test_server_settings_is_empty_when_psql_fails_or_prints_no_json():
     failing = JsonDocker(SETTINGS_DOC, code=2)
-    assert server_settings(failing, ("x",)) == {}  # nosec B101 - pytest assertion
+    assert server_settings(failing, ("x",)) == {}
 
     class GarbageDocker(FakeDbDocker):
         def exec_in_service(self, service, cmd):
             return 0, "not json"
 
-    assert server_settings(GarbageDocker(), ("x",)) == {}  # nosec B101 - pytest assertion
+    assert server_settings(GarbageDocker(), ("x",)) == {}
 
 
 def test_server_counters_returns_the_snapshot_or_nothing():
     doc = {"at": 10.0, "num_requested": 1, "checkpointer_reset": "t0"}
     docker = JsonDocker(doc)
 
-    assert server_counters(docker) == doc  # nosec B101 - pytest assertion
-    assert docker.sql[-1] == COUNTERS_SQL  # nosec B101 - pytest assertion
-    assert "pg_stat_checkpointer" in docker.sql[-1]  # nosec B101 - pytest assertion
+    assert server_counters(docker) == doc
+    assert docker.sql[-1] == COUNTERS_SQL
+    assert "pg_stat_checkpointer" in docker.sql[-1]
     # spaces in a process type become underscores, so the key passes through a shell
-    assert "replace(backend_type, ' ', '_')" in docker.sql[-1]  # nosec B101 - pytest assertion
-    assert server_counters(JsonDocker(doc, code=1)) == {}  # nosec B101 - pytest assertion
+    assert "replace(backend_type, ' ', '_')" in docker.sql[-1]
+    assert server_counters(JsonDocker(doc, code=1)) == {}
 
 
 def test_server_counters_sum_autovacuum_runs_over_the_tracked_tables():
@@ -471,11 +469,11 @@ def test_server_counters_sum_autovacuum_runs_over_the_tracked_tables():
     counters = server_counters(JsonDocker({"at": 1.0, "autovacuum_by_table": by_table}))
 
     expected = {"at": 1.0, "autovacuum_count": 3, "autoanalyze_count": 8}
-    assert counters == expected  # nosec B101 - pytest assertion
+    assert counters == expected
 
     # none of the tracked tables yet (a database before migrations): no such counters
     counters = server_counters(JsonDocker({"at": 1.0, "autovacuum_by_table": None}))
-    assert counters == {"at": 1.0}  # nosec B101 - pytest assertion
+    assert counters == {"at": 1.0}
 
 
 def test_server_counters_error_says_why_the_counters_read_nothing():
@@ -483,8 +481,8 @@ def test_server_counters_error_says_why_the_counters_read_nothing():
         def exec_in_service(self, service, cmd):
             return 2, "psql: error: FATAL:  sorry, too many clients already\n"
 
-    assert server_counters_error(JsonDocker({"at": 1.0})) is None  # nosec B101 - pytest assertion
-    assert "too many clients" in server_counters_error(TooMany())  # nosec B101 - pytest assertion
+    assert server_counters_error(JsonDocker({"at": 1.0})) is None
+    assert "too many clients" in server_counters_error(TooMany())
 
 
 def _snap(at, **counters):
@@ -508,14 +506,14 @@ def test_counter_delta_subtracts_counters_and_times_the_window():
     )
     delta = counter_delta(before, after)
 
-    assert delta["num_requested"] == 0  # nosec B101 - pytest assertion
-    assert delta["wal_bytes"] == 3000  # nosec B101 - pytest assertion
-    assert delta["checkpoint_write_ms"] == 2.2  # nosec B101 - pytest assertion
+    assert delta["num_requested"] == 0
+    assert delta["wal_bytes"] == 3000
+    assert delta["checkpoint_write_ms"] == 2.2
     # a per-process-type counter that first appears counts from 0
-    assert delta["io_write_bytes:relation:client_backend"] == 8192  # nosec B101 - pytest assertion
-    assert delta["seconds"] == 60.5  # nosec B101 - pytest assertion
-    assert "checkpointer_reset" not in delta  # nosec B101 - pytest assertion
-    assert "reset" not in delta  # nosec B101 - pytest assertion
+    assert delta["io_write_bytes:relation:client_backend"] == 8192
+    assert delta["seconds"] == 60.5
+    assert "checkpointer_reset" not in delta
+    assert "reset" not in delta
 
 
 def test_a_postgres_crash_resets_its_counters_but_keeps_the_containers():
@@ -535,7 +533,7 @@ def test_a_postgres_crash_resets_its_counters_but_keeps_the_containers():
         checkpointer_reset="t1",
     )
 
-    assert counter_delta(before, after) == {  # nosec B101 - pytest assertion
+    assert counter_delta(before, after) == {
         "reset": True,
         "cgroup_oom_kill": 1,
         "cgroup_write_bytes": 200,
@@ -546,7 +544,7 @@ def test_a_postgres_crash_resets_its_counters_but_keeps_the_containers():
 def test_a_postgres_counter_going_down_is_a_reset():
     delta = counter_delta(_snap(0.0, wal_bytes=5000), _snap(9.0, wal_bytes=10))
 
-    assert delta == {"reset": True, "seconds": 9.0}  # nosec B101 - pytest assertion
+    assert delta == {"reset": True, "seconds": 9.0}
 
 
 def test_a_cgroup_counter_going_down_leaves_the_cgroup_counters_out():
@@ -555,7 +553,7 @@ def test_a_cgroup_counter_going_down_leaves_the_cgroup_counters_out():
         _snap(9.0, wal_bytes=30, cgroup_write_bytes=500),
     )
 
-    assert delta == {"wal_bytes": 20, "seconds": 9.0}  # nosec B101 - pytest assertion
+    assert delta == {"wal_bytes": 20, "seconds": 9.0}
 
 
 def test_a_server_restart_invalidates_both_kinds_of_counter():
@@ -567,7 +565,7 @@ def test_a_server_restart_invalidates_both_kinds_of_counter():
     )
 
     delta = counter_delta(before, after)
-    assert delta == {"reset": True, "seconds": 9.0}  # nosec B101 - pytest assertion
+    assert delta == {"reset": True, "seconds": 9.0}
 
 
 def test_counter_delta_marks_postgres_unreadable_and_keeps_the_containers():
@@ -586,7 +584,7 @@ def test_counter_delta_marks_postgres_unreadable_and_keeps_the_containers():
         **{"io_write_bytes:wal:client_backend": 4096, CONTAINER_START_KEY: "c0"},
     )
 
-    assert counter_delta(before, after) == {  # nosec B101 - pytest assertion
+    assert counter_delta(before, after) == {
         "unreadable": True,
         "cgroup_write_bytes": 300,
         "cgroup_oom_kill": 1,
@@ -598,7 +596,7 @@ def test_a_container_restart_drops_its_counters_even_with_postgres_unreadable():
     before = {"cgroup_write_bytes": 100, CONTAINER_START_KEY: "c0"}
     after = {"cgroup_write_bytes": 900, CONTAINER_START_KEY: "c1"}
 
-    assert counter_delta(before, after) == {"unreadable": True}  # nosec B101 - pytest assertion
+    assert counter_delta(before, after) == {"unreadable": True}
 
 
 def test_counter_delta_leaves_out_a_counter_the_earlier_snapshot_missed():
@@ -608,12 +606,12 @@ def test_counter_delta_leaves_out_a_counter_the_earlier_snapshot_missed():
         _snap(0.0, wal_bytes=10), _snap(5.0, wal_bytes=30, cgroup_write_bytes=9_000_000)
     )
 
-    assert delta == {"wal_bytes": 20, "seconds": 5.0}  # nosec B101 - pytest assertion
+    assert delta == {"wal_bytes": 20, "seconds": 5.0}
 
 
 def test_counter_delta_needs_both_snapshots():
-    assert counter_delta({}, _snap(1.0)) is None  # nosec B101 - pytest assertion
-    assert counter_delta(_snap(1.0), {}) is None  # nosec B101 - pytest assertion
+    assert counter_delta({}, _snap(1.0)) is None
+    assert counter_delta(_snap(1.0), {}) is None
 
 
 def test_counter_windows_split_workload_and_cleanup():
@@ -624,11 +622,11 @@ def test_counter_windows_split_workload_and_cleanup():
     )
     windows = counter_windows(start, mid, end)
 
-    assert windows["workload"]["temp_bytes"] == 10  # nosec B101 - pytest assertion
-    assert windows["cleanup"]["temp_bytes"] == 30  # nosec B101 - pytest assertion
-    assert windows["snapshots"]["cleanup_end"] is end  # nosec B101 - pytest assertion
+    assert windows["workload"]["temp_bytes"] == 10
+    assert windows["cleanup"]["temp_bytes"] == 30
+    assert windows["snapshots"]["cleanup_end"] is end
     # a scenario that keeps its feeds has no cleanup window
-    assert counter_windows(start, mid, None)["cleanup"] is None  # nosec B101 - pytest assertion
+    assert counter_windows(start, mid, None)["cleanup"] is None
 
 
 def test_max_deltas_takes_each_counters_largest_value():
@@ -640,7 +638,7 @@ def test_max_deltas_takes_each_counters_largest_value():
     )
 
     # per counter, so one result can mix windows; a counter in one window only is kept
-    assert merged == {  # nosec B101 - pytest assertion
+    assert merged == {
         "num_requested": 2,
         "wal_bytes": 900,
         "seconds": 30.0,
@@ -656,12 +654,12 @@ def test_container_start_known_at_one_end_only_is_no_restart():
     )
 
     delta = counter_delta(before, after)
-    assert delta == {"wal_bytes": 20, "seconds": 5.0}  # nosec B101 - pytest assertion
+    assert delta == {"wal_bytes": 20, "seconds": 5.0}
 
 
 def test_server_counters_error_on_output_that_is_not_an_object():
     error = server_counters_error(JsonDocker([1, 2]))
-    assert error.startswith("unexpected output")  # nosec B101 - pytest assertion
+    assert error.startswith("unexpected output")
 
 
 def test_max_deltas_carries_an_unreadable_window():
@@ -672,7 +670,7 @@ def test_max_deltas_carries_an_unreadable_window():
         ]
     )
 
-    assert merged == {"unreadable": True, "cgroup_oom_kill": 1}  # nosec B101 - pytest assertion
+    assert merged == {"unreadable": True, "cgroup_oom_kill": 1}
 
 
 def test_max_deltas_keeps_only_the_container_counters_after_a_reset():
@@ -683,7 +681,7 @@ def test_max_deltas_keeps_only_the_container_counters_after_a_reset():
         ]
     )
 
-    assert merged == {  # nosec B101 - pytest assertion
+    assert merged == {
         "reset": True,
         "cgroup_oom_kill": 1,
         "seconds": 9.0,
@@ -701,13 +699,13 @@ def test_parse_cgroup_counters_sums_devices_and_keeps_known_keys():
         "grep: /sys/fs/cgroup/memory.events: No such file or directory\n"
     )
 
-    assert parse_cgroup_counters(text) == {  # nosec B101 - pytest assertion
+    assert parse_cgroup_counters(text) == {
         "cgroup_write_bytes": 5120,
         "cgroup_pswpin": 3,
         "cgroup_pswpout": 7,
         "cgroup_oom_kill": 0,
     }
-    assert parse_cgroup_counters("sh: cat: not found\n") == {}  # nosec B101 - pytest assertion
+    assert parse_cgroup_counters("sh: cat: not found\n") == {}
 
 
 def test_parse_cgroup_counters_without_io_stat():
@@ -717,7 +715,7 @@ def test_parse_cgroup_counters_without_io_stat():
         "pswpin 0\npswpout 0\noom_kill 2\n"
     )
 
-    assert parse_cgroup_counters(text) == {  # nosec B101 - pytest assertion
+    assert parse_cgroup_counters(text) == {
         "cgroup_pswpin": 0,
         "cgroup_pswpout": 0,
         "cgroup_oom_kill": 2,
@@ -744,24 +742,24 @@ def test_cgroup_counters_reads_the_container_and_its_start_time():
     client = DockerClient.__new__(DockerClient)  # no Docker connection needed
     client.find_service = lambda service: container
 
-    assert client.cgroup_counters("db") == {  # nosec B101 - pytest assertion
+    assert client.cgroup_counters("db") == {
         "cgroup_write_bytes": 2048,
         "cgroup_oom_kill": 1,
         CONTAINER_START_KEY: "2026-10-13T19:29:40Z",
     }
-    assert container.calls == [CGROUP_COUNTERS_CMD]  # nosec B101 - pytest assertion
+    assert container.calls == [CGROUP_COUNTERS_CMD]
 
 
 def test_cgroup_counters_without_a_container_or_its_files_are_empty():
     client = DockerClient.__new__(DockerClient)
     client.find_service = lambda service: None
-    assert client.cgroup_counters("db") == {}  # nosec B101 - pytest assertion
+    assert client.cgroup_counters("db") == {}
 
     # no counter could be read: no start time on its own either
     client.find_service = lambda service: _container(
         b"sh: cat: not found\n", code=127, State={"StartedAt": "t"}
     )
-    assert client.cgroup_counters("db") == {}  # nosec B101 - pytest assertion
+    assert client.cgroup_counters("db") == {}
 
 
 def test_service_limits_reads_each_containers_host_config():
@@ -781,7 +779,7 @@ def test_service_limits_reads_each_containers_host_config():
     client.service_containers = lambda: [container]
 
     assert client.service_limits() == {
-        "db": {  # nosec B101 - pytest assertion
+        "db": {
             "cpus": 2.0,
             "mem_limit": 4 * 1024**3,
             "memswap_limit": -1,
@@ -800,7 +798,7 @@ def test_service_limits_reads_a_cpu_quota_when_nano_cpus_is_unset():
     client = DockerClient.__new__(DockerClient)
     client.service_containers = lambda: [container]
 
-    assert client.service_limits()["db"]["cpus"] == 1.5  # nosec B101 - pytest assertion
+    assert client.service_limits()["db"]["cpus"] == 1.5
 
 
 # -- environment manifest ----------------------------------------------------------------------
@@ -842,15 +840,15 @@ def test_collect_environment_records_postgres_settings_limits_and_images():
     ids = {service: image["image_id"] for service, image in env["images"].items()}
     knobs = env["envelope"]
 
-    assert env["postgres"]["settings"]["max_wal_size"] == "8GB"  # nosec B101 - pytest assertion
-    assert ids["db"] == "sha256:db"  # nosec B101 - pytest assertion
-    assert ids["chris-broker"] == "sha256:chris-broker"  # nosec B101 - pytest assertion
-    assert ids["chris-cache"] == "sha256:chris-cache"  # nosec B101 - pytest assertion
-    assert env["limits"]["db"]["shm_size"] == 1073741824  # nosec B101 - pytest assertion
-    assert env["commands"]["worker-mains"][-1] == "4"  # nosec B101 - pytest assertion
-    assert knobs["CUBE_DB_SYNCHRONOUS_COMMIT"] == "on"  # nosec B101 - pytest assertion
-    assert knobs["CUBE_CACHE_URL"] == cache_url  # nosec B101 - pytest assertion
-    assert set(knobs) == set(ENVELOPE_KEYS)  # nosec B101 - pytest assertion
+    assert env["postgres"]["settings"]["max_wal_size"] == "8GB"
+    assert ids["db"] == "sha256:db"
+    assert ids["chris-broker"] == "sha256:chris-broker"
+    assert ids["chris-cache"] == "sha256:chris-cache"
+    assert env["limits"]["db"]["shm_size"] == 1073741824
+    assert env["commands"]["worker-mains"][-1] == "4"
+    assert knobs["CUBE_DB_SYNCHRONOUS_COMMIT"] == "on"
+    assert knobs["CUBE_CACHE_URL"] == cache_url
+    assert set(knobs) == set(ENVELOPE_KEYS)
 
 
 def test_the_envelope_masks_a_password_in_a_url():
@@ -859,9 +857,9 @@ def test_the_envelope_masks_a_password_in_a_url():
     )
     masked = knobs["CUBE_CACHE_URL"]
 
-    assert masked == "redis://user:***@cache:6379/0"  # nosec B101 - pytest assertion
-    assert knobs["CUBE_DEBUG"] == "false"  # nosec B101 - pytest assertion
-    assert knobs["CUBE_UVICORN_WORKERS"] is None  # nosec B101 - pytest assertion
+    assert masked == "redis://user:***@cache:6379/0"
+    assert knobs["CUBE_DEBUG"] == "false"
+    assert knobs["CUBE_UVICORN_WORKERS"] is None
 
 
 def test_the_envelope_masks_the_passwords_redis_py_reads_from_the_url():
@@ -888,7 +886,7 @@ def test_the_envelope_masks_the_passwords_redis_py_reads_from_the_url():
     ):
         masked = envelope({"CUBE_CACHE_URL": url})["CUBE_CACHE_URL"]
 
-        assert masked == expected  # nosec B101 - pytest assertion
+        assert masked == expected
 
 
 # -- against the stack's own Postgres --------------------------------------------------------
@@ -906,8 +904,8 @@ def test_the_queries_run_on_the_benchmark_stacks_postgres():
     recorded = server_settings(docker, POSTGRES_SETTINGS)
     counters = server_counters(docker)
 
-    assert set(POSTGRES_SETTINGS) <= set(recorded["settings"])  # nosec B101 - pytest assertion
-    assert set(POSTGRES_SETTINGS) <= set(recorded["key_settings"])  # nosec B101 - pytest assertion
+    assert set(POSTGRES_SETTINGS) <= set(recorded["settings"])
+    assert set(POSTGRES_SETTINGS) <= set(recorded["key_settings"])
     expected = {
         "server_start",
         "num_requested",
@@ -917,23 +915,23 @@ def test_the_queries_run_on_the_benchmark_stacks_postgres():
         "wal_init_bytes",
         "temp_bytes",
     }
-    assert expected <= set(counters)  # nosec B101 - pytest assertion
+    assert expected <= set(counters)
     io_keys = [key for key in counters if key.startswith("io_write_bytes:")]
-    assert io_keys and not any(" " in key for key in io_keys)  # nosec B101 - pytest assertion
+    assert io_keys and not any(" " in key for key in io_keys)
     # cgroup v2 (the benchmark box and CI): every counter the harness reads is there
     cgroup = docker.cgroup_counters("db")
     expected = {"cgroup_write_bytes", "cgroup_oom_kill", CONTAINER_START_KEY}
-    assert expected <= set(cgroup)  # nosec B101 - pytest assertion
+    assert expected <= set(cgroup)
     # zero-filling is a part of the WAL writes
     wal_writes = sum(
         v for k, v in counters.items() if k.startswith("io_write_bytes:wal:")
     )
-    assert counters["wal_init_bytes"] <= wal_writes  # nosec B101 - pytest assertion
+    assert counters["wal_init_bytes"] <= wal_writes
 
     # postgres/cube.conf preloads pg_stat_statements, and the statements view has the
     # per-statement temp and WAL columns the harness reads
     statements = PgStatStatements(docker)
-    assert statements.available, statements.unavailable_reason  # nosec B101 - pytest assertion
+    assert statements.available, statements.unavailable_reason
     rows = statements.snapshot(limit=1)
-    assert rows and set(rows[0]) == set(STATEMENT_COLUMNS)  # nosec B101 - pytest assertion
-    assert isinstance(rows[0]["query"], str)  # nosec B101 - pytest assertion
+    assert rows and set(rows[0]) == set(STATEMENT_COLUMNS)
+    assert isinstance(rows[0]["query"], str)

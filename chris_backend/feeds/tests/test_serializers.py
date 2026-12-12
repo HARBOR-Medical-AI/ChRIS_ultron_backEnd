@@ -1,7 +1,7 @@
 import logging
 from unittest import mock
 
-from django.test import TestCase, tag
+from django.test import TestCase
 from django.contrib.auth.models import User
 from django.conf import settings
 from rest_framework import serializers
@@ -155,7 +155,7 @@ class FeedSerializerTests(SerializerTests):
 
     def test_save_validated_fields_sets_a_to_many_relation_too(self):
         feed = self.feed_serializer.instance
-        other = User.objects.create_user(username="other", password="other-pass")  # nosec B106 - a test user
+        other = User.objects.create_user(username="other", password="other-pass")
 
         save_validated_fields(feed, {"name": "renamed", "shared_users": [other]})
 

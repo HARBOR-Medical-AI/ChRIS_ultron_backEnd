@@ -76,6 +76,11 @@ environments = [
     "sys_platform == 'darwin'",
 ]
 
+# Bandit's settings, for `just lint` and Codacy alike. The tests' asserts, fixture
+# passwords and ignored errors are no risk.
+[tool.bandit]
+exclude_dirs = ["*/tests/*"]
+
 # mypy's settings for `just typecheck`, which lists every error. Most of CUBE is not
 # annotated, so the bodies of unannotated functions are checked too. Test modules and
 # migrations are left out. The Django plugin imports the settings module named below: it

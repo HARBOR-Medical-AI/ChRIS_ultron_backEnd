@@ -17,7 +17,6 @@ from core.tests.query_counts import QueryCountAssertionsMixin
 from plugins.models import PluginMeta, Plugin, ComputeResource
 from plugininstances.models import PluginInstance
 from feeds.models import (
-    Note,
     Tag,
     Tagging,
     Feed,

@@ -16,8 +16,7 @@ if __name__ == "__main__":
 from django.conf import settings
 from django.utils import timezone
 
-from argparse import ArgumentParser
-from argparse import ArgumentError
+from argparse import ArgumentParser, ArgumentTypeError
 from chrisstoreclient.client import StoreClient
 
 from plugins.models import ComputeResource
@@ -29,6 +28,13 @@ from plugins.serializers import (
     PluginParameterSerializer,
     DEFAULT_PARAMETER_SERIALIZERS,
 )
+
+
+def non_empty(value: str) -> str:
+    """Refuse a blank option value: the store would answer with another plugin."""
+    if not value.strip():
+        raise ArgumentTypeError("must not be empty")
+    return value
 
 
 class PluginManager(object):
@@ -101,9 +107,9 @@ class PluginManager(object):
         parser_register.add_argument(
             "computeresource", help="compute resource where the plugin's instances run"
         )
-        group = parser_register.add_mutually_exclusive_group()
-        group.add_argument("--pluginname", help="plugin's name")
-        group.add_argument("--pluginurl", help="plugin's url")
+        group = parser_register.add_mutually_exclusive_group(required=True)
+        group.add_argument("--pluginname", type=non_empty, help="plugin's name")
+        group.add_argument("--pluginurl", type=non_empty, help="plugin's url")
         parser_register.add_argument(
             "--pluginversion",
             help="plugin's version. If not "
@@ -317,14 +323,14 @@ class PluginManager(object):
                 param_serializer_dict["default_serializer"].save(plugin_param=param)
         return plugin
 
-    def remove_plugin(self, id):
+    def remove_plugin(self, plugin_id):
         """Remove an existing/registered plugin from the system. All the associated plugin
         instances are cancelled before they are deleted by the DB CASCADE.
         """
         try:
-            plugin = Plugin.objects.get(id=id)
+            plugin = Plugin.objects.get(id=plugin_id)
         except Plugin.DoesNotExist:
-            raise NameError("Couldn't find plugin with id '%s'" % id)
+            raise NameError("Couldn't find plugin with id '%s'" % plugin_id)
         for plg_inst in plugin.instances.all():
             plg_inst.cancel()
         if plugin.meta.plugins.count() == 1:
@@ -332,12 +338,14 @@ class PluginManager(object):
         else:
             plugin.delete()  # the cascade deletes the plugin instances too
 
-    def remove_compute_resource(self, id):
+    def remove_compute_resource(self, compute_resource_id):
         """Remove an existing compute resource from the system."""
         try:
-            cr = ComputeResource.objects.get(id=id)
+            cr = ComputeResource.objects.get(id=compute_resource_id)
         except ComputeResource.DoesNotExist:
-            raise NameError("Couldn't find compute resource with id '%s'" % id)
+            raise NameError(
+                "Couldn't find compute resource with id '%s'" % compute_resource_id
+            )
         cr.delete()
 
     def run(self, args=None):
@@ -373,15 +381,13 @@ class PluginManager(object):
                 self.register_plugin_by_url(
                     options.pluginurl, options.computeresource, options.storetimeout
                 )
-            elif options.pluginname:
+            else:  # the parser requires one of the two
                 self.register_plugin(
                     options.pluginname,
                     options.pluginversion,
                     options.computeresource,
                     options.storetimeout,
                 )
-            else:
-                raise ArgumentError("Either a name or a url must be provided")
         elif options.subparser_name == "remove":
             if options.resourcename == "plugin":
                 self.remove_plugin(options.id)

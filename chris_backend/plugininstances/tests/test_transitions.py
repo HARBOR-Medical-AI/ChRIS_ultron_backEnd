@@ -63,10 +63,10 @@ class PluginInstanceFixture:
             name="host",
             compute_url=COMPUTE_RESOURCE_URL,
             compute_user="pfcon",
-            compute_password="pfcon1234",  # nosec B106 - the dev pfcon's test user
+            compute_password="pfcon1234",
             compute_requires_copy_job=True,
         )
-        self.user = User.objects.create_user(username="foo", password="bar")  # nosec B106 - a test user
+        self.user = User.objects.create_user(username="foo", password="bar")
         self.plugins = {}
 
         for name, plugin_type in (("pacspull", "fs"), ("mri_convert", "ds")):

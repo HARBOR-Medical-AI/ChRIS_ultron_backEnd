@@ -382,7 +382,7 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
             d["previous"] = None if prev_title is None else title_to_ix[prev_title]
 
         if not found_root_node:
-            raise serializers.ValidationError([f"Couldn't find the root of the tree"])
+            raise serializers.ValidationError(["Couldn't find the root of the tree"])
 
         if True in plugin_is_ts_list:
             PipelineSerializer.validate_DAG(plugin_list, plugin_is_ts_list)
@@ -654,9 +654,9 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
         """
         if previous_title is None and default:
             error_msg = (
-                f"The plugininstances parameter's default must be "
-                f"the empty string for 'ts' plugins with null "
-                f"previous"
+                "The plugininstances parameter's default must be "
+                "the empty string for 'ts' plugins with null "
+                "previous"
             )
             raise serializers.ValidationError([error_msg])
 
@@ -945,7 +945,7 @@ class PipelineSourceFileSerializer(ChrisFileSerializer):
         """
         owner = validated_data.get("owner")
         uploader = validated_data.pop("uploader")
-        type = validated_data.pop("type", "yaml")
+        file_type = validated_data.pop("type", "yaml")
 
         # create pipeline
         pipeline_repr = validated_data.pop("pipeline")
@@ -974,7 +974,10 @@ class PipelineSourceFileSerializer(ChrisFileSerializer):
 
         # create file's meta info
         PipelineSourceFileMeta.objects.get_or_create(
-            type=type, pipeline=pipeline, source_file=source_file, uploader=uploader
+            type=file_type,
+            pipeline=pipeline,
+            source_file=source_file,
+            uploader=uploader,
         )
         return source_file
 
@@ -986,25 +989,25 @@ class PipelineSourceFileSerializer(ChrisFileSerializer):
             raise serializers.ValidationError([f"Invalid object name '{name}'."])
         return fname
 
-    def validate_type(self, type):
+    def validate_type(self, value):
         """Overriden to validate the pipeline source file type."""
-        if type not in ("yaml", "YAML", "json", "JSON"):
+        if value not in ("yaml", "YAML", "json", "JSON"):
             raise serializers.ValidationError(
                 [
-                    f"Unsupported pipeline source file type '{type}'. Must be either "
+                    f"Unsupported pipeline source file type '{value}'. Must be either "
                     "'yaml' or 'json'."
                 ]
             )
-        return type.lower()
+        return value.lower()
 
     def validate(self, data):
         """Overriden to validate and transform the pipeline data in the source file to the
         json canonical representation.
         """
-        type = data.get("type", "yaml")
+        file_type = data.get("type", "yaml")
         pipeline_repr = ""
 
-        if type == "yaml":
+        if file_type == "yaml":
             pipeline_repr = self.read_yaml_pipeline_representation(data["fname"])
             pipeline_repr = self.get_yaml_pipeline_canonical_representation(
                 pipeline_repr

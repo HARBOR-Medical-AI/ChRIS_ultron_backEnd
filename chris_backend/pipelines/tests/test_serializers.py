@@ -11,15 +11,13 @@ from django.conf import settings
 from django.core.files.base import ContentFile
 from rest_framework import serializers
 
-from plugininstances.models import PluginInstance, StrParameter, IntParameter
+from plugininstances.models import PluginInstance, StrParameter
 from plugins.models import PluginMeta, Plugin
 from plugins.models import ComputeResource
 from plugins.models import PluginParameter, DefaultStrParameter, DefaultIntParameter
 from pipelines.models import (
     Pipeline,
     PluginPiping,
-    PipelineSourceFile,
-    PipelineSourceFileMeta,
 )
 from pipelines.serializers import (
     PipelineSerializer,
@@ -242,12 +240,14 @@ class PipelineSerializerTests(SerializerTests):
         plugin_fs = Plugin.objects.get(meta__name=self.plugin_fs_name)
         pipeline = Pipeline.objects.get(name=self.pipeline_name)
         pipeline_serializer = PipelineSerializer(pipeline)
-        tree = '[{"plugin_id": ' + str(plugin_fs.id + 100) + ', "previous": null}]'
-        with self.assertRaises(serializers.ValidationError):
-            pipeline_serializer.validate_plugin_tree(tree)
-        tree = '[{"plugin_id": ' + str(plugin_fs.id) + ', "previous": null}]'
-        with self.assertRaises(serializers.ValidationError):
-            pipeline_serializer.validate_plugin_tree(tree)
+        unknown = [{"plugin_id": plugin_fs.id + 100, "title": "a", "previous": None}]
+        with self.assertRaisesRegex(
+            serializers.ValidationError, "Couldn't find any plugin with id"
+        ):
+            pipeline_serializer.validate_plugin_tree(json.dumps(unknown))
+        fs = [{"plugin_id": plugin_fs.id, "title": "a", "previous": None}]
+        with self.assertRaisesRegex(serializers.ValidationError, "of type 'fs'"):
+            pipeline_serializer.validate_plugin_tree(json.dumps(fs))
 
     def test_validate_plugin_tree_raises_validation_error_if_invalid_previous_found(
         self,
@@ -277,8 +277,8 @@ class PipelineSerializerTests(SerializerTests):
             },
             {"plugin_id": plugin_ds1.id, "title": "piping1", "previous": None},
         ]
-        with self.assertRaises(serializers.ValidationError):
-            pipeline_serializer.validate_plugin_tree(tree_list)
+        with self.assertRaisesRegex(serializers.ValidationError, "not connected"):
+            pipeline_serializer.validate_plugin_tree(json.dumps(tree_list))
 
         tree_list = [
             {
@@ -291,10 +291,11 @@ class PipelineSerializerTests(SerializerTests):
                 "title": plugin_ds2.meta.name,
                 "previous": "unknowntitle",
             },
-            {"plugin_id": plugin_ds1.id, "title": "piping1", "previous": plugin_ds2.id},
         ]
-        with self.assertRaises(serializers.ValidationError):
-            pipeline_serializer.validate_plugin_tree(tree_list)
+        with self.assertRaisesRegex(
+            serializers.ValidationError, "Could not find any node with title"
+        ):
+            pipeline_serializer.validate_plugin_tree(json.dumps(tree_list))
 
     def test_validate_plugin_tree_raises_validation_error_if_no_root_found(self):
         """Test whether overriden validate_plugin_tree method raises serializers.ValidationError
@@ -314,18 +315,18 @@ class PipelineSerializerTests(SerializerTests):
             {"plugin_id": plugin_ds2.id, "previous": "plugin0", "title": "plugin1"},
             {"plugin_id": plugin_ds1.id, "previous": "plugin1", "title": "plugin2"},
         ]
-        with self.assertRaises(serializers.ValidationError):
-            pipeline_serializer.validate_plugin_tree(tree_list)
+        with self.assertRaisesRegex(
+            serializers.ValidationError, "Couldn't find the root"
+        ):
+            pipeline_serializer.validate_plugin_tree(json.dumps(tree_list))
 
     def test_validate_plugin_tree_raises_validation_error_if_missing_a_tree_title(self):
-        """Test whether overriden validate_plugin_tree method raises ValidationError if
-        internal call to validate_tree method raises ValueError exception.
-        """
+        """Test that validate_plugin_tree refuses a node without a title."""
         pipeline = Pipeline.objects.get(name=self.pipeline_name)
         pipeline_serializer = PipelineSerializer(pipeline)
         plugin_ds = Plugin.objects.get(meta__name=self.plugin_ds_name)
-        tree = '[{"plugin_id": ' + str(plugin_ds.id) + ', previous": null}]'
-        with self.assertRaises(serializers.ValidationError):
+        tree = json.dumps([{"plugin_id": plugin_ds.id, "previous": None}])
+        with self.assertRaisesRegex(serializers.ValidationError, "must have a title"):
             pipeline_serializer.validate_plugin_tree(tree)
 
     def test_validate_plugin_tree_raises_validation_error_if_duplicated_tree_title(
@@ -338,13 +339,12 @@ class PipelineSerializerTests(SerializerTests):
         pipeline_serializer = PipelineSerializer(pipeline)
         plugin_ds = Plugin.objects.get(meta__name=self.plugin_ds_name)
         title = 20 * "s"
-        tree = (
-            '[{"plugin_id": ' + str(plugin_ds.id) + ', "title": ' + title + ", "
-            'previous": null}, {"plugin_id": ' + str(plugin_ds.id) + ", "
-            '"title": ' + title + ', previous": ' + title + "}]"
-        )
-        with self.assertRaises(serializers.ValidationError):
-            pipeline_serializer.validate_plugin_tree(tree)
+        tree = [
+            {"plugin_id": plugin_ds.id, "title": title, "previous": None},
+            {"plugin_id": plugin_ds.id, "title": title, "previous": title},
+        ]
+        with self.assertRaisesRegex(serializers.ValidationError, "duplicated titles"):
+            pipeline_serializer.validate_plugin_tree(json.dumps(tree))
 
     def test_validate_plugin_tree_raises_validation_error_if_title_too_long(self):
         """Test whether overriden validate_plugin_tree method raises ValidationError when

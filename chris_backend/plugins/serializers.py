@@ -333,11 +333,13 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
     @staticmethod
     def validate_app_int_descriptor(descriptor_dict, error_msg):
         """Custom method to validate a positive integer descriptor."""
+        error = {descriptor_dict["name"]: [error_msg]}
         try:
             int_d = int(descriptor_dict["value"])
-            assert int_d >= 0
-        except (ValueError, AssertionError):
-            raise serializers.ValidationError({descriptor_dict["name"]: [error_msg]})
+        except ValueError:
+            raise serializers.ValidationError(error)
+        if int_d < 0:
+            raise serializers.ValidationError(error)
         return int_d
 
     @staticmethod
@@ -357,7 +359,7 @@ class PluginParameterSerializer(serializers.HyperlinkedModelSerializer):
     plugin = serializers.HyperlinkedRelatedField(
         view_name="plugin-detail", read_only=True
     )
-    default = serializers.SerializerMethodField()
+    default = serializers.SerializerMethodField(method_name="get_default_value")
 
     class Meta:
         model = PluginParameter
@@ -387,8 +389,9 @@ class PluginParameterSerializer(serializers.HyperlinkedModelSerializer):
             raise serializers.ValidationError({"non_field_errors": [error_msg]})
         return data
 
-    def get_default(self, obj) -> str | int | float | bool | None:
-        """Overriden to get the default parameter value regardless of type."""
+    # not get_default, which would override DRF's Field.get_default
+    def get_default_value(self, obj) -> str | int | float | bool | None:
+        """Return the parameter's default value, whatever its type."""
         default = obj.get_default()
         return default.value if default else None
 

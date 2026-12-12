@@ -649,5 +649,5 @@ def cancel_plugin_inst_on_task_failure(
 
 
 @shared_task  # toy task for testing celery stuff
-def sum(x, y):
+def add(x, y):
     return x + y

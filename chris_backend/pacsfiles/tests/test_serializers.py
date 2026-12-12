@@ -12,7 +12,6 @@ from core.storage import connect_storage
 from pacsfiles.models import PACS, PACSQuery
 from pacsfiles.serializers import (
     PACSQuerySerializer,
-    PACSRetrieveSerializer,
     PACSSeriesSerializer,
 )
 from dicomweb.models import PACSStudy

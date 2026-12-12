@@ -21,7 +21,7 @@ class CollectionJsonParser(JSONParser):
             detail = "%s field required. " % e
             detail += template_valid_str
             raise ParseError(detail=detail)
-        except TypeError as e:
+        except TypeError:
             detail = "Invalid data provided. "
             detail += template_valid_str
             raise ParseError(detail=detail)

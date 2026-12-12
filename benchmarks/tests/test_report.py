@@ -170,10 +170,10 @@ def test_render_workload_plugins_table():
     ts_row = "| ts | pl-topologicalcopy | 1.0.13 | fnndsc/pl-topologicalcopy | — | 1 |"
     pin = "Pinned by `benchmarks/chrisomatic/benchmark.yml` (sha256 a73940e8bad1)."
 
-    assert "### Workload plugins" in md  # nosec B101 - pytest assertion
-    assert fs_row in md  # nosec B101 - pytest assertion
-    assert ts_row in md  # nosec B101 - pytest assertion
-    assert pin in md  # nosec B101 - pytest assertion
+    assert "### Workload plugins" in md
+    assert fs_row in md
+    assert ts_row in md
+    assert pin in md
 
 
 def test_render_shortens_each_digest_and_names_an_image_without_any():
@@ -198,9 +198,9 @@ def test_render_shortens_each_digest_and_names_an_image_without_any():
     md = render(summary, [])
     digests = "sha256:000000000000, sha256:111111111111"
 
-    assert f"| pl-x | {digests} | 1 |" in md  # nosec B101 - pytest assertion
+    assert f"| pl-x | {digests} | 1 |" in md
     # a local build on overlay2
-    assert "| pl-x | none | 1 |" in md  # nosec B101 - pytest assertion
+    assert "| pl-x | none | 1 |" in md
 
 
 def test_render_workload_plugins_of_a_run_before_the_pin():
@@ -222,7 +222,7 @@ def test_render_workload_plugins_of_a_run_before_the_pin():
         },
     }
 
-    assert "Not pinned: resolved by name." in render(summary, [])  # nosec B101 - pytest assertion
+    assert "Not pinned: resolved by name." in render(summary, [])
 
 
 def test_render_omits_workload_plugins_when_absent():
@@ -257,12 +257,12 @@ def test_render_key_postgres_settings_overrides_and_table_options():
     md = render(summary, [])
 
     heading = "### PostgreSQL (key settings; environment.json has all)"
-    assert heading in md  # nosec B101 - pytest assertion
-    assert "| work_mem | 32MB |" in md  # nosec B101 - pytest assertion
+    assert heading in md
+    assert "| work_mem | 32MB |" in md
     # recorded, but not a key setting
-    assert "DateStyle" not in md  # nosec B101 - pytest assertion
-    assert "`ALTER SYSTEM` (postgresql.auto.conf): work_mem" in md  # nosec B101 - pytest assertion
-    assert "`core_chrisfolder` storage parameters: defaults" in md  # nosec B101 - pytest assertion
+    assert "DateStyle" not in md
+    assert "`ALTER SYSTEM` (postgresql.auto.conf): work_mem" in md
+    assert "`core_chrisfolder` storage parameters: defaults" in md
 
 
 def test_render_omits_postgres_settings_and_limits_for_older_runs():
@@ -275,8 +275,8 @@ def test_render_omits_postgres_settings_and_limits_for_older_runs():
     }
     md = render(summary, [])
 
-    assert "PostgreSQL" not in md  # nosec B101 - pytest assertion
-    assert "Container limits" not in md  # nosec B101 - pytest assertion
+    assert "PostgreSQL" not in md
+    assert "Container limits" not in md
 
 
 def test_render_container_limits():
@@ -298,7 +298,7 @@ def test_render_container_limits():
     }
 
     row = "| db | 2.0 | 4.0 GiB | unlimited | 1.0 GiB |"
-    assert row in render(summary, [])  # nosec B101 - pytest assertion
+    assert row in render(summary, [])
 
 
 def test_render_db_counters_per_level_and_for_the_whole_run():
@@ -326,8 +326,8 @@ def test_render_db_counters_per_level_and_for_the_whole_run():
         [_level(db_counters={"workload": workload, "cleanup": {"reset": True}})],
     )
 
-    assert "## Postgres over the whole run" in md  # nosec B101 - pytest assertion
-    assert "checkpoints 3 done (4 timed / 1 requested)" in md  # nosec B101 - pytest assertion
+    assert "## Postgres over the whole run" in md
+    assert "checkpoints 3 done (4 timed / 1 requested)" in md
     note = (
         "_Postgres at level 1: workload checkpoints 3 done (4 timed / 0 requested), "
         "WAL 3.0 GiB (210,000 full-page images), temp files 0 B, "
@@ -335,7 +335,7 @@ def test_render_db_counters_per_level_and_for_the_whole_run():
         "swapped out 12 pages; "
         "cleanup Postgres counters n/a (statistics reset"
     )
-    assert note in md  # nosec B101 - pytest assertion
+    assert note in md
 
 
 def test_render_keeps_the_oom_kill_through_a_postgres_reset():
@@ -353,8 +353,8 @@ def test_render_keeps_the_oom_kill_through_a_postgres_reset():
     }
     md = render(summary, [])
 
-    assert "Postgres counters n/a (statistics reset" in md  # nosec B101 - pytest assertion
-    assert "db container wrote 1.0 KiB, **1 OOM kill(s)**" in md  # nosec B101 - pytest assertion
+    assert "Postgres counters n/a (statistics reset" in md
+    assert "db container wrote 1.0 KiB, **1 OOM kill(s)**" in md
 
 
 def test_render_shows_wal_zero_fill_only_when_there_was_some():
@@ -363,14 +363,14 @@ def test_render_shows_wal_zero_fill_only_when_there_was_some():
     line = _counters_summary(
         {"num_done": 1, "cgroup_write_bytes": 2048, "wal_init_bytes": 1024}
     )
-    assert "WAL segments zero-filled 1.0 KiB" in line  # nosec B101 - pytest assertion
+    assert "WAL segments zero-filled 1.0 KiB" in line
 
     # none in this window (a warm pool), or a run that predates the counter
     for delta in (
         {"num_done": 1, "cgroup_write_bytes": 2048, "wal_init_bytes": 0},
         {"num_done": 1, "cgroup_write_bytes": 2048},
     ):
-        assert "zero-filled" not in _counters_summary(delta)  # nosec B101 - pytest assertion
+        assert "zero-filled" not in _counters_summary(delta)
 
 
 def test_render_prefers_the_reset_message_when_both_flags_are_set():
@@ -391,9 +391,9 @@ def test_render_prefers_the_reset_message_when_both_flags_are_set():
     }
     md = render(summary, rows)
 
-    assert "statistics reset in between" in md  # nosec B101 - pytest assertion
-    assert "unreadable at one end" not in md  # nosec B101 - pytest assertion
-    assert "**1 OOM kill(s)**" in md  # nosec B101 - pytest assertion
+    assert "statistics reset in between" in md
+    assert "unreadable at one end" not in md
+    assert "**1 OOM kill(s)**" in md
 
 
 def test_render_skips_db_counters_when_absent_or_unreadable():
@@ -404,12 +404,12 @@ def test_render_skips_db_counters_when_absent_or_unreadable():
         "levels_run": 1,
         "breaking_points": [],
     }
-    assert "Postgres" not in render(summary, [_level()])  # nosec B101 - pytest assertion
+    assert "Postgres" not in render(summary, [_level()])
 
     # nothing could be read at the start or the end of the run: no delta
     unreadable = dict(summary, db_counters={"run": None, "snapshots": {}})
     md = render(unreadable, [_level(db_counters={})])
-    assert "Postgres" not in md  # nosec B101 - pytest assertion
+    assert "Postgres" not in md
 
 
 def test_render_never_shows_unread_postgres_counters_as_zeros():
@@ -425,9 +425,9 @@ def test_render_never_shows_unread_postgres_counters_as_zeros():
     md = render(summary, [])
 
     unread = "Postgres counters n/a (Postgres unreadable at one end"
-    assert unread in md  # nosec B101 - pytest assertion
-    assert "temp files" not in md  # nosec B101 - pytest assertion
-    assert "db container wrote 2.0 KiB" in md  # nosec B101 - pytest assertion
+    assert unread in md
+    assert "temp files" not in md
+    assert "db container wrote 2.0 KiB" in md
 
 
 def test_csv_cell_rfc4180_quoting():
@@ -502,8 +502,8 @@ def test_render_says_how_each_axis_was_sampled():
         "| Resource sampler | one-shot reads, CPU between consecutive readings: every "
         "1.0 s, queues every 0.5 s, 8 workers |"
     )
-    assert note in md and row in md  # nosec B101 - pytest assertion
-    assert "fell behind" not in md  # nosec B101 - pytest assertion
+    assert note in md and row in md
+    assert "fell behind" not in md
 
 
 def test_render_names_the_levels_whose_sampling_fell_behind():
@@ -517,14 +517,14 @@ def test_render_names_the_levels_whose_sampling_fell_behind():
     )
 
     warning = "**Sampling fell behind or failed at level(s) 2, 4**"
-    assert warning in md  # nosec B101 - pytest assertion
+    assert warning in md
 
 
 def test_render_of_a_run_from_before_the_sampler_summary_has_no_sampling_note():
     md = render(_summary({}), [_level()])
 
-    assert "Sampling at level" not in md  # nosec B101 - pytest assertion
-    assert "Resource sampler" not in md  # nosec B101 - pytest assertion
+    assert "Sampling at level" not in md
+    assert "Resource sampler" not in md
 
 
 def test_the_sampling_note_describes_the_last_level_of_the_axis():
@@ -545,7 +545,7 @@ def test_the_sampling_note_describes_the_last_level_of_the_axis():
         "reads (0 failed); 2 plugin-job containers seen for 4 instances; queues not "
         "sampled_"
     )
-    assert note in md  # nosec B101 - pytest assertion
+    assert note in md
 
 
 def test_readings_missed_behind_a_hung_read_are_named_and_flagged():
@@ -555,8 +555,8 @@ def test_readings_missed_behind_a_hung_read_are_named_and_flagged():
     )
 
     missed = "60 reads (1 failed, 9 readings missed behind a read still running)"
-    assert missed in md  # nosec B101 - pytest assertion
-    assert "**Sampling fell behind or failed at level(s) 1**" in md  # nosec B101 - pytest assertion
+    assert missed in md
+    assert "**Sampling fell behind or failed at level(s) 1**" in md
 
 
 def test_every_kind_of_sampling_trouble_is_flagged():
@@ -571,7 +571,7 @@ def test_every_kind_of_sampling_trouble_is_flagged():
         md = render(_summary({}), [_level(sampler={**LEVEL_SAMPLER, key: 1})])
 
         warning = "**Sampling fell behind or failed at level(s) 1**"
-        assert warning in md, key  # nosec B101 - pytest assertion
+        assert warning in md, key
 
 
 def test_the_peak_cpu_note_without_a_plugin_job_peak():
@@ -579,5 +579,5 @@ def test_the_peak_cpu_note_without_a_plugin_job_peak():
         _summary({}), [_level(peak_cpu_pct={"db": 70.0}, peak_job_cpu_pct=None)]
     )
 
-    assert "_Peak CPU at level 1: db 70.0%" in md  # nosec B101 - pytest assertion
-    assert "plugin-jobs" not in md  # nosec B101 - pytest assertion
+    assert "_Peak CPU at level 1: db 70.0%" in md
+    assert "plugin-jobs" not in md

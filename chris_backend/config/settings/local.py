@@ -11,6 +11,16 @@ import os
 import ldap
 from django_auth_ldap.config import LDAPSearch, GroupOfNamesType
 from .common import *  # noqa
+
+# The names read from common.py: pyflakes cannot see through the star import.
+from .common import (
+    CACHES,
+    DATABASES,
+    INSTALLED_APPS,
+    MIDDLEWARE,
+    STORAGES,
+    apply_dicomweb_fuzzy_threshold,
+)
 from core.storage import verify_storage_connection
 from core.cache import set_location, verify_cache_connection
 
@@ -25,10 +35,10 @@ from django.core.exceptions import ImproperlyConfigured
 ROOT_URLCONF = "config.local_urls"
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = "w1kxu^l=@pnsf!5piqz6!!5kdcdpo79y6jebbp+2244yjm*#+k"
+SECRET_KEY = "w1kxu^l=@pnsf!5piqz6!!5kdcdpo79y6jebbp+2244yjm*#+k"  # noqa  # nosec B105 - dev only
 
 # Superuser settings
-CHRIS_SUPERUSER_PASSWORD = "chris1234"
+CHRIS_SUPERUSER_PASSWORD = "chris1234"  # noqa  # nosec B105 - dev only
 
 # Hosts/domain names that are valid for this site
 # See https://docs.djangoproject.com/en/6.0/ref/settings/#allowed-hosts
@@ -67,7 +77,7 @@ LOGGING = {
         "file": {
             "level": "DEBUG",
             "class": "logging.FileHandler",
-            "filename": "/tmp/debug.log",
+            "filename": "/tmp/debug.log",  # nosec B108 - dev only
             "formatter": "simple",
         },
     },
@@ -160,7 +170,7 @@ CHRIS_STORE_URL = "http://chris-store.local:8010/api/v1/"
 # https://docs.djangoproject.com/en/6.0/ref/settings/#databases
 DATABASES["default"]["NAME"] = "chris_dev"
 DATABASES["default"]["USER"] = "chris"
-DATABASES["default"]["PASSWORD"] = "Chris1234"
+DATABASES["default"]["PASSWORD"] = "Chris1234"  # nosec B105 - dev only
 DATABASES["default"]["TEST"] = {"NAME": "test_chris_dev"}
 DATABASES["default"]["HOST"] = "chris_dev_db"
 DATABASES["default"]["PORT"] = "5432"
@@ -169,7 +179,7 @@ DATABASES["default"]["OPTIONS"] = {
 }
 # Apply the QIDO-RS fuzzy-matching similarity threshold GUC (see common.py),
 # whether or not the connection pool branch above ran.
-apply_dicomweb_fuzzy_threshold(DATABASES["default"])  # noqa: F405
+apply_dicomweb_fuzzy_threshold(DATABASES["default"])
 
 # Mail settings
 # ------------------------------------------------------------------------------
@@ -220,10 +230,10 @@ CELERY_BROKER_URL = "redis://chris-broker:6379/0"
 # Cache settings (see common.py)
 # The benchmark stack records CUBE_CACHE_URL in each run's environment manifest.
 set_location(
-    CACHES["default"],  # noqa: F405
+    CACHES["default"],
     os.getenv("CUBE_CACHE_URL", "redis://chris-cache:6379/0"),
 )
-verify_cache_connection(CACHES["default"], CELERY_BROKER_URL)  # noqa: F405
+verify_cache_connection(CACHES["default"], CELERY_BROKER_URL)
 
 
 # LDAP auth configuration
@@ -231,7 +241,7 @@ AUTH_LDAP = True
 if AUTH_LDAP:
     AUTH_LDAP_SERVER_URI = "ldap://lldap:3890"
     AUTH_LDAP_BIND_DN = "uid=admin,ou=people,dc=example,dc=org"
-    AUTH_LDAP_BIND_PASSWORD = "chris1234"
+    AUTH_LDAP_BIND_PASSWORD = "chris1234"  # noqa  # nosec B105 - dev only
     AUTH_LDAP_USER_SEARCH_ROOT = "ou=people,dc=example,dc=org"
     AUTH_LDAP_GROUP_SEARCH_ROOT = "ou=groups,dc=example,dc=org"
     AUTH_LDAP_CHRIS_ADMIN_GROUP = "chris_admin"

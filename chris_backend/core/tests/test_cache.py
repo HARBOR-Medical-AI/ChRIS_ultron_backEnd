@@ -13,7 +13,7 @@ import selectors
 import signal
 import socket
 import struct
-import subprocess  # nosec B404 - runs this interpreter on a literal program
+import subprocess
 import sys
 import tempfile
 import threading
@@ -1978,7 +1978,7 @@ print(json.dumps({'backend': type(caches['default']).__name__, 'degraded': lease
                 "DISABLE_USER_ACCOUNT_CREATION": "false",
                 **cache_env,
             }
-            return subprocess.run(  # nosec B603 nosemgrep - a literal program
+            return subprocess.run(  # nosemgrep - a literal program
                 [sys.executable, "-c", program],
                 env=env,
                 text=True,

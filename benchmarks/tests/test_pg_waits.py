@@ -40,7 +40,7 @@ FATAL = b"FATAL:  terminating connection due to administrator command\n"
 def test_a_sample_is_a_json_line_with_the_clock_and_the_backends():
     line = json.dumps(_sample(1.5, LOCK))
 
-    assert parse_sample(line) == _sample(1.5, LOCK)  # nosec B101 - pytest assertion
+    assert parse_sample(line) == _sample(1.5, LOCK)
     for other in (
         FATAL.decode(),
         "",
@@ -50,13 +50,13 @@ def test_a_sample_is_a_json_line_with_the_clock_and_the_backends():
         '{"at": "x", "backends": []}',
         '{"at": 1.0, "backends": {}}',
     ):
-        assert parse_sample(other) is None  # nosec B101 - pytest assertion
+        assert parse_sample(other) is None
 
 
 def test_lines_join_a_line_that_spans_two_chunks():
     chunks = [b'{"at": 1', b'}\n{"at"', b": 2}\nFATAL:  x\nlast"]
 
-    assert list(lines(chunks)) == [  # nosec B101 - pytest assertion
+    assert list(lines(chunks)) == [
         '{"at": 1}',
         '{"at": 2}',
         "FATAL:  x",
@@ -75,7 +75,7 @@ def test_the_rollup_of_a_window_sums_each_wait_and_keeps_the_peaks():
 
     rollup = wait_rollup(samples, 10.0, 13.0)
 
-    assert rollup == {  # nosec B101 - pytest assertion
+    assert rollup == {
         "samples": 3,
         "by_event": {
             "Lock:transactionid": 9,
@@ -87,8 +87,8 @@ def test_the_rollup_of_a_window_sums_each_wait_and_keeps_the_peaks():
         "lock_waiters_peak": 6,
         "backends_peak": 7,
     }
-    assert list(rollup["by_event"])[0] == "Lock:transactionid"  # nosec B101 - pytest assertion
-    assert wait_rollup([], 0.0, 1.0) == {  # nosec B101 - pytest assertion
+    assert list(rollup["by_event"])[0] == "Lock:transactionid"
+    assert wait_rollup([], 0.0, 1.0) == {
         "samples": 0,
         "by_event": {},
         "lock_waiters_peak": 0,
@@ -100,7 +100,7 @@ def test_the_rollups_of_a_levels_repeats_add_up_and_keep_the_largest_peaks():
     first = wait_rollup([_sample(1.0, LOCK), _sample(2.0, IO)], 0.0, 9.0)
     second = wait_rollup([_sample(1.0, IO, IO, CPU)], 0.0, 9.0)
 
-    assert merge_rollups([first, second]) == {  # nosec B101 - pytest assertion
+    assert merge_rollups([first, second]) == {
         "samples": 3,
         "by_event": {"IO:DataFileRead": 6, "Lock:transactionid": 3, "CPU": 1},
         "lock_waiters_peak": 3,
@@ -110,8 +110,8 @@ def test_the_rollups_of_a_levels_repeats_add_up_and_keep_the_largest_peaks():
 
 def test_the_statements_of_the_sampler_stay_out_of_pg_stats():
     for sql in (WAITS_SQL, TERMINATE_SQL):
-        assert HARNESS_MARKER in sql  # nosec B101 - pytest assertion
-    assert f"NOT ILIKE '%{HARNESS_MARKER}%'" in STATEMENTS_SQL  # nosec B101 - pytest assertion
+        assert HARNESS_MARKER in sql
+    assert f"NOT ILIKE '%{HARNESS_MARKER}%'" in STATEMENTS_SQL
 
 
 def test_the_query_leaves_its_own_session_and_idle_backends_out():
@@ -120,9 +120,9 @@ def test_the_query_leaves_its_own_session_and_idle_backends_out():
         "state IS DISTINCT FROM 'idle'",
         "wait_event_type IS DISTINCT FROM 'Activity'",
     ):
-        assert text in WAITS_SQL  # nosec B101 - pytest assertion
+        assert text in WAITS_SQL
     for text in (f"application_name = '{APPLICATION_NAME}'", "pid <> pg_backend_pid()"):
-        assert text in TERMINATE_SQL  # nosec B101 - pytest assertion
+        assert text in TERMINATE_SQL
 
 
 class _Docker:
@@ -187,17 +187,17 @@ def test_the_sampler_runs_one_session_and_ends_it_when_it_stops(monkeypatch):
         began = time.monotonic()
 
     # the session is ended before its output is waited for, not after a timeout
-    assert time.monotonic() - began < 2.0  # nosec B101 - pytest assertion
-    assert sampler.samples == [first, second]  # nosec B101 - pytest assertion
-    assert sampler.error is None  # nosec B101 - pytest assertion
+    assert time.monotonic() - began < 2.0
+    assert sampler.samples == [first, second]
+    assert sampler.error is None
     ((service, cmd),) = docker.streams
-    assert cmd[:2] == ["sh", "-c"] and service == "db"  # nosec B101 - pytest assertion
-    assert f"PGAPPNAME={APPLICATION_NAME}" in cmd[2]  # nosec B101 - pytest assertion
+    assert cmd[:2] == ["sh", "-c"] and service == "db"
+    assert f"PGAPPNAME={APPLICATION_NAME}" in cmd[2]
     # psql's stdin: other sampling sessions ended, then the query under \watch
     script = f"{TERMINATE_SQL};\n{WAITS_SQL} \\watch 1\n"
-    assert cmd[4:] == [script, "cube", "cube_db"]  # nosec B101 - pytest assertion
+    assert cmd[4:] == [script, "cube", "cube_db"]
     # one exec at the start (the session), one at the end (its termination)
-    assert [cmd for _, cmd in docker.execs] == [  # nosec B101 - pytest assertion
+    assert [cmd for _, cmd in docker.execs] == [
         ["psql", "-U", "cube", "-d", "cube_db", "-At", "-F", "\t", "-c", TERMINATE_SQL]
     ]
 
@@ -213,8 +213,8 @@ def test_a_session_that_ended_before_the_scenario_says_when_and_why():
 
     sampler.stop()
 
-    assert len(sampler.samples) == 1  # nosec B101 - pytest assertion
-    assert sampler.error == (  # nosec B101 - pytest assertion
+    assert len(sampler.samples) == 1
+    assert sampler.error == (
         "the session ended 1 s before the sampling stopped: "
         "server closed the connection unexpectedly"
     )
@@ -230,8 +230,8 @@ def test_a_session_that_printed_no_sample_says_why():
     with WaitSampler(docker) as sampler:
         _wait_for(lambda: sampler._ended is not None)
 
-    assert sampler.samples == []  # nosec B101 - pytest assertion
-    assert sampler.error.endswith(refused)  # nosec B101 - pytest assertion
+    assert sampler.samples == []
+    assert sampler.error.endswith(refused)
 
 
 def test_an_output_that_breaks_keeps_its_samples_and_says_why():
@@ -245,8 +245,8 @@ def test_an_output_that_breaks_keeps_its_samples_and_says_why():
     with WaitSampler(docker) as sampler:
         _wait_for(lambda: sampler._ended is not None)
 
-    assert len(sampler.samples) == 1  # nosec B101 - pytest assertion
-    assert sampler.error.endswith("connection reset by the engine")  # nosec B101 - pytest assertion
+    assert len(sampler.samples) == 1
+    assert sampler.error.endswith("connection reset by the engine")
 
 
 def test_a_stop_that_cannot_end_the_session_keeps_the_samples_and_never_raises():
@@ -258,9 +258,9 @@ def test_a_stop_that_cannot_end_the_session_keeps_the_samples_and_never_raises()
     sampler.stop()
     sampler.stop()  # once
 
-    assert len(sampler.samples) == 1  # nosec B101 - pytest assertion
+    assert len(sampler.samples) == 1
     unended = "could not end the session: Read timed out"
-    assert unended in sampler.error  # nosec B101 - pytest assertion
+    assert unended in sampler.error
 
 
 def test_a_session_whose_output_does_not_end_is_left_and_its_later_samples_dropped(
@@ -275,8 +275,8 @@ def test_a_session_whose_output_does_not_end_is_left_and_its_later_samples_dropp
     docker.release.set()  # a sample after the stop
     _wait_for(lambda: sampler._ended is not None)
 
-    assert [s["at"] for s in sampler.samples] == [1.0]  # nosec B101 - pytest assertion
-    assert "did not end within 0.2 s" in sampler.error  # nosec B101 - pytest assertion
+    assert [s["at"] for s in sampler.samples] == [1.0]
+    assert "did not end within 0.2 s" in sampler.error
 
 
 def test_without_docker_or_the_container_the_sampler_does_nothing_and_says_why():
@@ -293,7 +293,7 @@ def test_without_docker_or_the_container_the_sampler_does_nothing_and_says_why()
         with WaitSampler(docker) as sampler:
             pass
 
-        assert (sampler.samples, sampler.error) == ([], reason)  # nosec B101 - pytest assertion
+        assert (sampler.samples, sampler.error) == ([], reason)
 
 
 def test_the_record_rolls_up_each_window_that_ran():
@@ -306,10 +306,8 @@ def test_the_record_rolls_up_each_window_that_ran():
     )
 
     sampling = (record["interval_s"], record["samples"], record["error"])
-    assert sampling == (0.5, 2, None)  # nosec B101 - pytest assertion
-    assert record["workload"]["by_event"] == {  # nosec B101 - pytest assertion
-        "Lock:transactionid": 3
-    }
-    assert record["cleanup"]["by_event"] == {"IO:DataFileRead": 2}  # nosec B101 - pytest assertion
-    assert record["other"] is None  # nosec B101 - pytest assertion
-    assert docker.streams[0][1][4].endswith("\\watch 0.5\n")  # nosec B101 - pytest assertion
+    assert sampling == (0.5, 2, None)
+    assert record["workload"]["by_event"] == {"Lock:transactionid": 3}
+    assert record["cleanup"]["by_event"] == {"IO:DataFileRead": 2}
+    assert record["other"] is None
+    assert docker.streams[0][1][4].endswith("\\watch 0.5\n")

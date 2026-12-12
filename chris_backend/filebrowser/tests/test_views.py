@@ -2569,8 +2569,6 @@ class FileBrowserFileUserPermissionListViewTests(FileBrowserViewTests):
         super(FileBrowserFileUserPermissionListViewTests, self).tearDown()
 
     def test_filebrowserfileuserpermission_create_success(self):
-        user = User.objects.get(username=self.username)
-
         self.client.login(username=self.username, password=self.password)
 
         response = self.client.post(
@@ -2758,8 +2756,6 @@ class FileBrowserFileUserPermissionDetailViewTests(FileBrowserViewTests):
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
     def test_filebrowserfileuserpermission_update_success(self):
-        user = User.objects.get(username=self.username)
-
         self.client.login(username=self.username, password=self.password)
         response = self.client.put(
             self.read_update_delete_url, data=self.put, content_type=self.content_type

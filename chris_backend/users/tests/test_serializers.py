@@ -4,7 +4,6 @@ from django.test import TestCase
 from django.conf import settings
 from rest_framework import serializers
 
-from userfiles.models import UserFile
 from users.serializers import UserSerializer, GroupSerializer, GroupUserSerializer
 from core.storage.helpers import mock_storage
 
@@ -43,7 +42,7 @@ class UserSerializerTests(SerializerTests):
             "password": self.password,
             "email": self.email,
         }
-        with mock_storage("users.models.settings") as storage_manager:
+        with mock_storage("users.models.settings"):
             user = user_serializer.create(validated_data)
 
             self.assertEqual(user.username, self.username)

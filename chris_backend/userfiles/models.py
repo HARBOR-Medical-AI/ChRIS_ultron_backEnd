@@ -1,7 +1,7 @@
 import django_filters
 from django_filters.rest_framework import FilterSet
 
-from core.models import ChrisFolder, ChrisFile
+from core.models import ChrisFile
 from core.utils import filter_files_by_n_slashes
 
 

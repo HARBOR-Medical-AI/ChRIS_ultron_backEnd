@@ -418,8 +418,8 @@ class ComputeResourceAdminList(generics.ListCreateAPIView):
             "compute_url": "",
             "compute_auth_url": "",
             "compute_user": "",
-            "compute_password": "",
-            "compute_auth_token": "",
+            "compute_password": "",  # nosec B105 - an empty template field
+            "compute_auth_token": "",  # nosec B105 - an empty template field
             "description": "",
             "max_job_exec_seconds": "",
         }
@@ -885,8 +885,9 @@ class PluginAdminSerializer(PluginSerializer):
         """Custom method to validate a positive integer descriptor."""
         try:
             int_d = int(descriptor)
-            assert int_d >= 0
-        except (ValueError, AssertionError):
+        except ValueError:
+            raise serializers.ValidationError({"fname": [error_msg]})
+        if int_d < 0:
             raise serializers.ValidationError({"fname": [error_msg]})
         return int_d
 

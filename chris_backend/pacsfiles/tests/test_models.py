@@ -1,13 +1,11 @@
 import logging
-import os
 from unittest import mock
 
-from django.test import TestCase, tag
+from django.test import TestCase
 from django.contrib.auth.models import User
 from django.conf import settings
 
 from core.models import ChrisFolder
-from core.utils import json_zip2str
 from pacsfiles.models import PACS, PACSQuery, PACSRetrieve
 
 

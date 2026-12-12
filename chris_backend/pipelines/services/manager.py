@@ -114,12 +114,14 @@ class PipelineManager(object):
             self.remove_pipeline(options)
 
     @staticmethod
-    def get_pipeline(id):
+    def get_pipeline(pipeline_id):
         """Get an existing pipeline."""
         try:
-            pipeline = Pipeline.objects.get(pk=id)
+            pipeline = Pipeline.objects.get(pk=pipeline_id)
         except Pipeline.DoesNotExist:
-            raise NameError("Couldn't find pipeline with id '%s' in the system" % id)
+            raise NameError(
+                "Couldn't find pipeline with id '%s' in the system" % pipeline_id
+            )
         return pipeline
 
 

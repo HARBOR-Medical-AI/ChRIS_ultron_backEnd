@@ -4,6 +4,9 @@
 import ldap
 from django_auth_ldap.config import LDAPSearch, GroupOfNamesType
 from .common import *  # noqa
+
+# The names read from common.py: pyflakes cannot see through the star import.
+from .common import CACHES, DATABASES, STORAGES, apply_dicomweb_fuzzy_threshold
 from environs import Env, EnvError
 from core.storage import verify_storage_connection
 from core.cache import set_location, verify_cache_connection
@@ -74,7 +77,7 @@ if DATABASE_CONN_POOL:
 
 # Apply the QIDO-RS fuzzy-matching similarity threshold GUC (see common.py),
 # whether or not the connection pool branch above ran.
-apply_dicomweb_fuzzy_threshold(DATABASES["default"])  # noqa: F405
+apply_dicomweb_fuzzy_threshold(DATABASES["default"])
 
 
 # STORAGE CONFIGURATION
@@ -212,8 +215,8 @@ CELERY_BROKER_URL = get_secret("CELERY_BROKER_URL")
 # and socket timeouts (above 0, at most 5 s) can go in its query string, retry options
 # cannot. Its credentials move into OPTIONS, where Celery's settings dump masks the
 # password (not the user name), which it shows inside a URL.
-set_location(CACHES["default"], get_secret("CACHE_URL"))  # noqa: F405
-verify_cache_connection(CACHES["default"], CELERY_BROKER_URL)  # noqa: F405
+set_location(CACHES["default"], get_secret("CACHE_URL"))
+verify_cache_connection(CACHES["default"], CELERY_BROKER_URL)
 
 
 # REVERSE PROXY

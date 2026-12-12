@@ -5,4 +5,5 @@ class PluginsConfig(AppConfig):
     name = "plugins"
 
     def ready(self):
-        from plugins import handlers
+        # the import connects the signal handlers
+        from plugins import handlers  # noqa: F401

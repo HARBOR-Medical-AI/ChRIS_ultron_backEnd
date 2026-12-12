@@ -9,7 +9,6 @@ from rest_framework import serializers
 from plugins.models import PluginMeta, Plugin, PluginParameter, ComputeResource
 from plugininstances.models import PluginInstance, ACTIVE_STATUSES, INACTIVE_STATUSES
 from core.models import ChrisFolder
-from core.storage.helpers import mock_storage
 from plugininstances.serializers import PluginInstanceSerializer
 from plugininstances.serializers import (
     PathParameterSerializer,

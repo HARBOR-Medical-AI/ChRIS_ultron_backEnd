@@ -419,8 +419,6 @@ class PluginPipingModelTests(ModelTests):
         parameter row is present and a parameter_defaults entry is supplied, the
         existing row's value is updated rather than a new row being created.
         """
-        plugin_ds = Plugin.objects.get(meta__name=self.plugin_ds_name)
-        pipeline = Pipeline.objects.get(name=self.pipeline_name)
         pip = self.pips[0]
         existing = pip.string_param.get(plugin_param__name="prefix")
         existing.value = "original"

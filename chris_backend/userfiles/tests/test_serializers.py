@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 from unittest import mock
 
-from django.test import TestCase, tag
+from django.test import TestCase
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
 from django.conf import settings
@@ -141,16 +141,18 @@ class UserFileSerializerTests(TestCase):
         """Test whether overriden validate_upload_path method validates submitted path
         must start with the 'home/<username>/' string.
         """
+        other = User.objects.create_user(username="other", password="pass")
+        ChrisFolder.objects.get_or_create(path="home/other", owner=other)
         userfiles_serializer = UserFileSerializer()
         request = mock.Mock()
         request.user = User.objects.get(username=self.username)
         with mock.patch.dict(
             userfiles_serializer.context, {"request": request}, clear=True
         ):
-            with self.assertRaises(serializers.ValidationError):
-                userfiles_serializer.validate_upload_path(
-                    "SERVICES/PACS/random/file1.txt"
-                )
+            with self.assertRaisesRegex(
+                serializers.ValidationError, "does not have write permission"
+            ):
+                userfiles_serializer.validate_upload_path("home/other/file1.txt")
 
     def test_validate_upload_path_failure_path_not_plain(self):
         """Test whether overriden validate_upload_path method refuses a path with an empty,

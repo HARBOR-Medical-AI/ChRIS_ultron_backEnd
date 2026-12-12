@@ -112,16 +112,17 @@ class FileDownloadTokenSerializer(serializers.HyperlinkedModelSerializer):
 class _ChrisFileSerializerMetaclass(serializers.SerializerMetaclass):
     """A metaclass to require that the Meta inner class' model attribute is ChrisFile."""
 
+    # not super().__new__, where Codacy's Pylint on Python 3.14 wrongly reports E1121
     def __new__(cls, name, bases, dct):
         if set(bases) == {serializers.HyperlinkedModelSerializer}:
             # skip validation of ChrisFileSerializer, which is a
             # direct subclass of HyperlinkedModelSerializer
-            return super().__new__(cls, name, bases, dct)
+            return serializers.SerializerMetaclass.__new__(cls, name, bases, dct)
         if (Meta := dct.get("Meta", None)) is None:
             raise TypeError(f"{name} must have an inner class called Meta")
         if not issubclass(getattr(Meta, "model", None), (ChrisFile, ChrisLinkFile)):
             raise TypeError(f"{name}.Meta.model must be ChrisFile or ChrisLinkFile")
-        return super().__new__(cls, name, bases, dct)
+        return serializers.SerializerMetaclass.__new__(cls, name, bases, dct)
 
 
 class ChrisFileSerializer(
