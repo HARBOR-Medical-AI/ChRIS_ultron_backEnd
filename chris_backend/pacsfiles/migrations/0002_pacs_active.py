@@ -4,15 +4,14 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('pacsfiles', '0001_initial'),
+        ("pacsfiles", "0001_initial"),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='pacs',
-            name='active',
+            model_name="pacs",
+            name="active",
             field=models.BooleanField(blank=True, default=True),
         ),
     ]

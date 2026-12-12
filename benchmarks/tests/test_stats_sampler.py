@@ -1,6 +1,4 @@
-"""
-Tests for benchmarks.stats_sampler — the fixed-rate resource and queue sampler.
-"""
+"""Tests for benchmarks.stats_sampler — the fixed-rate resource and queue sampler."""
 
 import os
 import threading
@@ -13,12 +11,18 @@ import pytest
 
 from benchmarks.docker_client import ContainerRef, DockerClient, StatsRead
 from benchmarks.metrics import MetricSink, resource_rollup
-from benchmarks.stats_sampler import (METHOD, FixedRate, StatsSampler, next_slot,
-                                      sampler_record)
+from benchmarks.stats_sampler import (
+    METHOD,
+    FixedRate,
+    StatsSampler,
+    next_slot,
+    sampler_record,
+)
 from benchmarks.tests._frames import frame
 
 
 # -- the fixed-rate loop ---------------------------------------------------------------------
+
 
 def test_next_slot_runs_on_time_or_skips_the_slots_an_overrun_covered():
     assert next_slot(10.0, 10.3, 1.0) == (11.0, 0)  # nosec B101 - pytest assertion
@@ -29,8 +33,11 @@ def test_next_slot_runs_on_time_or_skips_the_slots_an_overrun_covered():
 
 def test_fixed_rate_ticks_start_to_start():
     starts = []
-    ticker = FixedRate(0.1, lambda: starts.append(time.monotonic()) or time.sleep(0.04),
-                       name="test-ticker")
+    ticker = FixedRate(
+        0.1,
+        lambda: starts.append(time.monotonic()) or time.sleep(0.04),
+        name="test-ticker",
+    )
     ticker.start()
     time.sleep(0.75)
     ticker.stop()
@@ -48,7 +55,7 @@ def test_fixed_rate_counts_skipped_ticks_and_errors_and_runs_a_final_tick():
     def tick():
         calls.append(time.monotonic())
         if len(calls) == 1:
-            time.sleep(0.13)                           # overruns the next two slots
+            time.sleep(0.13)  # overruns the next two slots
         elif len(calls) == 2:
             raise RuntimeError("a tick that fails does not end the loop")
 
@@ -71,7 +78,7 @@ def test_a_final_tick_given_as_a_callable_is_decided_after_the_running_tick():
 
     ticker = FixedRate(10.0, tick, name="test-ticker")
     ticker.start()
-    time.sleep(0.02)                                   # the first tick is running
+    time.sleep(0.02)  # the first tick is running
     ticker.stop(final_tick=lambda: state["ready"])
 
     assert ticker.ticks == 2  # nosec B101 - pytest assertion
@@ -79,9 +86,9 @@ def test_a_final_tick_given_as_a_callable_is_decided_after_the_running_tick():
 
 # -- the sampler's ticks -----------------------------------------------------------------------
 
+
 class ScriptedDocker:
-    """
-    A stack whose listings, start times and reads a test scripts: ``listings`` gives each
+    """A stack whose listings, start times and reads a test scripts: ``listings`` gives each
     tick's containers, each read of a container returns the next of its ``reads``, and
     each takes ``delay`` seconds (``delays`` per container).
     """
@@ -116,9 +123,7 @@ class ScriptedDocker:
 
 
 def _ticking(docker, sink, since=150.0):
-    """
-    A sampler whose ticks the test runs itself.
-    """
+    """A sampler whose ticks the test runs itself."""
     sampler = StatsSampler(docker, sink)
     sampler._since = since
     sampler._pool = ThreadPoolExecutor(4)
@@ -129,18 +134,28 @@ def _ref(cid, name, kind="service"):
     return ContainerRef(cid, name, kind, started_at=None)
 
 
-DB, BROKEN, JOB = _ref("db1", "db"), _ref("x1", "chris"), _ref("j1", "chris-jid-7", "job")
+DB, BROKEN, JOB = (
+    _ref("db1", "db"),
+    _ref("x1", "chris"),
+    _ref("j1", "chris-jid-7", "job"),
+)
 STARTED = {"db1": 100.0, "x1": 100.0, "j1": 201.0}
 
 
 def test_each_tick_reads_every_container_and_counts_what_went_wrong():
     docker = ScriptedDocker(
         listings=[[DB, BROKEN], [DB, JOB], [DB, JOB]],
-        reads={"db1": [StatsRead(frame(200.0, 5e9)), StatsRead(frame(201.0, 6e9)),
-                       StatsRead(vanished=True)],
-               "x1": [StatsRead(error="500 Server Error")],
-               "j1": [StatsRead(frame(201.5, 0.75e9)), StatsRead(frame(202.5, 1.75e9))]},
-        started=STARTED)
+        reads={
+            "db1": [
+                StatsRead(frame(200.0, 5e9)),
+                StatsRead(frame(201.0, 6e9)),
+                StatsRead(vanished=True),
+            ],
+            "x1": [StatsRead(error="500 Server Error")],
+            "j1": [StatsRead(frame(201.5, 0.75e9)), StatsRead(frame(202.5, 1.75e9))],
+        },
+        started=STARTED,
+    )
     sink = MetricSink()
     sampler = _ticking(docker, sink)
 
@@ -153,8 +168,10 @@ def test_each_tick_reads_every_container_and_counts_what_went_wrong():
 
     # the service's CPU from its second reading on, the job's since it started (0.75 s of
     # CPU in its first 0.5 s), then over the second between its readings
-    assert by == {"db": [None, 100.0],  # nosec B101 - pytest assertion
-                  "chris-jid-7": [150.0, 100.0]}
+    assert by == {
+        "db": [None, 100.0],  # nosec B101 - pytest assertion
+        "chris-jid-7": [150.0, 100.0],
+    }
     summary = sampler.summary()
     counts = (summary.reads, summary.failed_reads, summary.vanished)
     assert counts == (6, 1, 1)  # nosec B101 - pytest assertion
@@ -164,8 +181,7 @@ def test_each_tick_reads_every_container_and_counts_what_went_wrong():
 
 
 class Restarting(ScriptedDocker):
-    """
-    A stack whose ``db1`` restarts in place (same id) at 200.5: an inspect from then on
+    """A stack whose ``db1`` restarts in place (same id) at 200.5: an inspect from then on
     gives the new start time.
     """
 
@@ -177,10 +193,15 @@ class Restarting(ScriptedDocker):
 def test_a_restart_in_place_is_inspected_again_and_not_counted_across():
     docker = Restarting(
         listings=[[DB]],
-        reads={"db1": [StatsRead(frame(199.0, 4e9, written=1000)),
-                       StatsRead(frame(200.0, 5e9, written=2000)),
-                       StatsRead(frame(201.0, 0.4e9, written=2500)),
-                       StatsRead(frame(202.0, 1.4e9, written=2600))]})
+        reads={
+            "db1": [
+                StatsRead(frame(199.0, 4e9, written=1000)),
+                StatsRead(frame(200.0, 5e9, written=2000)),
+                StatsRead(frame(201.0, 0.4e9, written=2500)),
+                StatsRead(frame(202.0, 1.4e9, written=2600)),
+            ]
+        },
+    )
     sink = MetricSink()
     sampler = _ticking(docker, sink)
 
@@ -201,11 +222,17 @@ def test_a_restart_in_place_is_inspected_again_and_not_counted_across():
 def test_a_window_too_short_for_a_figure_leaves_its_cpu_to_the_next_reading():
     # a burst of 1.4 s of CPU between the readings at 201.3 and 202.0, a 0.7 s window
     docker = ScriptedDocker(
-        listings=[[DB]], started=STARTED,
-        reads={"db1": [StatsRead(frame(200.0, 5e9, throttled_ns=0)),
-                       StatsRead(frame(201.3, 5e9, throttled_ns=0)),
-                       StatsRead(frame(202.0, 6.4e9, throttled_ns=0.3e9)),
-                       StatsRead(frame(203.0, 6.4e9, throttled_ns=0.3e9))]})
+        listings=[[DB]],
+        started=STARTED,
+        reads={
+            "db1": [
+                StatsRead(frame(200.0, 5e9, throttled_ns=0)),
+                StatsRead(frame(201.3, 5e9, throttled_ns=0)),
+                StatsRead(frame(202.0, 6.4e9, throttled_ns=0.3e9)),
+                StatsRead(frame(203.0, 6.4e9, throttled_ns=0.3e9)),
+            ]
+        },
+    )
     sink = MetricSink()
     sampler = _ticking(docker, sink)
 
@@ -236,10 +263,14 @@ def test_a_failed_inspect_is_made_again_at_the_next_tick():
 
 
 def test_a_container_gone_from_the_listing_is_forgotten():
-    docker = ScriptedDocker(listings=[[DB, JOB], [DB]],
-                            reads={"db1": [StatsRead(frame(200.0, 5e9))],
-                                   "j1": [StatsRead(frame(201.5, 0.75e9))]},
-                            started=STARTED)
+    docker = ScriptedDocker(
+        listings=[[DB, JOB], [DB]],
+        reads={
+            "db1": [StatsRead(frame(200.0, 5e9))],
+            "j1": [StatsRead(frame(201.5, 0.75e9))],
+        },
+        started=STARTED,
+    )
     sampler = _ticking(docker, MetricSink())
 
     sampler._sample_containers()
@@ -251,8 +282,11 @@ def test_a_container_gone_from_the_listing_is_forgotten():
 
 def test_more_containers_than_workers_are_all_read_within_the_tick():
     refs = [_ref(f"c{i}", f"service-{i}") for i in range(6)]
-    docker = ScriptedDocker(listings=[refs], delay=0.05,
-                            reads={r.id: [StatsRead(frame(200.0, 1e9))] for r in refs})
+    docker = ScriptedDocker(
+        listings=[refs],
+        delay=0.05,
+        reads={r.id: [StatsRead(frame(200.0, 1e9))] for r in refs},
+    )
     sink = MetricSink()
 
     with StatsSampler(docker, sink, interval=10.0, workers=2) as sampler:
@@ -266,8 +300,11 @@ def test_more_containers_than_workers_are_all_read_within_the_tick():
 
 def test_the_reads_of_a_tick_run_together():
     refs = [_ref(f"c{i}", f"service-{i}") for i in range(8)]
-    docker = ScriptedDocker(listings=[refs], delay=0.1,
-                            reads={r.id: [StatsRead(frame(200.0, 1e9))] for r in refs})
+    docker = ScriptedDocker(
+        listings=[refs],
+        delay=0.1,
+        reads={r.id: [StatsRead(frame(200.0, 1e9))] for r in refs},
+    )
     sink = MetricSink()
 
     with StatsSampler(docker, sink, interval=10.0, workers=8) as sampler:
@@ -280,9 +317,14 @@ def test_the_reads_of_a_tick_run_together():
 
 def test_a_hung_read_holds_neither_the_ticks_nor_the_stop():
     hung = _ref("h1", "pfcon")
-    docker = ScriptedDocker(listings=[[DB, hung]], delays={"h1": 3.0},
-                            reads={"db1": [StatsRead(frame(200.0, 5e9))],
-                                   "h1": [StatsRead(frame(200.0, 5e9))]})
+    docker = ScriptedDocker(
+        listings=[[DB, hung]],
+        delays={"h1": 3.0},
+        reads={
+            "db1": [StatsRead(frame(200.0, 5e9))],
+            "h1": [StatsRead(frame(200.0, 5e9))],
+        },
+    )
     sink = MetricSink()
 
     with StatsSampler(docker, sink, interval=0.1) as sampler:
@@ -329,8 +371,11 @@ def test_an_unavailable_docker_counts_every_tick_as_a_failed_listing():
 def test_an_unreadable_frame_is_a_failed_read_and_the_tick_goes_on():
     # a frame the conversion cannot read, listed before a good one
     garbage = StatsRead({"read": "2026-10-26T17:12:35Z", "cpu_stats": "garbage"})
-    docker = ScriptedDocker(listings=[[BROKEN, DB]], started=STARTED,
-                            reads={"x1": [garbage], "db1": [StatsRead(frame(200.0, 5e9))]})
+    docker = ScriptedDocker(
+        listings=[[BROKEN, DB]],
+        started=STARTED,
+        reads={"x1": [garbage], "db1": [StatsRead(frame(200.0, 5e9))]},
+    )
     sink = MetricSink()
 
     with StatsSampler(docker, sink, interval=10.0) as sampler:
@@ -342,6 +387,7 @@ def test_an_unreadable_frame_is_a_failed_read_and_the_tick_goes_on():
 
 
 # -- the sampler's lifetime ------------------------------------------------------------------
+
 
 class SlowBroker:
     available = True
@@ -356,12 +402,14 @@ class SlowBroker:
 
 
 def test_queue_depths_keep_their_cadence_while_container_reads_are_slow():
-    docker = ScriptedDocker(listings=[[DB]], delay=0.15,
-                            reads={"db1": [StatsRead(frame(200.0, 5e9))]})
+    docker = ScriptedDocker(
+        listings=[[DB]], delay=0.15, reads={"db1": [StatsRead(frame(200.0, 5e9))]}
+    )
     sink = MetricSink()
 
-    with StatsSampler(docker, sink, interval=0.05, broker=SlowBroker(),
-                      queue_interval=0.02) as sampler:
+    with StatsSampler(
+        docker, sink, interval=0.05, broker=SlowBroker(), queue_interval=0.02
+    ) as sampler:
         time.sleep(0.3)
 
     summary = sampler.summary()
@@ -373,13 +421,15 @@ def test_queue_depths_keep_their_cadence_while_container_reads_are_slow():
 
 
 def test_stop_in_the_middle_of_both_ticks_waits_for_them_and_nothing_comes_after():
-    docker = ScriptedDocker(listings=[[DB]], delay=0.4,
-                            reads={"db1": [StatsRead(frame(200.0, 5e9))]})
+    docker = ScriptedDocker(
+        listings=[[DB]], delay=0.4, reads={"db1": [StatsRead(frame(200.0, 5e9))]}
+    )
     sink = MetricSink()
-    sampler = StatsSampler(docker, sink, interval=10.0, broker=SlowBroker(delay=0.4),
-                           queue_interval=10.0)
+    sampler = StatsSampler(
+        docker, sink, interval=10.0, broker=SlowBroker(delay=0.4), queue_interval=10.0
+    )
     sampler.start()
-    time.sleep(0.15)                                   # both first ticks are running
+    time.sleep(0.15)  # both first ticks are running
     sampler.stop()
     counts = (len(sink.resources()), len(sink.queues()))
     time.sleep(0.3)
@@ -398,11 +448,12 @@ def test_a_stop_during_a_listing_that_succeeds_still_runs_the_closing_tick():
             time.sleep(0.2)
             return super().sampled_containers()
 
-    docker = SlowListing(listings=[[DB]], started=STARTED,
-                         reads={"db1": [StatsRead(frame(200.0, 5e9))]})
+    docker = SlowListing(
+        listings=[[DB]], started=STARTED, reads={"db1": [StatsRead(frame(200.0, 5e9))]}
+    )
     sink = MetricSink()
     sampler = StatsSampler(docker, sink, interval=10.0).start()
-    time.sleep(0.05)                                   # the first tick is listing
+    time.sleep(0.05)  # the first tick is listing
     sampler.stop()
 
     # the first tick and the closing one, which the listing in flight did not cancel
@@ -433,8 +484,9 @@ def test_a_job_born_while_sampling_gets_its_cpu_since_it_started():
 
 
 def test_failed_queue_reads_are_counted():
-    sampler = StatsSampler(ScriptedDocker([[]], {}), MetricSink(),
-                           broker=SlowBroker(depths={}))
+    sampler = StatsSampler(
+        ScriptedDocker([[]], {}), MetricSink(), broker=SlowBroker(depths={})
+    )
     sampler._sample_queues()
 
     assert sampler.summary().queue_failures == 1  # nosec B101 - pytest assertion
@@ -454,22 +506,31 @@ def test_an_unavailable_broker_is_not_sampled():
 
 def test_sampler_record_names_the_method_and_its_settings():
     assert sampler_record(1.0, 0.5, 8) == {  # nosec B101 - pytest assertion
-        "method": METHOD, "interval_s": 1.0, "queue_interval_s": 0.5, "workers": 8,
-        "queues": []}
+        "method": METHOD,
+        "interval_s": 1.0,
+        "queue_interval_s": 0.5,
+        "workers": 8,
+        "queues": [],
+    }
     record = sampler_record(1.0, 0.5, 8, queues=("submit", "status"))
     assert record["queues"] == ["submit", "status"]  # nosec B101 - pytest assertion
 
 
 # -- against the stack -------------------------------------------------------------------------
 
+
 def test_the_sampler_reads_every_running_service_each_second():
-    """
-    Against the running stack's containers; skipped without one (``just bench-test``
+    """Against the running stack's containers; skipped without one (``just bench-test``
     after ``just bench-start`` runs it).
     """
-    docker = DockerClient(project=os.environ.get("COMPOSE_PROJECT_NAME") or None,
-                          exclude_services=("benchmark",), timeout=10)
-    services = {ref.name for ref in docker.sampled_containers() if ref.kind == "service"}
+    docker = DockerClient(
+        project=os.environ.get("COMPOSE_PROJECT_NAME") or None,
+        exclude_services=("benchmark",),
+        timeout=10,
+    )
+    services = {
+        ref.name for ref in docker.sampled_containers() if ref.kind == "service"
+    }
 
     if "db" not in services:
         pytest.skip("no running stack: start the benchmark stack to run this test")

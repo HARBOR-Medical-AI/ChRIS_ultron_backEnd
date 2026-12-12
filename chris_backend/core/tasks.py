@@ -1,5 +1,4 @@
-"""
-What the Django apps' Celery tasks share: a task class whose ``enqueue_once`` method
+"""What the Django apps' Celery tasks share: a task class whose ``enqueue_once`` method
 publishes a task only while no other with the same arguments is pending, and a decorator
 that keeps a task from running twice at once.
 
@@ -23,17 +22,18 @@ logger = logging.getLogger(__name__)
 
 #: how long the message of a task ``enqueue_once`` published and its marker live, in
 #: seconds: a task not run by then is dropped by the worker and published again
-PENDING_TTL = float(os.getenv('CUBE_CELERY_PENDING_TTL', '60'))
+PENDING_TTL = float(os.getenv("CUBE_CELERY_PENDING_TTL", "60"))
 
 if not 0 < PENDING_TTL <= MAX_TTL:
     # zero or less would fail every marker, and so every poll, with no more than an ERROR
-    raise ImproperlyConfigured(f'CUBE_CELERY_PENDING_TTL must be a number of seconds in '
-                               f'(0, {MAX_TTL}], not {PENDING_TTL:g}')
+    raise ImproperlyConfigured(
+        f"CUBE_CELERY_PENDING_TTL must be a number of seconds in "
+        f"(0, {MAX_TTL}], not {PENDING_TTL:g}"
+    )
 
 
 class DedupedTask(Task):
-    """
-    A task that ``enqueue_once`` publishes once per set of arguments while one is
+    """A task that ``enqueue_once`` publishes once per set of arguments while one is
     pending: the status checks that the beat task publishes every poll interval, which
     used to pile up behind slow workers. A marker in the shared cache says one is pending,
     from its publication until it returns, or for PENDING_TTL seconds at most, which is
@@ -48,11 +48,10 @@ class DedupedTask(Task):
     dedupe_args = None
 
     def pending_key(self, args):
-        return ':'.join(['pending', self.name, *map(str, args[:self.dedupe_args])])
+        return ":".join(["pending", self.name, *map(str, args[: self.dedupe_args])])
 
     def enqueue_once(self, *args):
-        """
-        Publish this task with ``args`` unless one with the same arguments is pending.
+        """Publish this task with ``args`` unless one with the same arguments is pending.
         Returns its ``AsyncResult`` or None when it was not published.
         """
         key, task_id = self.pending_key(args), uuid()
@@ -71,29 +70,31 @@ class DedupedTask(Task):
 
 
 def single_instance(ttl, key_args=0):
-    """
-    Decorate a task so that it skips a run while another one runs, anywhere: a lock in the
+    """Decorate a task so that it skips a run while another one runs, anywhere: a lock in the
     shared cache for ``ttl`` seconds at most (a holder killed without releasing it blocks
     the runs for that long), which is released when the run ends. With ``key_args`` the
     lock is that of the task's first ``key_args`` arguments: one run per plugin instance,
     say, rather than one in all.
     """
+
     def decorate(f):
-        task_name = f'{f.__module__}.{f.__name__}'
+        task_name = f"{f.__module__}.{f.__name__}"
 
         @wraps(f)
         def wrapped(*args, **kwargs):
             name = task_name
             if key_args:
-                name += ':' + ','.join(str(arg) for arg in args[:key_args])
+                name += ":" + ",".join(str(arg) for arg in args[:key_args])
             lease = acquire_lock(name, ttl)
 
             if lease is None:
-                logger.info('%s is running elsewhere: skipping this run', name)
+                logger.info("%s is running elsewhere: skipping this run", name)
                 return None
             try:
                 return f(*args, **kwargs)
             finally:
                 release_lock(lease)
+
         return wrapped
+
     return decorate

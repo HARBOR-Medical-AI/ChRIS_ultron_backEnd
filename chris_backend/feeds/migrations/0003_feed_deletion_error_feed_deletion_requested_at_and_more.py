@@ -4,25 +4,32 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('feeds', '0002_remove_feed_owner_feeduserpermission_and_more'),
+        ("feeds", "0002_remove_feed_owner_feeduserpermission_and_more"),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='feed',
-            name='deletion_error',
+            model_name="feed",
+            name="deletion_error",
             field=models.TextField(blank=True),
         ),
         migrations.AddField(
-            model_name='feed',
-            name='deletion_requested_at',
+            model_name="feed",
+            name="deletion_requested_at",
             field=models.DateTimeField(blank=True, null=True),
         ),
         migrations.AddField(
-            model_name='feed',
-            name='deletion_status',
-            field=models.CharField(choices=[('inactive', 'Inactive'), ('pending', 'Pending'), ('failed', 'Failed')], default='inactive', max_length=10),
+            model_name="feed",
+            name="deletion_status",
+            field=models.CharField(
+                choices=[
+                    ("inactive", "Inactive"),
+                    ("pending", "Pending"),
+                    ("failed", "Failed"),
+                ],
+                default="inactive",
+                max_length=10,
+            ),
         ),
     ]

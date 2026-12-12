@@ -25,13 +25,28 @@ from .broker import BrokerClient
 from .chris_api import ChrisApi, ChrisApiError
 from .config import PluginPins, Tier, load_pins, load_tier, step_for, tier_fingerprint
 from .docker_client import DockerClient, service_name
-from .pg_stats import (SERVER_START_KEY, PgStatStatements, counter_delta, counter_windows,
-                       max_deltas, server_counters, server_counters_error)
+from .pg_stats import (
+    SERVER_START_KEY,
+    PgStatStatements,
+    counter_delta,
+    counter_windows,
+    max_deltas,
+    server_counters,
+    server_counters_error,
+)
 from .pg_waits import WaitSampler, merge_rollups
 from .executor import build_feeds
 from .metrics import MetricSink
-from .models import (BreakingPoint, Classification, LevelResult, PluginRole, SamplerSummary,
-                     ScenarioParams, ScenarioResult, Verdict)
+from .models import (
+    BreakingPoint,
+    Classification,
+    LevelResult,
+    PluginRole,
+    SamplerSummary,
+    ScenarioParams,
+    ScenarioResult,
+    Verdict,
+)
 from .poller import ProgressProbe, poll_to_completion
 from .recovery import recover_after_failure, wait_for_health, wait_for_quiescence
 from .results import ResultsStore, default_results_root
@@ -39,9 +54,11 @@ from .stats_sampler import StatsSampler, sampler_record
 from .units import parse_size
 
 
-PLUGIN_NAMES = {PluginRole.FS: "dbg-bigfiles",
-                PluginRole.DS: "pl-simpledsapp",
-                PluginRole.TS: "pl-topologicalcopy"}
+PLUGIN_NAMES = {
+    PluginRole.FS: "dbg-bigfiles",
+    PluginRole.DS: "pl-simpledsapp",
+    PluginRole.TS: "pl-topologicalcopy",
+}
 
 #: the resource sampler's tick, which is also its CPU window: one second, as in Docker's
 #: own figure (a two-second window would average away the 2 s Celery beat's bursts)
@@ -63,8 +80,15 @@ RUN_STATS_SETTLE_S = 11.0
 #: CUBE's own services: the run refuses to start when any of them is missing (a queue
 #: nobody consumes leaves its scenarios hanging to their timeout) and restarts them when
 #: health does not come back after a failure
-RESTART_SERVICES = ("chris", "worker-mains", "worker-register", "worker-heavy",
-                    "worker-background", "worker-periodic", "celery-scheduler")
+RESTART_SERVICES = (
+    "chris",
+    "worker-mains",
+    "worker-register",
+    "worker-heavy",
+    "worker-background",
+    "worker-periodic",
+    "celery-scheduler",
+)
 
 #: the Celery workers among them, whose log volume each scenario records
 WORKER_SERVICES = tuple(s for s in RESTART_SERVICES if s.startswith("worker-"))
@@ -84,11 +108,22 @@ RUN_JOBS = ("plugin", "copy", "upload")
 
 
 class BenchmarkRunner:
-    def __init__(self, *, url: str, username: str, password: str, tier: Tier,
-                 pins: PluginPins, store: ResultsStore, cube_poll_interval: float,
-                 project: str | None = None, cleanup: bool = True,
-                 restart_on_fail: bool = False, api_timeout: float = 30.0,
-                 startup_health_timeout: float = 60.0):
+    def __init__(
+        self,
+        *,
+        url: str,
+        username: str,
+        password: str,
+        tier: Tier,
+        pins: PluginPins,
+        store: ResultsStore,
+        cube_poll_interval: float,
+        project: str | None = None,
+        cleanup: bool = True,
+        restart_on_fail: bool = False,
+        api_timeout: float = 30.0,
+        startup_health_timeout: float = 60.0,
+    ):
         self.tier = tier
         self.store = store
         self.cube_poll_interval = cube_poll_interval
@@ -103,38 +138,53 @@ class BenchmarkRunner:
         self.quiet_counts: dict | None = None
         self._sink = MetricSink()
 
-        self.api = ChrisApi(url, username, password, timeout=api_timeout,
-                            observer=self._record_request)
-       
+        self.api = ChrisApi(
+            url, username, password, timeout=api_timeout, observer=self._record_request
+        )
+
         # the base compose healthcheck is a no-op, so gate on real readiness ourselves
         if not wait_for_health(self.api, startup_health_timeout):
             raise RuntimeError(
-                f"CUBE not reachable at {url} after {startup_health_timeout:.0f}s")
-        
+                f"CUBE not reachable at {url} after {startup_health_timeout:.0f}s"
+            )
+
         self.docker = DockerClient(project=project, exclude_services=("benchmark",))
-        self.sampler_docker = DockerClient(project=project, exclude_services=("benchmark",),
-                                           timeout=SAMPLER_DOCKER_TIMEOUT_S)
-        
+        self.sampler_docker = DockerClient(
+            project=project,
+            exclude_services=("benchmark",),
+            timeout=SAMPLER_DOCKER_TIMEOUT_S,
+        )
+
         broker_host, _, broker_port = os.environ.get(
-            "BENCH_BROKER", "chris-broker:6379").partition(":")
-        
+            "BENCH_BROKER", "chris-broker:6379"
+        ).partition(":")
+
         self.broker = BrokerClient(broker_host, int(broker_port or 6379))
         self.pg_stats = PgStatStatements(self.docker)
 
         missing = missing_services(self.docker, RESTART_SERVICES)
         if missing:
-            raise RuntimeError(f"[bench] CUBE services not running: {', '.join(missing)}. "
-                               f"Start the stack with 'just bench-start'.")
-        
+            raise RuntimeError(
+                f"[bench] CUBE services not running: {', '.join(missing)}. "
+                f"Start the stack with 'just bench-start'."
+            )
+
         self.pins = pins
-        self.plugins = {role: resolve_plugin(self.api, name)
-                        for role, name in PLUGIN_NAMES.items()}
-        self.plugin_images = {role: self.docker.image_info(p["dock_image"])
-                              for role, p in self.plugins.items()}
+        self.plugins = {
+            role: resolve_plugin(self.api, name) for role, name in PLUGIN_NAMES.items()
+        }
+        self.plugin_images = {
+            role: self.docker.image_info(p["dock_image"])
+            for role, p in self.plugins.items()
+        }
 
         # a run against anything but the pinned registrations measures another workload
-        problems = pin_mismatches(self.plugins, pins, self.plugin_images,
-                                  docker_available=self.docker.available)
+        problems = pin_mismatches(
+            self.plugins,
+            pins,
+            self.plugin_images,
+            docker_available=self.docker.available,
+        )
         if problems:
             raise RuntimeError(pin_mismatch_message(pins, problems))
 
@@ -145,10 +195,17 @@ class BenchmarkRunner:
 
     # -- escalation glue -------------------------------------------------------------
 
-    def make_params(self, topology: str, axis: str, level: int,
-                    repeat_index: int) -> ScenarioParams:
-        return make_scenario_params(self.tier.baseline, self.cube_poll_interval,
-                                    topology, axis, level, repeat_index)
+    def make_params(
+        self, topology: str, axis: str, level: int, repeat_index: int
+    ) -> ScenarioParams:
+        return make_scenario_params(
+            self.tier.baseline,
+            self.cube_poll_interval,
+            topology,
+            axis,
+            level,
+            repeat_index,
+        )
 
     def run_scenario(self, params: ScenarioParams) -> ScenarioResult:
         # the database's wait events, sampled from before the workload to the end of its
@@ -159,8 +216,10 @@ class BenchmarkRunner:
         finally:
             waits.stop()
 
-    def _run_scenario(self, params: ScenarioParams, waits: WaitSampler) -> ScenarioResult:
-        self._sink = MetricSink()                      # isolate this scenario's events
+    def _run_scenario(
+        self, params: ScenarioParams, waits: WaitSampler
+    ) -> ScenarioResult:
+        self._sink = MetricSink()  # isolate this scenario's events
         topo = topologies.build(params.topology, params)
         # as the last scenario left it; this one's cleanup updates it
         settled = self.settled
@@ -168,24 +227,32 @@ class BenchmarkRunner:
         if settled:
             self.quiet_counts = before_counts
         poll_every = effective_poll_cadence(self.tier.poll_every_s, params.feeds)
-        self.pg_stats.reset()                          # per-scenario query attribution
+        self.pg_stats.reset()  # per-scenario query attribution
         db_start = self._db_snapshot()
         started = time.time()
 
-        with StatsSampler(self.sampler_docker, self._sink, interval=STATS_INTERVAL_S,
-                          broker=self.broker, queue_interval=QUEUE_INTERVAL_S,
-                          workers=SAMPLER_WORKERS) as sampler:
+        with StatsSampler(
+            self.sampler_docker,
+            self._sink,
+            interval=STATS_INTERVAL_S,
+            broker=self.broker,
+            queue_interval=QUEUE_INTERVAL_S,
+            workers=SAMPLER_WORKERS,
+        ) as sampler:
             builds = build_feeds(self.api, topo, params.feeds, self.plugin_ids)
             feeds = [b.feed for b in builds if b.feed is not None]
             instances = [ref for b in builds for ref in b.instances]
             build_errors = [b.error for b in builds if b.error]
-           
+
             poll = poll_to_completion(
-                self.api, [f.feed_id for f in feeds], instances,
+                self.api,
+                [f.feed_id for f in feeds],
+                instances,
                 poll_every=poll_every,
                 scenario_timeout=self.tier.thresholds.scenario_timeout_s,
                 no_progress_timeout=self.tier.thresholds.no_progress_timeout_s,
-                progress_probe=ProgressProbe(self.docker))
+                progress_probe=ProgressProbe(self.docker),
+            )
 
         ended = time.time()
         # the workload window's samples, which the rollups and the persisted files share
@@ -239,8 +306,9 @@ class BenchmarkRunner:
 
         # the wait events of both windows, sampled until the cleanup's end
         waits.stop()
-        result.waits = waits.record({"workload": (started, ended),
-                                     "cleanup": cleanup_window})
+        result.waits = waits.record(
+            {"workload": (started, ended), "cleanup": cleanup_window}
+        )
         result.db_counters = counter_windows(db_start, db_workload_end, db_cleanup_end)
         # after cleanup, so that the deletion's log lines count too
         result.logs = log_evidence(self.docker, started)
@@ -252,54 +320,87 @@ class BenchmarkRunner:
 
     # -- persistence -----------------------------------------------------------------
 
-    def _persist_scenario(self, result: ScenarioResult, poll_every: float,
-                          resources: list, queues: list, waits: list) -> None:
+    def _persist_scenario(
+        self,
+        result: ScenarioResult,
+        poll_every: float,
+        resources: list,
+        queues: list,
+        waits: list,
+    ) -> None:
         sid = result.params.scenario_id()
         phases = metrics.timelines_rollup(result.timelines)
         requests = self._sink.requests()
         self.store.scenario_dir(sid)
-        
-        self.store.write_json(f"scenarios/{sid}/scenario.json", {
-            "params": result.params, "verdict": result.classification.verdict,
-            "criteria": list(result.classification.criteria),
-            "makespan_s": result.makespan_s, "red": result.red,
-            "resources": result.resources, "phases": phases,
-            "db_deltas": result.db_deltas,
-            "feeds": [f.feed_id for f in result.feeds], "notes": result.notes,
-            "queues": result.queues, "status_queue_bound": status_queue_bound(result.params),
-            "db_counters": result.db_counters, "waits": result.waits, "logs": result.logs,
-            "cancels": result.cancels,
-            "observer": {            # the harness's own measurement traffic, made visible
-                "poll_requests": sum(1 for r in requests if r.endpoint_class == "poll"),
-                "poll_every_s": poll_every,
-                "sampler": result.sampler,
+
+        self.store.write_json(
+            f"scenarios/{sid}/scenario.json",
+            {
+                "params": result.params,
+                "verdict": result.classification.verdict,
+                "criteria": list(result.classification.criteria),
+                "makespan_s": result.makespan_s,
+                "red": result.red,
+                "resources": result.resources,
+                "phases": phases,
+                "db_deltas": result.db_deltas,
+                "feeds": [f.feed_id for f in result.feeds],
+                "notes": result.notes,
+                "queues": result.queues,
+                "status_queue_bound": status_queue_bound(result.params),
+                "db_counters": result.db_counters,
+                "waits": result.waits,
+                "logs": result.logs,
+                "cancels": result.cancels,
+                "observer": {  # the harness's own measurement traffic, made visible
+                    "poll_requests": sum(
+                        1 for r in requests if r.endpoint_class == "poll"
+                    ),
+                    "poll_every_s": poll_every,
+                    "sampler": result.sampler,
+                },
+                "duration_s": round(result.ended_at - result.started_at, 2),
             },
-            "duration_s": round(result.ended_at - result.started_at, 2)})
-        
+        )
+
         pg_top = self.pg_stats.snapshot()
         if pg_top:
             self.store.write_json(f"scenarios/{sid}/pg_stats.json", pg_top)
 
         if waits:
             self.store.append_jsonl(f"scenarios/{sid}/pg_waits.jsonl", waits)
-        
-        self.store.append_jsonl("api_requests.jsonl",
-                                ({"scenario": sid, **r.__dict__} for r in requests))
-        
-        self.store.append_jsonl("docker_stats.jsonl",
-                                ({"scenario": sid, **s.__dict__} for s in resources))
-        
-        self.store.append_jsonl("queue_depths.jsonl",
-                                ({"scenario": sid, **q.__dict__} for q in queues))
-        
-        self.store.append_jsonl("status_samples.jsonl", (
-            {"scenario": sid, "instance_id": tl.instance_id, "node": tl.node_key,
-             "role": tl.role.value if tl.role else None, "feed_id": tl.feed_id,
-             "parent_ids": list(tl.parent_ids),
-             "first_seen": tl.first_seen, "history": tl.history,
-             "final_status": tl.final_status, "error_code": tl.error_code,
-             "submitted": tl.submitted}
-            for tl in result.timelines))
+
+        self.store.append_jsonl(
+            "api_requests.jsonl", ({"scenario": sid, **r.__dict__} for r in requests)
+        )
+
+        self.store.append_jsonl(
+            "docker_stats.jsonl", ({"scenario": sid, **s.__dict__} for s in resources)
+        )
+
+        self.store.append_jsonl(
+            "queue_depths.jsonl", ({"scenario": sid, **q.__dict__} for q in queues)
+        )
+
+        self.store.append_jsonl(
+            "status_samples.jsonl",
+            (
+                {
+                    "scenario": sid,
+                    "instance_id": tl.instance_id,
+                    "node": tl.node_key,
+                    "role": tl.role.value if tl.role else None,
+                    "feed_id": tl.feed_id,
+                    "parent_ids": list(tl.parent_ids),
+                    "first_seen": tl.first_seen,
+                    "history": tl.history,
+                    "final_status": tl.final_status,
+                    "error_code": tl.error_code,
+                    "submitted": tl.submitted,
+                }
+                for tl in result.timelines
+            ),
+        )
 
     def _on_level(self, level: LevelResult) -> None:
         self.store.append_jsonl("levels.jsonl", [_level_row(level)])
@@ -307,22 +408,30 @@ class BenchmarkRunner:
     def _on_fail(self, level: LevelResult) -> None:
         # repeats short-circuit on FAIL, so the failing repeat is always the last one;
         # its scenario dir is where scenario.json already lives
-        sid = (level.repeats[-1].params.scenario_id() if level.repeats
-               else f"{level.topology}_{level.axis}-{level.level}")
-        
+        sid = (
+            level.repeats[-1].params.scenario_id()
+            if level.repeats
+            else f"{level.topology}_{level.axis}-{level.level}"
+        )
+
         out_dir = self.store.scenario_dir(sid)
-        
+
         summary = recover_after_failure(
-            self.docker, self.api, out_dir, services=RESTART_SERVICES,
+            self.docker,
+            self.api,
+            out_dir,
+            services=RESTART_SERVICES,
             restart=self.restart_on_fail,
-            health_timeout=self.tier.thresholds.healthcheck_timeout_s)
-        
-        self.store.write_json(f"scenarios/{sid}/failure.json",
-                              {"criteria": list(level.criteria), "recovery": summary})
+            health_timeout=self.tier.thresholds.healthcheck_timeout_s,
+        )
+
+        self.store.write_json(
+            f"scenarios/{sid}/failure.json",
+            {"criteria": list(level.criteria), "recovery": summary},
+        )
 
     def _cleanup_and_quiesce(self, feeds, before_counts: dict, notes: list) -> None:
-        """
-        Delete the scenario's feeds and wait for CUBE to settle back to the
+        """Delete the scenario's feeds and wait for CUBE to settle back to the
         pre-scenario baseline. Feed deletion is asynchronous, so returning as soon as
         the DELETEs are accepted would let deletion churn bleed into the next level's
         measurements; anomalies are recorded in the scenario's notes.
@@ -332,7 +441,7 @@ class BenchmarkRunner:
             try:
                 if not self.api.delete_feed(feed.feed_id):
                     failed += 1
-            except Exception:                          # noqa: BLE001 - best effort
+            except Exception:  # noqa: BLE001 - best effort
                 failed += 1
 
         if failed:
@@ -343,7 +452,8 @@ class BenchmarkRunner:
         )
         if not quiesced:
             notes.append(
-                f"quiesce_incomplete_after_{self.tier.thresholds.quiesce_timeout_s}s")
+                f"quiesce_incomplete_after_{self.tier.thresholds.quiesce_timeout_s}s"
+            )
         # settled only when the counts are back at both this scenario's starting counts
         # and ``quiet_counts``: the former can still include an earlier scenario's feeds
         # whose deletion went on, which would remove files while the next scenario
@@ -351,15 +461,13 @@ class BenchmarkRunner:
         self.settled = quiesced and self._counts_at_most(self.quiet_counts)
 
     def _settled_counts(self) -> dict | None:
-        """
-        CUBE's feed and instance counts for the quiescence gate, or None when a request
+        """CUBE's feed and instance counts for the quiescence gate, or None when a request
         for one fails: read as 0 (``_global_counts``), a failure would pass for settled.
         """
         return self.api.totals()
 
     def _counts_at_most(self, limits: dict | None) -> bool:
-        """
-        Whether CUBE's feeds and instances number at most ``limits`` (no limits: yes; a
+        """Whether CUBE's feeds and instances number at most ``limits`` (no limits: yes; a
         count that cannot be read: no).
         """
         if limits is None:
@@ -370,8 +478,7 @@ class BenchmarkRunner:
         )
 
     def _db_snapshot(self) -> dict:
-        """
-        The Postgres server's cumulative counters plus the db container's cgroup counters
+        """The Postgres server's cumulative counters plus the db container's cgroup counters
         (bytes written, swap, OOM kills), so a window's delta also covers the writes
         Postgres makes after its statements end (checkpoints, background writes). Each
         half is read on its own, even when the other fails (the container's counters
@@ -388,22 +495,23 @@ class BenchmarkRunner:
         return snapshot
 
     def _counters_error(self) -> str:
-        """
-        Why the Postgres counters cannot be read, from psql itself. The query runs
+        """Why the Postgres counters cannot be read, from psql itself. The query runs
         again for this, so a failure that has cleared since reads "they read empty".
         """
         try:
             return server_counters_error(self.docker) or "they read empty"
-        except Exception as exc:                       # noqa: BLE001 - best effort
+        except Exception as exc:  # noqa: BLE001 - best effort
             return repr(exc)
 
     def _global_counts(self) -> dict:
-        return {"feeds": self.api.feed_count(), "instances": self.api.instance_count(),
-                "files": self.api.file_count()}
+        return {
+            "feeds": self.api.feed_count(),
+            "instances": self.api.instance_count(),
+            "files": self.api.file_count(),
+        }
 
     def _db_deltas(self, before: dict, feeds, files_expected: int) -> dict:
-        """
-        Feed/instance/file count deltas plus the absolute totals after the scenario
+        """Feed/instance/file count deltas plus the absolute totals after the scenario
         (read before cleanup deletes the feeds), and the files the scenario's feeds
         should have registered (``files_expected``, see ``apply_file_count``). The
         absolutes are the x-axis for state-aging analysis: probe latency as a function
@@ -434,67 +542,90 @@ class BenchmarkRunner:
         self._sink = MetricSink()  # keep noise-floor probes out of scenarios
 
         if not env.get("postgres"):
-            print("[bench] WARNING: could not read the Postgres settings; this run's "
-                  "environment.json records none", flush=True)
-        
+            print(
+                "[bench] WARNING: could not read the Postgres settings; this run's "
+                "environment.json records none",
+                flush=True,
+            )
+
         env["noise_floor"] = environment.measure_noise_floor(self.api)
-        
+
         # 'basic' here means per-request password hashing inflated every number — the
         # report surfaces it so a degraded run can't masquerade as a clean one
         env["api_auth_mode"] = self.api.auth_mode
-        
+
         # effective-workload identity: bench-compare uses this to decide whether two
         # runs are comparable at all
         env["matrix"] = tier_fingerprint(self.tier)
-        
+
         # how the resources and queues were sampled: bench-compare cautions when two runs
         # were sampled differently
         env["sampler"] = sampler_record(
-            STATS_INTERVAL_S, QUEUE_INTERVAL_S if self.broker.available else None,
-            SAMPLER_WORKERS, queues=self.broker.queues if self.broker.available else ())
+            STATS_INTERVAL_S,
+            QUEUE_INTERVAL_S if self.broker.available else None,
+            SAMPLER_WORKERS,
+            queues=self.broker.queues if self.broker.available else (),
+        )
 
         env["attribution"] = {
-            "resource_sampling": True if self.sampler_docker.available
+            "resource_sampling": True
+            if self.sampler_docker.available
             else self.sampler_docker.unavailable_reason,
-            "queue_sampling": True if self.broker.available
+            "queue_sampling": True
+            if self.broker.available
             else self.broker.unavailable_reason,
-            "pg_stat_statements": True if self.pg_stats.available
+            "pg_stat_statements": True
+            if self.pg_stats.available
             else self.pg_stats.unavailable_reason,
             # each scenario's own record says when its sampling failed (waits.error)
-            "wait_events": True if self.docker.available
+            "wait_events": True
+            if self.docker.available
             else self.docker.unavailable_reason,
         }
 
         # the workload plugins the run used, the images they resolved to, and the pin they
         # were checked against
-        env["workload_plugins"] = build_workload_manifest(self.plugins, self.plugin_images)
+        env["workload_plugins"] = build_workload_manifest(
+            self.plugins, self.plugin_images
+        )
         env["workload_plugins_pin"] = self.pins.record()
 
         # Postgres counters around the whole run, which the per-scenario windows add up
         # to but for a few seconds of statistics at their edges
         db_start = self._db_snapshot()
         env["attribution"]["db_counters"] = (
-            True if SERVER_START_KEY in db_start
-            else f"Postgres counters unreadable: {self._counters_error()}")
+            True
+            if SERVER_START_KEY in db_start
+            else f"Postgres counters unreadable: {self._counters_error()}"
+        )
 
         self.store.write_json("environment.json", env)
 
         levels, breaking = escalation.run(
-            self.tier.topology_axes, self.tier.repeat, self.run_scenario,
-            self.make_params, on_level=self._on_level, on_fail=self._on_fail,
-            step_for=step_for)
+            self.tier.topology_axes,
+            self.tier.repeat,
+            self.run_scenario,
+            self.make_params,
+            on_level=self._on_level,
+            on_fail=self._on_fail,
+            step_for=step_for,
+        )
 
         if db_start:
             time.sleep(RUN_STATS_SETTLE_S)
         db_end = self._db_snapshot()
 
         summary = {
-            "run_id": self.store.run_id, "tier": self.tier.name,
-            "environment": env, "levels_run": len(levels),
+            "run_id": self.store.run_id,
+            "tier": self.tier.name,
+            "environment": env,
+            "levels_run": len(levels),
             "breaking_points": [_bp_row(bp) for bp in breaking],
             "verdict_counts": dict(Counter(lv.verdict.value for lv in levels)),
-            "db_counters": {"run": counter_delta(db_start, db_end),
-                            "snapshots": {"start": db_start, "end": db_end}},
+            "db_counters": {
+                "run": counter_delta(db_start, db_end),
+                "snapshots": {"start": db_start, "end": db_end},
+            },
         }
 
         self.store.write_json("summary.json", summary)
@@ -506,44 +637,46 @@ class BenchmarkRunner:
 
 # -- pure helpers ----------------------------------------------------------------------
 
-def apply_build_errors(classification: Classification, build_errors: list) -> Classification:
-    """
-    A DAG that could not be fully created (e.g. a 4xx) is a hard failure for the
+
+def apply_build_errors(
+    classification: Classification, build_errors: list
+) -> Classification:
+    """A DAG that could not be fully created (e.g. a 4xx) is a hard failure for the
     level, even if everything that *was* created completed cleanly.
     """
     if build_errors and classification.verdict is not Verdict.FAIL:
         return Classification(
             Verdict.FAIL,
-            classification.criteria + (f"build_error:{len(build_errors)}",))
+            classification.criteria + (f"build_error:{len(build_errors)}",),
+        )
     return classification
 
 
 def missing_services(docker: DockerClient, services: tuple[str, ...]) -> list[str]:
-    """
-    The ``services`` that have no running container; none when Docker cannot tell.
-    """
+    """The ``services`` that have no running container; none when Docker cannot tell."""
     if not docker.available:
         return []
     return [s for s in services if docker.find_service(s) is None]
 
 
-def apply_orphan_cancels(classification: Classification, orphans: list) -> Classification:
-    """
-    A child cancelled before it ran under parents that all finished is a lost update
+def apply_orphan_cancels(
+    classification: Classification, orphans: list
+) -> Classification:
+    """A child cancelled before it ran under parents that all finished is a lost update
     (``metrics.cancel_evidence``): a hard failure, named for its cause beside the
     cancellation it already is.
     """
     if not orphans:
         return classification
-    return Classification(Verdict.FAIL,
-                          classification.criteria + (f"orphan_cancel:{len(orphans)}",))
+    return Classification(
+        Verdict.FAIL, classification.criteria + (f"orphan_cancel:{len(orphans)}",)
+    )
 
 
 def apply_file_count(
     classification: Classification, db_deltas: dict, settled: bool = True
 ) -> Classification:
-    """
-    A scenario that did not fail otherwise must leave the files its topology produces
+    """A scenario that did not fail otherwise must leave the files its topology produces
     (``files_expected``: ``Topology.expected_files`` times the scenario's feeds). Any
     other count means CUBE lost or duplicated output, or the workload is not the one its
     builder states (a filter that keeps nothing), which neither the statuses nor the
@@ -564,8 +697,7 @@ def apply_file_count(
 
 
 def status_queue_bound(params: ScenarioParams) -> int | None:
-    """
-    The most status checks a scenario can queue once each running instance has at most
+    """The most status checks a scenario can queue once each running instance has at most
     one pending: its instances that can run at once (``None`` for a shape that cannot be
     built).
     """
@@ -577,8 +709,7 @@ def status_queue_bound(params: ScenarioParams) -> int | None:
 
 
 def conflicting_jobs(lines: list[bytes]) -> Counter:
-    """
-    The containers Docker refused in pfcon's ``already in use`` lines, by the kind of job
+    """The containers Docker refused in pfcon's ``already in use`` lines, by the kind of job
     they are for: ``plugin``, ``copy``, ``upload`` or ``delete``, and ``unknown`` for a
     line that names none.
     """
@@ -590,15 +721,25 @@ def conflicting_jobs(lines: list[bytes]) -> Counter:
             kinds["unknown"] += 1
             continue
         name = match.group(1)
-        kinds[next((kind for suffix, kind in _JOB_SUFFIXES.items()
-                    if name.endswith(suffix)), "plugin")] += 1
+        kinds[
+            next(
+                (
+                    kind
+                    for suffix, kind in _JOB_SUFFIXES.items()
+                    if name.endswith(suffix)
+                ),
+                "plugin",
+            )
+        ] += 1
     return kinds
 
 
-def log_evidence(docker: DockerClient | None, since: float,
-                 workers: tuple[str, ...] = WORKER_SERVICES) -> dict:
-    """
-    What the services' logs show since the epoch time ``since``:
+def log_evidence(
+    docker: DockerClient | None,
+    since: float,
+    workers: tuple[str, ...] = WORKER_SERVICES,
+) -> dict:
+    """What the services' logs show since the epoch time ``since``:
 
     * ``worker_log_bytes``: the bytes each Celery worker logged, running or stopped since,
       and ``worker_logs_unread``: the ``workers`` whose log could not be read, or that had
@@ -617,7 +758,7 @@ def log_evidence(docker: DockerClient | None, since: float,
 
     try:
         containers = docker.service_containers(all_states=True)
-    except Exception:                                 # noqa: BLE001 - best-effort evidence
+    except Exception:  # noqa: BLE001 - best-effort evidence
         return {}
 
     worker_bytes: dict[str, int] = {}
@@ -636,16 +777,19 @@ def log_evidence(docker: DockerClient | None, since: float,
                 _, lines = docker.log_volume(container, since, PFCON_CONFLICT)
                 by_job = (by_job or Counter()) + conflicting_jobs(lines)
 
-    conflicts = (None if by_job is None
-                 else sum(by_job[job] for job in (*RUN_JOBS, "unknown")))
-    return {"worker_log_bytes": worker_bytes, "worker_logs_unread": sorted(unread),
-            "pfcon_conflicts": conflicts,
-            "pfcon_conflicts_by_job": None if by_job is None else dict(by_job)}
+    conflicts = (
+        None if by_job is None else sum(by_job[job] for job in (*RUN_JOBS, "unknown"))
+    )
+    return {
+        "worker_log_bytes": worker_bytes,
+        "worker_logs_unread": sorted(unread),
+        "pfcon_conflicts": conflicts,
+        "pfcon_conflicts_by_job": None if by_job is None else dict(by_job),
+    }
 
 
 def effective_poll_cadence(base: float, feeds: int) -> float:
-    """
-    Observation cadence for a scenario. The poller issues one search per feed per
+    """Observation cadence for a scenario. The poller issues one search per feed per
     cycle, so a fixed cadence makes the harness's own traffic grow linearly with the
     feeds axis; slowing the cadence as feeds escalate keeps observer load roughly
     bounded (~20 req/s) at the cost of coarser phase timing — which is already
@@ -654,20 +798,33 @@ def effective_poll_cadence(base: float, feeds: int) -> float:
     return max(base, min(5.0, feeds * 0.05))
 
 
-def make_scenario_params(baseline, poll_interval: float, topology: str, axis: str,
-                         level: int, repeat_index: int) -> ScenarioParams:
-    """
-    OFAT: take the tier baseline and override exactly the escalated axis with level.
-    """
+def make_scenario_params(
+    baseline,
+    poll_interval: float,
+    topology: str,
+    axis: str,
+    level: int,
+    repeat_index: int,
+) -> ScenarioParams:
+    """OFAT: take the tier baseline and override exactly the escalated axis with level."""
     b = baseline.as_dict()
     b[axis] = level
 
     return ScenarioParams(
-        topology=topology, axis=axis, level=level, file_count=b["file_count"],
-        file_size=b["file_size"], depth=b["depth"], branches=b["branches"],
-        layers=b["layers"], merges=b["merges"], feeds=b["feeds"],
-        sleep_length=b["sleep_length"], poll_interval=poll_interval,
-        repeat_index=repeat_index)
+        topology=topology,
+        axis=axis,
+        level=level,
+        file_count=b["file_count"],
+        file_size=b["file_size"],
+        depth=b["depth"],
+        branches=b["branches"],
+        layers=b["layers"],
+        merges=b["merges"],
+        feeds=b["feeds"],
+        sleep_length=b["sleep_length"],
+        poll_interval=poll_interval,
+        repeat_index=repeat_index,
+    )
 
 
 def _level_row(level: LevelResult) -> dict:
@@ -675,26 +832,36 @@ def _level_row(level: LevelResult) -> dict:
     makespans = [r.makespan_s for r in reps if r.makespan_s is not None]
     p95s = [_worst_p95(r.red) for r in reps]
     # service containers only; a reading without a CPU window has no peak to give
-    peaks: dict[str, dict] = {"cpu": {}, "write": {}, "mem": {}, "anon": {}, "throttled": {}}
-    peak_job_cpu = None                          # one aggregate over job containers
+    peaks: dict[str, dict] = {
+        "cpu": {},
+        "write": {},
+        "mem": {},
+        "anon": {},
+        "throttled": {},
+    }
+    peak_job_cpu = None  # one aggregate over job containers
     peak_queue: dict[str, int] = {}
     final = Counter()
 
     for r in reps:
         for svc, m in r.resources.items():
-            if m.get("kind") == "job":          # collapse ephemeral chris-jid-* jobs
+            if m.get("kind") == "job":  # collapse ephemeral chris-jid-* jobs
                 peak_job_cpu = _larger(peak_job_cpu, m.get("cpu_pct_peak"))
                 continue
 
-            for peak, key in (("cpu", "cpu_pct_peak"), ("write", "blkio_write_bytes"),
-                              ("mem", "mem_bytes_peak"), ("anon", "mem_anon_peak"),
-                              ("throttled", "cpu_throttled_s")):
+            for peak, key in (
+                ("cpu", "cpu_pct_peak"),
+                ("write", "blkio_write_bytes"),
+                ("mem", "mem_bytes_peak"),
+                ("anon", "mem_anon_peak"),
+                ("throttled", "cpu_throttled_s"),
+            ):
                 if m.get(key) is not None:
                     peaks[peak][svc] = _larger(peaks[peak].get(svc), m[key])
 
         for q, m in r.queues.items():
             peak_queue[q] = max(peak_queue.get(q, 0), m.get("depth_peak", 0))
-        
+
         for tl in r.timelines:
             if tl.final_status:
                 final[tl.final_status] += 1
@@ -707,17 +874,28 @@ def _level_row(level: LevelResult) -> dict:
         by_job.update((r.logs or {}).get("pfcon_conflicts_by_job") or {})
     # the worker log volumes of the repeat that logged the most, whose total they add up
     # to; no total when a repeat left a worker's log unread, which could be the largest
-    worker_bytes = max((lg for lg in ((r.logs or {}).get("worker_log_bytes") for r in reps)
-                        if lg), key=lambda lg: sum(lg.values()), default=None)
-    unread = sorted({s for r in reps for s in (r.logs or {}).get("worker_logs_unread", ())})
-    status_fresh = [((r.queues or {}).get("status") or {}).get("depth_peak_fresh")
-                    for r in reps]
+    worker_bytes = max(
+        (lg for lg in ((r.logs or {}).get("worker_log_bytes") for r in reps) if lg),
+        key=lambda lg: sum(lg.values()),
+        default=None,
+    )
+    unread = sorted(
+        {s for r in reps for s in (r.logs or {}).get("worker_logs_unread", ())}
+    )
+    status_fresh = [
+        ((r.queues or {}).get("status") or {}).get("depth_peak_fresh") for r in reps
+    ]
 
     return {
-        "topology": level.topology, "axis": level.axis, "level": level.level,
-        "verdict": level.verdict.value, "criteria": list(level.criteria),
+        "topology": level.topology,
+        "axis": level.axis,
+        "level": level.level,
+        "verdict": level.verdict.value,
+        "criteria": list(level.criteria),
         "repeats": len(reps),
-        "makespan_median_s": round(statistics.median(makespans), 2) if makespans else None,
+        "makespan_median_s": round(statistics.median(makespans), 2)
+        if makespans
+        else None,
         "makespan_min_s": round(min(makespans), 2) if makespans else None,
         "makespan_max_s": round(max(makespans), 2) if makespans else None,
         "worst_p95_ms": max(p95s) if p95s else 0.0,
@@ -726,7 +904,9 @@ def _level_row(level: LevelResult) -> dict:
         "completed": final.get("finishedSuccessfully", 0),
         "final_status_counts": dict(final),
         "peak_cpu_pct": {k: round(v, 1) for k, v in peaks["cpu"].items()},
-        "peak_job_cpu_pct": round(peak_job_cpu, 1) if peak_job_cpu is not None else None,
+        "peak_job_cpu_pct": round(peak_job_cpu, 1)
+        if peak_job_cpu is not None
+        else None,
         "peak_write_bytes": peaks["write"],
         "peak_mem_bytes": peaks["mem"],
         "peak_mem_anon_bytes": peaks["anon"],
@@ -736,22 +916,26 @@ def _level_row(level: LevelResult) -> dict:
         # the status queue's peak over the samples whose every check was still alive
         # (None unless every repeat sampled the status queue, and read the wait of its
         # oldest message whenever it held any)
-        "status_queue_peak_fresh": (max(status_fresh) if status_fresh
-                                    and None not in status_fresh else None),
+        "status_queue_peak_fresh": (
+            max(status_fresh) if status_fresh and None not in status_fresh else None
+        ),
         # the evidence of lost updates and duplicate submissions, added up over the
         # repeats (None unless pfcon's log was read in every one); the log volumes are
         # the largest repeat's (None when no worker log could be read)
-        "pfcon_conflicts": (sum(conflicts) if conflicts and None not in conflicts
-                            else None),
+        "pfcon_conflicts": (
+            sum(conflicts) if conflicts and None not in conflicts else None
+        ),
         "pfcon_conflicts_by_job": dict(by_job),
         "orphan_cancels": sum(len(c["orphan_cancels"]) for c in cancels),
         "masked_cancels": sum(len(c["masked_cancels"]) for c in cancels),
         "worker_log_bytes": worker_bytes or {},
         "worker_logs_unread": unread,
-        "worker_log_bytes_total": (sum(worker_bytes.values()) if worker_bytes
-                                   and not unread else None),
+        "worker_log_bytes_total": (
+            sum(worker_bytes.values()) if worker_bytes and not unread else None
+        ),
         "registered_output_bytes": max(
-            (r.db_deltas.get("registered_output_bytes", 0) for r in reps), default=0),
+            (r.db_deltas.get("registered_output_bytes", 0) for r in reps), default=0
+        ),
         "db_counters": _db_counters_rollup(reps),
         "waits": _waits_rollup(reps),
         "sampler": _sampler_rollup(reps),
@@ -759,15 +943,12 @@ def _level_row(level: LevelResult) -> dict:
 
 
 def _larger(a, b):
-    """
-    The larger of two values either of which may be missing (``None``).
-    """
+    """The larger of two values either of which may be missing (``None``)."""
     return b if a is None else a if b is None else max(a, b)
 
 
 def _sampler_rollup(reps) -> dict:
-    """
-    The repeats' sampler summaries rolled up as each field says (the counts added up, the
+    """The repeats' sampler summaries rolled up as each field says (the counts added up, the
     longest tick the longest of them); ``{}`` when none has one.
     """
     summaries = [r.sampler for r in reps if r.sampler is not None]
@@ -776,20 +957,22 @@ def _sampler_rollup(reps) -> dict:
         return {}
 
     rollups = {"sum": sum, "max": max, "first": lambda values: values[0]}
-    return {f.name: rollups[f.metadata["rollup"]]([getattr(s, f.name) for s in summaries])
-            for f in fields(SamplerSummary)}
+    return {
+        f.name: rollups[f.metadata["rollup"]]([getattr(s, f.name) for s in summaries])
+        for f in fields(SamplerSummary)
+    }
 
 
 def _db_counters_rollup(reps) -> dict:
-    """
-    Per window (workload, cleanup), each counter's largest delta across the level's
+    """Per window (workload, cleanup), each counter's largest delta across the level's
     repeats, like the other peaks (``pg_stats.max_deltas``).
     """
     out = {}
 
     for window in ("workload", "cleanup"):
-        deltas = [r.db_counters[window] for r in reps
-                  if r.db_counters.get(window) is not None]
+        deltas = [
+            r.db_counters[window] for r in reps if r.db_counters.get(window) is not None
+        ]
 
         if deltas:
             out[window] = max_deltas(deltas)
@@ -797,8 +980,7 @@ def _db_counters_rollup(reps) -> dict:
 
 
 def _waits_rollup(reps) -> dict:
-    """
-    Per window (workload, cleanup), the wait events of the level's repeats as one
+    """Per window (workload, cleanup), the wait events of the level's repeats as one
     (``pg_waits.merge_rollups``): the backend-samples added up, the peaks the largest.
     """
     out = {}
@@ -812,32 +994,42 @@ def _waits_rollup(reps) -> dict:
 
 
 def _worst_p95(red: dict) -> float:
-    return max((c.get("p95_ms", 0.0) for c in red.get("by_class", {}).values()),
-               default=0.0)
+    return max(
+        (c.get("p95_ms", 0.0) for c in red.get("by_class", {}).values()), default=0.0
+    )
 
 
 def _bp_row(bp: BreakingPoint) -> dict:
-    return {"topology": bp.topology, "axis": bp.axis, "level": bp.level,
-            "criteria": list(bp.criteria)}
+    return {
+        "topology": bp.topology,
+        "axis": bp.axis,
+        "level": bp.level,
+        "criteria": list(bp.criteria),
+    }
 
 
 def build_workload_manifest(plugins: dict, images: dict) -> dict:
-    """
-    Per-role workload-plugin provenance for the environment manifest:
+    """Per-role workload-plugin provenance for the environment manifest:
     ``{role.value: {name, version, id, dock_image, matches, image}}``. ``matches`` is how
     many installed versions the name resolved to (a run starts only with one), and
     ``image`` the local image the reference resolved to (``docker_client.image_record``;
     ``None`` when Docker could not tell).
     """
-    return {role.value: {"name": p["name"], "version": p["version"],
-                         "id": p["id"], "dock_image": p["dock_image"],
-                         "matches": p["matches"], "image": images.get(role)}
-            for role, p in plugins.items()}
+    return {
+        role.value: {
+            "name": p["name"],
+            "version": p["version"],
+            "id": p["id"],
+            "dock_image": p["dock_image"],
+            "matches": p["matches"],
+            "image": images.get(role),
+        }
+        for role, p in plugins.items()
+    }
 
 
 def resolve_plugin(api: ChrisApi, name: str) -> dict:
-    """
-    ``api.get_plugin(name)``, or a record of no match when CUBE has no plugin of that
+    """``api.get_plugin(name)``, or a record of no match when CUBE has no plugin of that
     name, so that ``pin_mismatches`` reports it with the other problems.
     """
     try:
@@ -845,14 +1037,20 @@ def resolve_plugin(api: ChrisApi, name: str) -> dict:
     except ChrisApiError as exc:
         if exc.result.status_code != 404:
             raise
-        return {"id": None, "name": name, "version": None, "dock_image": None,
-                "matches": 0, "installed_versions": []}
+        return {
+            "id": None,
+            "name": name,
+            "version": None,
+            "dock_image": None,
+            "matches": 0,
+            "installed_versions": [],
+        }
 
 
-def pin_mismatches(plugins: dict, pins: PluginPins, images: dict, *,
-                   docker_available: bool) -> list[str]:
-    """
-    How CUBE's workload-plugin registrations differ from the pin, one line per problem.
+def pin_mismatches(
+    plugins: dict, pins: PluginPins, images: dict, *, docker_available: bool
+) -> list[str]:
+    """How CUBE's workload-plugin registrations differ from the pin, one line per problem.
     Empty when each plugin has exactly one version, the pinned one under the pinned
     image, and (where Docker can tell) that image is present: otherwise pfcon would pull
     it inside the first measured scenario.
@@ -873,44 +1071,52 @@ def pin_mismatches(plugins: dict, pins: PluginPins, images: dict, *,
 
         if p.get("matches", 1) != 1:
             versions = ", ".join(str(v) for v in p.get("installed_versions") or [])
-            problems.append(f"{name} has {p['matches']} versions registered ({versions}), "
-                            f"not only the pinned {pin.version}")
+            problems.append(
+                f"{name} has {p['matches']} versions registered ({versions}), "
+                f"not only the pinned {pin.version}"
+            )
             continue
 
         if p.get("version") != pin.version:
-            problems.append(f"{name} {p.get('version')} is registered, {pin.version} "
-                            f"is pinned")
+            problems.append(
+                f"{name} {p.get('version')} is registered, {pin.version} is pinned"
+            )
 
         image = images.get(role)
 
         if p.get("dock_image") != pin.dock_image:
-            problems.append(f"{name} is registered as {p.get('dock_image')}, pinned as "
-                            f"{pin.dock_image}")
+            problems.append(
+                f"{name} is registered as {p.get('dock_image')}, pinned as "
+                f"{pin.dock_image}"
+            )
         elif docker_available and image is None:
             problems.append(f"{name}'s image {pin.dock_image} is not present")
         elif image and "error" in image:
-            problems.append(f"{name}'s image {pin.dock_image} could not be read: "
-                            f"{image['error']}")
+            problems.append(
+                f"{name}'s image {pin.dock_image} could not be read: {image['error']}"
+            )
     return problems
 
 
 def pin_mismatch_message(pins: PluginPins, problems: list[str]) -> str:
-    """
-    Why the runner refuses to start and what puts the pinned registrations back: the
+    """Why the runner refuses to start and what puts the pinned registrations back: the
     pin ``just bench-start`` registered when it was another one, else fresh volumes.
     """
     lines = "\n".join(f"  - {problem}" for problem in problems)
     pin = Path(pins.path).name
-    return (f"[bench] the workload plugins in CUBE are not the ones {pins.path} pins:\n"
-            f"{lines}\n"
-            f"If 'just bench-start' was given another pin, check against the same one: "
-            f"'just bench-run --plugins <its file name> ...'. Otherwise register this one "
-            f"on fresh volumes: 'just bench-nuke' (it deletes the dev stack's data too: the "
-            f"two stacks share their volumes), then 'just bench-start {pin}'. A missing "
-            f"image alone: 'just bench-pull-plugins {pin}'.")
+    return (
+        f"[bench] the workload plugins in CUBE are not the ones {pins.path} pins:\n"
+        f"{lines}\n"
+        f"If 'just bench-start' was given another pin, check against the same one: "
+        f"'just bench-run --plugins <its file name> ...'. Otherwise register this one "
+        f"on fresh volumes: 'just bench-nuke' (it deletes the dev stack's data too: the "
+        f"two stacks share their volumes), then 'just bench-start {pin}'. A missing "
+        f"image alone: 'just bench-pull-plugins {pin}'."
+    )
 
 
 # -- CLI -------------------------------------------------------------------------------
+
 
 def _env_float(name: str, default: float) -> float:
     try:
@@ -925,76 +1131,123 @@ def _size_arg(text: str) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="CUBE load & scalability benchmark (data plane)")
-    p.add_argument("--tier", default="smoke",
-                   help="matrix tier: smoke | default | full | "
-                        "aging-grow | aging-probe")
+    p = argparse.ArgumentParser(
+        description="CUBE load & scalability benchmark (data plane)"
+    )
+    p.add_argument(
+        "--tier",
+        default="smoke",
+        help="matrix tier: smoke | default | full | aging-grow | aging-probe",
+    )
     p.add_argument("--matrix", default=None, help="path to matrix.yml")
-    p.add_argument("--plugins", default=None,
-                   help="the chrisomatic pin `just bench-start` registered the workload "
-                        "plugins from: a file name in benchmarks/chrisomatic/ (as for "
-                        "bench-start) or a path; default benchmark.yml")
+    p.add_argument(
+        "--plugins",
+        default=None,
+        help="the chrisomatic pin `just bench-start` registered the workload "
+        "plugins from: a file name in benchmarks/chrisomatic/ (as for "
+        "bench-start) or a path; default benchmark.yml",
+    )
     p.add_argument(
         "--topology",
         default=None,
         help="restrict to one topology (linear|fanout_fanin|diamond|diamond_constant)",
     )
     p.add_argument("--axis", default=None, help="restrict to one escalation axis")
-    p.add_argument("--repeat", type=int, default=None, help="override tier repeat count")
+    p.add_argument(
+        "--repeat", type=int, default=None, help="override tier repeat count"
+    )
     p.add_argument("--cap", type=int, default=None, help="override every axis cap")
-    p.add_argument("--file-size", type=_size_arg, default=None,
-                   help="override baseline file size, e.g. 1MiB (the 2-point size "
-                        "sanity check; fslink hides byte-copy cost)")
-    p.add_argument("--file-count", type=int, default=None,
-                   help="override baseline file count (held while escalating a "
-                        "non-file_count axis; e.g. the heavy combined-stress feeds run)")
-    p.add_argument("--sleep-length", type=float, default=None,
-                   help="override baseline simpledsapp sleepLength in seconds "
-                        "(long-active-job workload class)")
-    p.add_argument("--poll-interval", type=float,
-                   default=_env_float("CUBE_CELERY_POLL_INTERVAL", 2.0),
-                   help="CUBE poll interval to record (set via compose env)")
-    p.add_argument("--url", default=os.environ.get("CUBE_URL",
-                                                    "http://chris:8000/api/v1/"))
+    p.add_argument(
+        "--file-size",
+        type=_size_arg,
+        default=None,
+        help="override baseline file size, e.g. 1MiB (the 2-point size "
+        "sanity check; fslink hides byte-copy cost)",
+    )
+    p.add_argument(
+        "--file-count",
+        type=int,
+        default=None,
+        help="override baseline file count (held while escalating a "
+        "non-file_count axis; e.g. the heavy combined-stress feeds run)",
+    )
+    p.add_argument(
+        "--sleep-length",
+        type=float,
+        default=None,
+        help="override baseline simpledsapp sleepLength in seconds "
+        "(long-active-job workload class)",
+    )
+    p.add_argument(
+        "--poll-interval",
+        type=float,
+        default=_env_float("CUBE_CELERY_POLL_INTERVAL", 2.0),
+        help="CUBE poll interval to record (set via compose env)",
+    )
+    p.add_argument(
+        "--url", default=os.environ.get("CUBE_URL", "http://chris:8000/api/v1/")
+    )
     p.add_argument("--username", default=os.environ.get("CUBE_USERNAME", "chris"))
     p.add_argument("--password", default=os.environ.get("CUBE_PASSWORD", "chris1234"))
     p.add_argument("--results-dir", default=str(default_results_root()))
-    p.add_argument("--no-cleanup", action="store_true",
-                   help="keep created feeds (study cumulative-growth effects)")
-    p.add_argument("--restart-on-fail", action="store_true",
-                   help="restart services if health does not recover after a failure")
+    p.add_argument(
+        "--no-cleanup",
+        action="store_true",
+        help="keep created feeds (study cumulative-growth effects)",
+    )
+    p.add_argument(
+        "--restart-on-fail",
+        action="store_true",
+        help="restart services if health does not recover after a failure",
+    )
     return p
 
 
-def _filter_tier(tier: Tier, topology: str | None, axis: str | None,
-                 cap: int | None, repeat: int | None) -> Tier:
+def _filter_tier(
+    tier: Tier,
+    topology: str | None,
+    axis: str | None,
+    cap: int | None,
+    repeat: int | None,
+) -> Tier:
     topology_axes = tier.topology_axes
 
     if topology:
         if topology not in topology_axes:
-            raise ValueError(f"topology {topology!r} not in tier {tier.name!r} "
-                             f"(have: {sorted(topology_axes)})")
+            raise ValueError(
+                f"topology {topology!r} not in tier {tier.name!r} "
+                f"(have: {sorted(topology_axes)})"
+            )
         topology_axes = {topology: topology_axes[topology]}
-    
+
     if axis:
-        topology_axes = {t: {axis: axes[axis]} for t, axes in topology_axes.items()
-                         if axis in axes}
+        topology_axes = {
+            t: {axis: axes[axis]} for t, axes in topology_axes.items() if axis in axes
+        }
         if not topology_axes:
-            raise ValueError(f"axis {axis!r} not in any selected topology of tier "
-                             f"{tier.name!r}")
+            raise ValueError(
+                f"axis {axis!r} not in any selected topology of tier {tier.name!r}"
+            )
     if cap is not None:
         topology_axes = {t: {a: cap for a in axes} for t, axes in topology_axes.items()}
-    
-    return Tier(name=tier.name, baseline=tier.baseline, thresholds=tier.thresholds,
-                repeat=repeat if repeat is not None else tier.repeat,
-                poll_every_s=tier.poll_every_s, topology_axes=topology_axes)
+
+    return Tier(
+        name=tier.name,
+        baseline=tier.baseline,
+        thresholds=tier.thresholds,
+        repeat=repeat if repeat is not None else tier.repeat,
+        poll_every_s=tier.poll_every_s,
+        topology_axes=topology_axes,
+    )
 
 
-def _override_baseline(tier: Tier, file_size: str | None,
-                       sleep_length: float | None,
-                       file_count: int | None = None) -> Tier:
-    """
-    Apply CLI baseline overrides (the file-size sanity check, the long-active-job
+def _override_baseline(
+    tier: Tier,
+    file_size: str | None,
+    sleep_length: float | None,
+    file_count: int | None = None,
+) -> Tier:
+    """Apply CLI baseline overrides (the file-size sanity check, the long-active-job
     workload class, and the baseline file count) without editing matrix.yml.
     """
     changes = {}
@@ -1015,24 +1268,39 @@ def _override_baseline(tier: Tier, file_size: str | None,
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    tier = _filter_tier(load_tier(args.tier, args.matrix), args.topology, args.axis,
-                        args.cap, args.repeat)
+    tier = _filter_tier(
+        load_tier(args.tier, args.matrix),
+        args.topology,
+        args.axis,
+        args.cap,
+        args.repeat,
+    )
     tier = _override_baseline(tier, args.file_size, args.sleep_length, args.file_count)
     pins = load_pins(args.plugins)
     store = ResultsStore(args.results_dir)
-    
+
     runner = BenchmarkRunner(
-        url=args.url, username=args.username, password=args.password, tier=tier,
-        pins=pins, store=store, cube_poll_interval=args.poll_interval,
+        url=args.url,
+        username=args.username,
+        password=args.password,
+        tier=tier,
+        pins=pins,
+        store=store,
+        cube_poll_interval=args.poll_interval,
         project=os.environ.get("COMPOSE_PROJECT_NAME"),
-        cleanup=not args.no_cleanup, restart_on_fail=args.restart_on_fail)
+        cleanup=not args.no_cleanup,
+        restart_on_fail=args.restart_on_fail,
+    )
 
     print(f"[bench] run {store.run_id} tier={tier.name} -> {store.run_dir}", flush=True)
     summary = runner.run()
-    
-    print(f"[bench] done: {summary['levels_run']} levels, "
-          f"{len(summary['breaking_points'])} breaking point(s)", flush=True)
-    
+
+    print(
+        f"[bench] done: {summary['levels_run']} levels, "
+        f"{len(summary['breaking_points'])} breaking point(s)",
+        flush=True,
+    )
+
     print(f"[bench] report: {store.run_dir / 'report.md'}", flush=True)
     return 0
 

@@ -4,15 +4,14 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('workflows', '0001_initial'),
+        ("workflows", "0001_initial"),
     ]
 
     operations = [
         migrations.AlterField(
-            model_name='workflow',
-            name='title',
+            model_name="workflow",
+            name="title",
             field=models.CharField(blank=True, db_index=True, max_length=100),
         ),
     ]

@@ -1,5 +1,4 @@
-"""
-Tests for scripts/typecheck.py, run in the dev image by ``just scripts-test``. mypy runs for
+"""Tests for scripts/typecheck.py, run in the dev image by ``just scripts-test``. mypy runs for
 real, on repositories of their own, except in the tests that feed the script mypy's output.
 """
 
@@ -53,7 +52,6 @@ def write_files(root, files):
 
 
 class SettingsTests(unittest.TestCase):
-
     def settings(self, text, **kwargs):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -67,15 +65,20 @@ class SettingsTests(unittest.TestCase):
         self.assertNotIn("strict", tables["mypy"])
 
         self.assertTrue(self.settings(PYPROJECT, strict=True)["mypy"]["strict"])
-        self.assertEqual(self.settings(PYPROJECT, tests=True)["mypy"]["exclude"],
-                         ["/__pycache__/"])
+        self.assertEqual(
+            self.settings(PYPROJECT, tests=True)["mypy"]["exclude"], ["/__pycache__/"]
+        )
 
     def test_an_exclude_given_as_a_string_is_one_pattern(self):
         text = '[tool.mypy]\nexclude = "(/migrations/|/tests/)"\n'
 
-        self.assertEqual(self.settings(text)["mypy"]["exclude"], ["(/migrations/|/tests/)"])
-        self.assertEqual(self.settings(text, tests=True)["mypy"]["exclude"],
-                         ["(/migrations/|/tests/)"])
+        self.assertEqual(
+            self.settings(text)["mypy"]["exclude"], ["(/migrations/|/tests/)"]
+        )
+        self.assertEqual(
+            self.settings(text, tests=True)["mypy"]["exclude"],
+            ["(/migrations/|/tests/)"],
+        )
 
     def test_a_pyproject_without_mypy_s_settings_is_a_failure(self):
         with self.assertRaisesRegex(repo.ToolError, "no \\[tool.mypy\\] table"):
@@ -83,27 +86,34 @@ class SettingsTests(unittest.TestCase):
 
 
 class TomlTests(unittest.TestCase):
-
     def test_the_tables_written_read_back_the_same(self):
-        tables = {"mypy": {"files": ["a", "b"], "strict": True, "n": 3, "ratio": 0.5,
-                           "note": 'quotes " \\ é 🐍 a\ttab and a \x7f',
-                           "a key": "quoted",
-                           "empty": [], "overrides": [{"module": ["x.*"], "flag": False},
-                                                      {"module": "y"}]},
-                  "django-stubs": {"django_settings_module": "config.settings"}}
+        tables = {
+            "mypy": {
+                "files": ["a", "b"],
+                "strict": True,
+                "n": 3,
+                "ratio": 0.5,
+                "note": 'quotes " \\ é 🐍 a\ttab and a \x7f',
+                "a key": "quoted",
+                "empty": [],
+                "overrides": [{"module": ["x.*"], "flag": False}, {"module": "y"}],
+            },
+            "django-stubs": {"django_settings_module": "config.settings"},
+        }
 
         self.assertEqual(tomllib.loads(typecheck.toml(tables))["tool"], tables)
 
     def test_a_value_toml_cannot_hold_this_way_is_a_failure(self):
         for value in ({"nested": 1}, float("inf"), [["nested"]], None):
-            with self.subTest(value=value), \
-                    self.assertRaisesRegex(repo.ToolError, "cannot write"):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(repo.ToolError, "cannot write"),
+            ):
                 typecheck.toml({"mypy": {"key": value}})
 
 
 class RepositorySettingsTests(unittest.TestCase):
-    """
-    The repository's own pyproject.toml, which --tests and the written settings file
+    """The repository's own pyproject.toml, which --tests and the written settings file
     depend on.
     """
 
@@ -121,7 +131,6 @@ class RepositorySettingsTests(unittest.TestCase):
 
 
 class CheckedPathsTests(unittest.TestCase):
-
     def paths(self, files, settings):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -131,10 +140,16 @@ class CheckedPathsTests(unittest.TestCase):
         return typecheck.checked_paths(root, root / "mypy.toml")
 
     def test_the_paths_the_tree_has_with_a_file_to_check(self):
-        files = {"src/a.py": "", "scripts/test_x.py": "", "empty/data.txt": "",
-                 "one.py": ""}
-        settings = ('files = ["src", "scripts", "empty", "one.py", "missing", "gone.py"]\n'
-                    'exclude = ["^scripts/test_[^/]*\\\\.py$"]\n')
+        files = {
+            "src/a.py": "",
+            "scripts/test_x.py": "",
+            "empty/data.txt": "",
+            "one.py": "",
+        }
+        settings = (
+            'files = ["src", "scripts", "empty", "one.py", "missing", "gone.py"]\n'
+            'exclude = ["^scripts/test_[^/]*\\\\.py$"]\n'
+        )
 
         self.assertEqual(self.paths(files, settings), ["src", "one.py"])
 
@@ -142,8 +157,10 @@ class CheckedPathsTests(unittest.TestCase):
         files = {"src/a.py": "", "src/b.py": "", "lib/c.py": ""}
 
         self.assertEqual(self.paths(files, 'files = "lib, missing"\n'), ["lib"])
-        self.assertEqual(sorted(self.paths(files, 'files = ["src/*.py"]\n')),
-                         ["src/a.py", "src/b.py"])
+        self.assertEqual(
+            sorted(self.paths(files, 'files = ["src/*.py"]\n')),
+            ["src/a.py", "src/b.py"],
+        )
 
     def test_settings_that_name_no_files_are_a_failure(self):
         with self.assertRaisesRegex(repo.ToolError, "name no `files` to check"):
@@ -151,8 +168,7 @@ class CheckedPathsTests(unittest.TestCase):
 
 
 class MypyOutputTests(unittest.TestCase):
-    """
-    What is kept of mypy's JSON lines and exit status, given to the script instead of
+    """What is kept of mypy's JSON lines and exit status, given to the script instead of
     mypy's own.
     """
 
@@ -163,16 +179,31 @@ class MypyOutputTests(unittest.TestCase):
         (self.root / "a.py").write_text("first\nsecond\n")
 
     def row(self, severity, message, code=None, line=1, hint=None, file="a.py"):
-        return json.dumps({"file": file, "line": line, "column": 1, "message": message,
-                           "hint": hint, "code": code, "severity": severity})
+        return json.dumps(
+            {
+                "file": file,
+                "line": line,
+                "column": 1,
+                "message": message,
+                "hint": hint,
+                "code": code,
+                "severity": severity,
+            }
+        )
 
     def mypy(self, returncode, *rows, stderr="", paths=("a.py",)):
-        proc = SimpleNamespace(returncode=returncode, stdout="\n".join(rows) + "\n",
-                               stderr=stderr)
+        proc = SimpleNamespace(
+            returncode=returncode, stdout="\n".join(rows) + "\n", stderr=stderr
+        )
 
         with mock.patch.object(typecheck, "execute", return_value=proc) as execute:
-            issues = typecheck.mypy(repo.Tree(self.root), list(paths),
-                                    Path("/c/mypy.toml"), "/cache", "the tree")
+            issues = typecheck.mypy(
+                repo.Tree(self.root),
+                list(paths),
+                Path("/c/mypy.toml"),
+                "/cache",
+                "the tree",
+            )
         return issues, execute
 
     def test_errors_of_the_tree_are_kept_and_made_issues(self):
@@ -182,16 +213,34 @@ class MypyOutputTests(unittest.TestCase):
                 self.row("error", "Incompatible\n  types", "assignment", 2, "use int"),
                 self.row("note", "Revealed type is int", "misc"),
                 self.row("error", "A module-wide error", None, -1),
-                self.row("error", "outside", "misc", file="../b.py"))
+                self.row("error", "outside", "misc", file="../b.py"),
+            )
 
-        self.assertEqual([(i.path, i.line, i.rule, i.text, i.message, i.hint)
-                          for i in issues], [
-            ("a.py", 2, "assignment", "second", "Incompatible types", "use int"),
-            ("a.py", 0, "error", "", "A module-wide error", "")])
-        self.assertEqual(execute.call_args.args, (
-            ["mypy", "--config-file", "/c/mypy.toml", "--output", "json",
-             "--no-error-summary", "--show-traceback", "--cache-dir", "/cache", "a.py"],
-            self.root))
+        self.assertEqual(
+            [(i.path, i.line, i.rule, i.text, i.message, i.hint) for i in issues],
+            [
+                ("a.py", 2, "assignment", "second", "Incompatible types", "use int"),
+                ("a.py", 0, "error", "", "A module-wide error", ""),
+            ],
+        )
+        self.assertEqual(
+            execute.call_args.args,
+            (
+                [
+                    "mypy",
+                    "--config-file",
+                    "/c/mypy.toml",
+                    "--output",
+                    "json",
+                    "--no-error-summary",
+                    "--show-traceback",
+                    "--cache-dir",
+                    "/cache",
+                    "a.py",
+                ],
+                self.root,
+            ),
+        )
         self.assertNotIn("PYTHONPATH", execute.call_args.kwargs["env"])
 
     def test_a_tree_without_a_path_to_check_has_no_errors(self):
@@ -207,21 +256,35 @@ class MypyOutputTests(unittest.TestCase):
 
     def test_a_run_that_did_not_finish_is_a_failure_whatever_it_listed(self):
         for returncode, rows, stderr, message in (
-                (2, (), "Traceback ...\nKeyError: 'x'",
-                 "mypy on the tree exited 2 after 0 errors: Traceback"),
-                (2, (self.row("error", "Duplicate module named 'a'"),), "",
-                 "exited 2 after 1 errors"),
-                (-9, (self.row("error", "x", "misc"),) * 3, "", "exited -9 after 3 errors"),
-                (2, ("Error constructing plugin instance of NewSemanalDjangoPlugin",),
-                 "INTERNAL ERROR", "Error constructing plugin instance.*\nINTERNAL ERROR"),
-                (1, ("Found 1 error",), "", "exited 1 after 0 errors: Found 1 error")):
-            with self.subTest(message=message), \
-                    self.assertRaisesRegex(repo.ToolError, message):
+            (
+                2,
+                (),
+                "Traceback ...\nKeyError: 'x'",
+                "mypy on the tree exited 2 after 0 errors: Traceback",
+            ),
+            (
+                2,
+                (self.row("error", "Duplicate module named 'a'"),),
+                "",
+                "exited 2 after 1 errors",
+            ),
+            (-9, (self.row("error", "x", "misc"),) * 3, "", "exited -9 after 3 errors"),
+            (
+                2,
+                ("Error constructing plugin instance of NewSemanalDjangoPlugin",),
+                "INTERNAL ERROR",
+                "Error constructing plugin instance.*\nINTERNAL ERROR",
+            ),
+            (1, ("Found 1 error",), "", "exited 1 after 0 errors: Found 1 error"),
+        ):
+            with (
+                self.subTest(message=message),
+                self.assertRaisesRegex(repo.ToolError, message),
+            ):
                 self.mypy(returncode, *rows, stderr=stderr)
 
 
 class NewIssuesTests(unittest.TestCase):
-
     def test_issues_are_counted_by_key(self):
         def issue(line):
             return repo.Issue("a.py", "rule", "return 'a'", "message", line)
@@ -247,9 +310,7 @@ class NewIssuesTests(unittest.TestCase):
 
 
 class TypecheckTestCase(RepositoryTestCase):
-    """
-    A repository of its own with mypy's settings, and typecheck.py's ``main`` run in it.
-    """
+    """A repository of its own with mypy's settings, and typecheck.py's ``main`` run in it."""
 
     SETTINGS = PYPROJECT.split("[tool.django-stubs]")[0]  # no Django project here
 
@@ -264,7 +325,6 @@ class TypecheckTestCase(RepositoryTestCase):
 
 
 class CheckTests(TypecheckTestCase):
-
     def test_a_new_error_is_listed_and_an_older_one_that_moved_is_not(self):
         self.branch({"src/a.py": OLD_ERROR})
         self.write({"src/a.py": "x = 1\n\n\n" + OLD_ERROR})
@@ -272,8 +332,10 @@ class CheckTests(TypecheckTestCase):
         status, out, err = self.main()
         self.assertEqual(status, 0, out + err)
         self.assertIn("No new issues in the project, 1 files changed", out)
-        self.assertIn("1 issues of the changed files predate the branch: "
-                      "`just typecheck --all`", out)
+        self.assertIn(
+            "1 issues of the changed files predate the branch: `just typecheck --all`",
+            out,
+        )
 
         self.write({"src/a.py": "x: str = 1\n\n\n" + OLD_ERROR})
         status, out, err = self.main()
@@ -293,8 +355,12 @@ class CheckTests(TypecheckTestCase):
         self.assertNotIn("     2  return-value", out)
 
     def test_a_signature_change_is_listed_where_an_unchanged_file_calls_it(self):
-        self.branch({"src/lib.py": "def f(a: int) -> int:\n    return a\n",
-                     "src/use.py": "from lib import f\n\nf(1)\n"})
+        self.branch(
+            {
+                "src/lib.py": "def f(a: int) -> int:\n    return a\n",
+                "src/use.py": "from lib import f\n\nf(1)\n",
+            }
+        )
         self.write({"src/lib.py": "def f(a: int, b: int) -> int:\n    return a + b\n"})
 
         status, out, err = self.main()
@@ -305,15 +371,24 @@ class CheckTests(TypecheckTestCase):
     def test_a_renamed_model_field_is_listed_where_an_unchanged_query_names_it(self):
         settings = self.SETTINGS.replace(
             "check_untyped_defs = true",
-            'check_untyped_defs = true\nplugins = ["mypy_django_plugin.main"]')
+            'check_untyped_defs = true\nplugins = ["mypy_django_plugin.main"]',
+        )
         settings += '[tool.django-stubs]\ndjango_settings_module = "config.settings"\n'
-        model = ("from django.db import models\n\n\nclass Thing(models.Model):\n"
-                 "    name = models.CharField(max_length=10)\n")
-        self.branch({"pyproject.toml": settings, "src/config/__init__.py": "",
-                     "src/config/settings.py": 'INSTALLED_APPS = ["things"]\n',
-                     "src/things/__init__.py": "", "src/things/models.py": model,
-                     "src/use.py": 'from things.models import Thing\n\n'
-                                   'Thing.objects.filter(name="x")\n'})
+        model = (
+            "from django.db import models\n\n\nclass Thing(models.Model):\n"
+            "    name = models.CharField(max_length=10)\n"
+        )
+        self.branch(
+            {
+                "pyproject.toml": settings,
+                "src/config/__init__.py": "",
+                "src/config/settings.py": 'INSTALLED_APPS = ["things"]\n',
+                "src/things/__init__.py": "",
+                "src/things/models.py": model,
+                "src/use.py": "from things.models import Thing\n\n"
+                'Thing.objects.filter(name="x")\n',
+            }
+        )
         self.write({"src/things/models.py": model.replace("name =", "title =")})
 
         status, out, err = self.main()
@@ -323,17 +398,27 @@ class CheckTests(TypecheckTestCase):
         self.assertIn("Cannot resolve keyword 'name' into field", out)
 
     def test_all_lists_the_older_ones_of_the_changed_files_and_marks_the_new(self):
-        self.branch({"src/lib.py": "def f(a: int) -> int:\n    return a\n",
-                     "src/use.py": "from lib import f\n\nf(1)\n", "src/a.py": OLD_ERROR})
-        self.write({"src/lib.py": "def f(a: int, b: int) -> int:\n    return a + b\n",
-                    "src/a.py": "x = 1\n" + OLD_ERROR, "src/b.py": OLD_ERROR})
+        self.branch(
+            {
+                "src/lib.py": "def f(a: int) -> int:\n    return a\n",
+                "src/use.py": "from lib import f\n\nf(1)\n",
+                "src/a.py": OLD_ERROR,
+            }
+        )
+        self.write(
+            {
+                "src/lib.py": "def f(a: int, b: int) -> int:\n    return a + b\n",
+                "src/a.py": "x = 1\n" + OLD_ERROR,
+                "src/b.py": OLD_ERROR,
+            }
+        )
 
         status, out, err = self.main("--all")
 
         self.assertEqual(status, 1, out + err)
-        self.assertIn("src/a.py\n      3  return-value", out)    # older, changed file
-        self.assertIn("src/b.py\n *    2  return-value", out)    # new file
-        self.assertIn("src/use.py\n *    3  call-arg", out)      # new, unchanged file
+        self.assertIn("src/a.py\n      3  return-value", out)  # older, changed file
+        self.assertIn("src/b.py\n *    2  return-value", out)  # new file
+        self.assertIn("src/use.py\n *    3  call-arg", out)  # new, unchanged file
 
     def test_the_errors_of_a_renamed_file_are_all_new(self):
         self.branch({"src/a.py": OLD_ERROR})
@@ -356,9 +441,14 @@ class CheckTests(TypecheckTestCase):
 
     def test_a_path_only_the_working_tree_has_is_checked_there(self):
         self.branch({"src/a.py": "x = 1\n"})
-        self.write({"pyproject.toml": self.SETTINGS.replace('"scripts"]',
-                                                            '"scripts", "lib"]'),
-                    "lib/b.py": OLD_ERROR})
+        self.write(
+            {
+                "pyproject.toml": self.SETTINGS.replace(
+                    '"scripts"]', '"scripts", "lib"]'
+                ),
+                "lib/b.py": OLD_ERROR,
+            }
+        )
 
         status, out, err = self.main()
 
@@ -376,8 +466,9 @@ class CheckTests(TypecheckTestCase):
 
     def test_a_working_tree_without_a_file_to_check_is_a_failure(self):
         self.branch({"src/a.py": "x = 1\n"})
-        self.write({"pyproject.toml": self.SETTINGS.replace('["src", "scripts"]',
-                                                            '["srcs"]')})
+        self.write(
+            {"pyproject.toml": self.SETTINGS.replace('["src", "scripts"]', '["srcs"]')}
+        )
 
         status, _, err = self.main()
 
@@ -404,8 +495,12 @@ class CheckTests(TypecheckTestCase):
 
     def test_the_test_modules_are_checked_only_when_asked(self):
         self.branch({"src/a.py": "x = 1\n"})
-        self.write({"src/tests/test_a.py": "y: int = 'a'\n",
-                    "scripts/test_b.py": "z: int = 'b'\n"})
+        self.write(
+            {
+                "src/tests/test_a.py": "y: int = 'a'\n",
+                "scripts/test_b.py": "z: int = 'b'\n",
+            }
+        )
 
         status, out, err = self.main()
         self.assertEqual(status, 0, out + err)
@@ -427,8 +522,11 @@ class CheckTests(TypecheckTestCase):
         self.assertIn("src/new.py", out)
         self.assertIn("no-untyped-def", out)
         self.assertNotIn("src/old.py", out)
-        self.assertIn("Strict mode is advisory: it exits 1 on new errors too, but "
-                      "`just typecheck` without --strict is the check", out)
+        self.assertIn(
+            "Strict mode is advisory: it exits 1 on new errors too, but "
+            "`just typecheck` without --strict is the check",
+            out,
+        )
 
         self.write({"src/new.py": "x = 1\n"})
         status, out, err = self.main("--strict")
@@ -464,8 +562,12 @@ class CheckTests(TypecheckTestCase):
         self.assertIn("(src/z.py:1)", err)
 
     def test_a_branch_that_only_deletes_files_is_checked(self):
-        self.branch({"src/lib.py": "def f() -> int:\n    return 1\n",
-                     "src/use.py": "from lib import f\n\nf()\n"})
+        self.branch(
+            {
+                "src/lib.py": "def f() -> int:\n    return 1\n",
+                "src/use.py": "from lib import f\n\nf()\n",
+            }
+        )
         repo.git("rm", "-q", "src/lib.py")
 
         status, out, err = self.main()
@@ -498,15 +600,17 @@ class CheckTests(TypecheckTestCase):
     def test_mypy_that_fails_is_a_failure(self):
         self.branch({"src/a.py": "x = 1\n"})
         self.write({"src/a.py": "x = 2\n"})
-        crash = SimpleNamespace(returncode=2, stdout="",
-                                stderr="Traceback ...\nKeyError: 'x'")
+        crash = SimpleNamespace(
+            returncode=2, stdout="", stderr="Traceback ...\nKeyError: 'x'"
+        )
 
         with mock.patch.object(typecheck, "execute", return_value=crash):
             status, _, err = self.main()
 
         self.assertEqual(status, 2)
-        self.assertIn("error: mypy on the working tree exited 2 after 0 errors: Traceback",
-                      err)
+        self.assertIn(
+            "error: mypy on the working tree exited 2 after 0 errors: Traceback", err
+        )
 
     def test_settings_that_are_not_toml_are_a_failure(self):
         self.branch({"src/a.py": "x = 1\n"})

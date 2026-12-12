@@ -1,5 +1,4 @@
-"""
-Recovery and settling between scenarios.
+"""Recovery and settling between scenarios.
 
 After a hard failure the harness captures service logs, reaps leftover plugin-job
 containers (reusing the ``justfile`` reap pattern), waits for CUBE health to return, and
@@ -44,7 +43,7 @@ def wait_for_health(api: ChrisApi, timeout: float, interval: float = 2.0) -> boo
     deadline = time.monotonic() + timeout
 
     while time.monotonic() < deadline:
-        with contextlib.suppress(Exception):           # keep polling through transient errors
+        with contextlib.suppress(Exception):  # keep polling through transient errors
             if api.health():
                 return True
 
@@ -58,8 +57,7 @@ def wait_for_quiescence(
     timeout_s: float,
     interval_s: float = 2.0,
 ) -> bool:
-    """
-    Wait until global feed/instance counts settle back to (or below) the
+    """Wait until global feed/instance counts settle back to (or below) the
     pre-scenario baseline; returns False on timeout. Counts are checked at least once,
     and a reading of None (a count request that failed) is no settled count.
     """
@@ -74,7 +72,7 @@ def wait_for_quiescence(
             and counts["instances"] <= before["instances"]
         ):
             return True
-        
+
         if time.monotonic() >= deadline:
             return False
         time.sleep(interval_s)
@@ -93,9 +91,16 @@ def capture_logs(docker: DockerClient, out_dir: Path, tail: int = 200) -> list[s
     return captured
 
 
-def recover_after_failure(docker: DockerClient, api: ChrisApi, out_dir: Path, *,
-                          services: tuple[str, ...] = (), restart: bool = False,
-                          health_timeout: float = 30.0, log_tail: int = 200) -> dict:
+def recover_after_failure(
+    docker: DockerClient,
+    api: ChrisApi,
+    out_dir: Path,
+    *,
+    services: tuple[str, ...] = (),
+    restart: bool = False,
+    health_timeout: float = 30.0,
+    log_tail: int = 200,
+) -> dict:
     summary: dict = {
         "logs_captured": capture_logs(docker, out_dir, tail=log_tail),
         "jobs_reaped": docker.reap_jobs(),
@@ -111,15 +116,18 @@ def recover_after_failure(docker: DockerClient, api: ChrisApi, out_dir: Path, *,
 
 # -- API recovery after a load step ------------------------------------------------------
 
+
 def http_burst(url: str, n: int, timeout: float) -> list:
-    """
-    Send ``n`` concurrent GETs, each on a fresh connection so that they are likely to
+    """Send ``n`` concurrent GETs, each on a fresh connection so that they are likely to
     spread over the API's worker processes (the kernel does not guarantee it), and return
     their status codes (None for no response).
     """
+
     def get(_):
         try:
-            return requests.get(url, headers={"Accept": CJ}, timeout=timeout).status_code
+            return requests.get(
+                url, headers={"Accept": CJ}, timeout=timeout
+            ).status_code
         except requests.RequestException:
             return None
 
@@ -132,17 +140,14 @@ def all_ok(statuses: list) -> bool:
 
 
 def probe_api(base_url: str, n: int = 16, timeout: float = 15.0) -> list:
-    """
-    One burst of ``PROBE_PATH`` requests; ``timeout`` must outlast the DB pool's wait so
+    """One burst of ``PROBE_PATH`` requests; ``timeout`` must outlast the DB pool's wait so
     that a worker without connections answers 500 instead of looking merely slow.
     """
     return http_burst(base_url.rstrip("/") + "/" + PROBE_PATH, n, timeout)
 
 
 def parse_pool_stats(log_text: str) -> dict:
-    """
-    The latest ``db_pool_stats`` record of each API worker (keyed by pid) in a log.
-    """
+    """The latest ``db_pool_stats`` record of each API worker (keyed by pid) in a log."""
     latest: dict = {}
 
     for match in POOL_STATS_RE.finditer(log_text):
@@ -152,13 +157,18 @@ def parse_pool_stats(log_text: str) -> dict:
     return latest
 
 
-def probe_recovery(probe: Callable[[], list], *, window_s: float, interval_s: float = 5.0,
-                   pools: Optional[Callable[[float], dict]] = None, settle_s: float = 0.0,
-                   workers: Optional[int] = None,
-                   clock: Optional[Callable[[], float]] = None,
-                   sleep: Optional[Callable[[float], None]] = None) -> dict:
-    """
-    Probe the API every ``interval_s`` until a round passes or ``window_s`` has elapsed
+def probe_recovery(
+    probe: Callable[[], list],
+    *,
+    window_s: float,
+    interval_s: float = 5.0,
+    pools: Optional[Callable[[float], dict]] = None,
+    settle_s: float = 0.0,
+    workers: Optional[int] = None,
+    clock: Optional[Callable[[], float]] = None,
+    sleep: Optional[Callable[[float], None]] = None,
+) -> dict:
+    """Probe the API every ``interval_s`` until a round passes or ``window_s`` has elapsed
     (one round at least), and return whether it ``recovered``, the ``seconds`` it took
     and every round.
 
@@ -179,21 +189,27 @@ def probe_recovery(probe: Callable[[], list], *, window_s: float, interval_s: fl
         t0 = clock()
         statuses = probe()
         ok = all_ok(statuses)
-        record = {"t": round(t0 - start, 1),
-                  "statuses": dict(Counter(str(s) for s in statuses))}
+        record = {
+            "t": round(t0 - start, 1),
+            "statuses": dict(Counter(str(s) for s in statuses)),
+        }
 
         if pools is not None:
-            since = t0      # a failed burst lasts long enough for the workers to log
+            since = t0  # a failed burst lasts long enough for the workers to log
 
             if ok:
                 since = clock()
                 sleep(settle_s)
             latest = pools(since)
-            record["checked_out"] = {str(pid): s.get("checked_out")
-                                     for pid, s in latest.items()}
-            ok = (ok and bool(latest)
-                  and all(n == 0 for n in record["checked_out"].values())
-                  and (workers is None or len(latest) >= workers))
+            record["checked_out"] = {
+                str(pid): s.get("checked_out") for pid, s in latest.items()
+            }
+            ok = (
+                ok
+                and bool(latest)
+                and all(n == 0 for n in record["checked_out"].values())
+                and (workers is None or len(latest) >= workers)
+            )
 
         record["ok"] = ok
         rounds.append(record)
@@ -206,11 +222,17 @@ def probe_recovery(probe: Callable[[], list], *, window_s: float, interval_s: fl
         sleep(interval_s)
 
 
-def api_recovery(base_url: str, docker: DockerClient, *, window_s: float,
-                 stats_interval_s: float = 0.0, workers: Optional[int] = None,
-                 interval_s: float = 5.0, service: str = "chris") -> dict:
-    """
-    ``probe_recovery`` against the API at ``base_url``, also checking the pool counters
+def api_recovery(
+    base_url: str,
+    docker: DockerClient,
+    *,
+    window_s: float,
+    stats_interval_s: float = 0.0,
+    workers: Optional[int] = None,
+    interval_s: float = 5.0,
+    service: str = "chris",
+) -> dict:
+    """``probe_recovery`` against the API at ``base_url``, also checking the pool counters
     its workers log when ``stats_interval_s`` says they do, plus the database's
     connection states at the end.
     """
@@ -219,10 +241,14 @@ def api_recovery(base_url: str, docker: DockerClient, *, window_s: float,
     def pools(since):
         return parse_pool_stats(docker.logs(container, tail="all", since=since))
 
-    result = probe_recovery(lambda: probe_api(base_url), window_s=window_s,
-                            interval_s=interval_s,
-                            pools=pools if container is not None else None,
-                            settle_s=stats_interval_s + 1.0, workers=workers)
+    result = probe_recovery(
+        lambda: probe_api(base_url),
+        window_s=window_s,
+        interval_s=interval_s,
+        pools=pools if container is not None else None,
+        settle_s=stats_interval_s + 1.0,
+        workers=workers,
+    )
     result["pools_checked"] = container is not None
     result["connections"] = connection_states(docker)
     return result

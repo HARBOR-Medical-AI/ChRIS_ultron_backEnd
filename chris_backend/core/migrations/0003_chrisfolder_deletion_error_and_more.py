@@ -4,25 +4,32 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('core', '0002_chrisfile_public_chrisfolder_public_and_more'),
+        ("core", "0002_chrisfile_public_chrisfolder_public_and_more"),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='chrisfolder',
-            name='deletion_error',
+            model_name="chrisfolder",
+            name="deletion_error",
             field=models.TextField(blank=True),
         ),
         migrations.AddField(
-            model_name='chrisfolder',
-            name='deletion_requested_at',
+            model_name="chrisfolder",
+            name="deletion_requested_at",
             field=models.DateTimeField(blank=True, null=True),
         ),
         migrations.AddField(
-            model_name='chrisfolder',
-            name='deletion_status',
-            field=models.CharField(choices=[('inactive', 'Inactive'), ('pending', 'Pending'), ('failed', 'Failed')], default='inactive', max_length=10),
+            model_name="chrisfolder",
+            name="deletion_status",
+            field=models.CharField(
+                choices=[
+                    ("inactive", "Inactive"),
+                    ("pending", "Pending"),
+                    ("failed", "Failed"),
+                ],
+                default="inactive",
+                max_length=10,
+            ),
         ),
     ]

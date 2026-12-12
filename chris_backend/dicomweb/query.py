@@ -1,5 +1,4 @@
-"""
-DICOM-tag query parser for QIDO-RS (PS3.18 §10.6.1.2 "Query Parameters"; matching
+"""DICOM-tag query parser for QIDO-RS (PS3.18 §10.6.1.2 "Query Parameters"; matching
 semantics per §8.3.4 and PS3.4 §C.2.2.2).
 
 Translates URL query parameters (hex tags or DICOM keywords) into Django ORM
@@ -16,6 +15,7 @@ Usage::
     qs = qf.apply(PACSSeries.objects.all(), search_query)
     page, total, limit = qf.paginate(qs, search_query)
 """
+
 from dataclasses import dataclass
 from datetime import datetime
 import re
@@ -32,17 +32,24 @@ type TagType = pydicom.tag.TagType
 Tag = pydicom.tag.Tag
 
 # reserved words for search query parameters
-_SEARCH_PARAMS = frozenset({
-    'limit', 'offset', 'includefield', 'fuzzymatching',
-    'orderby', 'emptyvaluematching', 'multiplevaluematching'
-})
+_SEARCH_PARAMS = frozenset(
+    {
+        "limit",
+        "offset",
+        "includefield",
+        "fuzzymatching",
+        "orderby",
+        "emptyvaluematching",
+        "multiplevaluematching",
+    }
+)
 
 
 @dataclass
 class SearchQuery:
     match: dict[TagType, list[str]]
     fuzzymatching: bool = False
-    includefield: Optional[Union[list[TagType], Literal['all']]] = None
+    includefield: Optional[Union[list[TagType], Literal["all"]]] = None
     limit: Optional[int] = None
     offset: Optional[int] = None
     emptyvaluematching: bool = False
@@ -50,7 +57,7 @@ class SearchQuery:
 
     @staticmethod
     def _parse_bool(value: str) -> bool:
-        return value.lower() in ('true', '1', 'yes')
+        return value.lower() in ("true", "1", "yes")
 
     @classmethod
     def from_query_dict(cls, params: QueryDict) -> Self:
@@ -65,15 +72,15 @@ class SearchQuery:
                 match_pairs[tag] = params.getlist(param)
 
         search_options: dict[str, Any] = {}
-        if 'includefield' in params:
+        if "includefield" in params:
             # includefield can be passed multiple times and/or be a
             # comma-separated list. It may also include the special
             # 'all' value.
             includefield = []
-            for item in params.getlist('includefield'):
+            for item in params.getlist("includefield"):
                 includefield.extend(item.split(","))
-            if 'all' in includefield:
-                search_options['includefield'] = 'all'
+            if "all" in includefield:
+                search_options["includefield"] = "all"
             else:
                 _includefield = []
                 for val in includefield:
@@ -82,12 +89,12 @@ class SearchQuery:
                     except (ValueError, OverflowError):
                         continue
                     _includefield.append(tag)
-                search_options['includefield'] = _includefield
-        if (limit := params.get('limit')) is not None:
-            search_options['limit'] = int(limit)
-        if (offset := params.get('offset')) is not None:
-            search_options['offset'] = int(offset)
-        for field in ['fuzzymatching', 'emptyvaluematching', 'multiplevaluematching']:
+                search_options["includefield"] = _includefield
+        if (limit := params.get("limit")) is not None:
+            search_options["limit"] = int(limit)
+        if (offset := params.get("offset")) is not None:
+            search_options["offset"] = int(offset)
+        for field in ["fuzzymatching", "emptyvaluematching", "multiplevaluematching"]:
             if (field_value := params.get(field)) is not None:
                 search_options[field] = cls._parse_bool(field_value)
 
@@ -98,11 +105,10 @@ class SearchQuery:
 
 
 # Matching types for VRs
-WILDCARD_VRS = frozenset({'AE', 'CS', 'LO', 'LT', 'PN', 'SH', 'ST', 'UC',
-                          'UR', 'UT'})
-MULTI_VALUE_VRS = frozenset({'AE', 'AS', 'AT', 'CS', 'LO', 'PN', 'SH', 'UC'})
-RANGE_VRS = frozenset({'DA', 'TM', 'DT'})
-UID_LIST_VRS = frozenset({'UI'})
+WILDCARD_VRS = frozenset({"AE", "CS", "LO", "LT", "PN", "SH", "ST", "UC", "UR", "UT"})
+MULTI_VALUE_VRS = frozenset({"AE", "AS", "AT", "CS", "LO", "PN", "SH", "UC"})
+RANGE_VRS = frozenset({"DA", "TM", "DT"})
+UID_LIST_VRS = frozenset({"UI"})
 
 # ---------------------------------------------------------------------------
 # Tag descriptor types
@@ -112,12 +118,14 @@ UID_LIST_VRS = frozenset({'UI'})
 @dataclass(frozen=True, slots=True)
 class UniversalValue:
     """Sentinel for universal matching."""
+
     pass
 
 
 @dataclass(frozen=True, slots=True)
 class EmptyValue:
     """Sentinel for empty value matching."""
+
     pass
 
 
@@ -145,12 +153,12 @@ class UIDListValue:
 @dataclass
 class Attribute:
     keyword: str
-    orm_field: str = ""         # Will default to keyword if unset
+    orm_field: str = ""  # Will default to keyword if unset
     tag: Optional[TagType] = None
     vr: Optional[str] = None
     vm: Optional[str] = None
-    standard_lookup: str = 'exact'
-    wildcard_lookup: str = 'regex'
+    standard_lookup: str = "exact"
+    wildcard_lookup: str = "regex"
     fuzzy: bool = False  # eligible for fuzzy PN matching (PS3.18 §8.3.4.2)
     fuzzy_lookup: str = "trigram_similar"
 
@@ -163,9 +171,9 @@ class Attribute:
             self.vr = pydicom.datadict.dictionary_VR(self.tag)
         if self.vm is None:
             self.vm = pydicom.datadict.dictionary_VM(self.tag)
-        if self.vr == 'PN':
-            self.standard_lookup = 'iexact'
-            self.wildcard_lookup = 'iregex'
+        if self.vr == "PN":
+            self.standard_lookup = "iexact"
+            self.wildcard_lookup = "iregex"
 
     def cap_wildcard(self) -> bool:
         return self.vr in WILDCARD_VRS
@@ -177,13 +185,13 @@ class Attribute:
         # PS3.4 §C.2.2.2.8
         if self.vr not in MULTI_VALUE_VRS:
             return False
-        return self.vm != '1'
+        return self.vm != "1"
 
     def cap_uid_list(self) -> bool:
         return self.vr in UID_LIST_VRS
 
     def parse(self, value: str, multi_value: bool = False) -> Any:
-        if value == '':
+        if value == "":
             return UniversalValue()
         if value == '""':
             return EmptyValue()
@@ -205,25 +213,29 @@ class Attribute:
 
     def parse_single(self, value: str) -> Any:
         """Parse a single value from a query string. For range values, use parse_range."""
-        if self.vr in ['DA', 'DT', 'TM']:
+        if self.vr in ["DA", "DT", "TM"]:
             return _parse_temporal(self.vr, value)
         return value
 
     def parse_range(self, value: str) -> RangeValue:
-        if '-' not in value:
-            raise ValueError(f'Invalid range value: {value}')
-        start, end = value.split('-', maxsplit=1)
+        if "-" not in value:
+            raise ValueError(f"Invalid range value: {value}")
+        start, end = value.split("-", maxsplit=1)
         result = RangeValue(
-            self.parse_single(start) if start != '' else None,
-            self.parse_single(end) if end != '' else None,
+            self.parse_single(start) if start != "" else None,
+            self.parse_single(end) if end != "" else None,
         )
         return result
 
     def parse_multiple(self, value: str) -> MultipleValue:
-        return MultipleValue([self.parse_single(v) for v in re.split(r'[\\,]', value) if len(v) > 0])
+        return MultipleValue(
+            [self.parse_single(v) for v in re.split(r"[\\,]", value) if len(v) > 0]
+        )
 
     def parse_uid_list(self, value: str) -> UIDListValue:
-        return UIDListValue([self.parse_single(v) for v in re.split(',', value) if len(v) > 0])
+        return UIDListValue(
+            [self.parse_single(v) for v in re.split(",", value) if len(v) > 0]
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -231,45 +243,45 @@ class Attribute:
 # ---------------------------------------------------------------------------
 
 QUERY_FIELDS_STUDY = [
-        Attribute('PatientName', fuzzy=True),
-        Attribute('PatientID'),
-        Attribute('PatientBirthDate'),
-        Attribute('PatientSex'),
-        Attribute('StudyInstanceUID'),
-        Attribute('StudyDate'),
-        Attribute('StudyTime'),
-        Attribute('AccessionNumber'),
-        Attribute('StudyDescription'),
-        # Attribute('ModalitiesInStudy', aggregation=True),
-        Attribute('NumberOfStudyRelatedSeries'),
-        Attribute('NumberOfStudyRelatedInstances'),
-    ]
+    Attribute("PatientName", fuzzy=True),
+    Attribute("PatientID"),
+    Attribute("PatientBirthDate"),
+    Attribute("PatientSex"),
+    Attribute("StudyInstanceUID"),
+    Attribute("StudyDate"),
+    Attribute("StudyTime"),
+    Attribute("AccessionNumber"),
+    Attribute("StudyDescription"),
+    # Attribute('ModalitiesInStudy', aggregation=True),
+    Attribute("NumberOfStudyRelatedSeries"),
+    Attribute("NumberOfStudyRelatedInstances"),
+]
 
 QUERY_FIELDS_SERIES = [
-    Attribute('SeriesInstanceUID'),
-    Attribute('SeriesNumber'),
-    Attribute('Modality'),
-    Attribute('SeriesDescription'),
-    Attribute('BodyPartExamined'),
-    Attribute('Manufacturer'),
-    Attribute('ProtocolName'),
+    Attribute("SeriesInstanceUID"),
+    Attribute("SeriesNumber"),
+    Attribute("Modality"),
+    Attribute("SeriesDescription"),
+    Attribute("BodyPartExamined"),
+    Attribute("Manufacturer"),
+    Attribute("ProtocolName"),
     # Study-level pass-through
-    Attribute('StudyInstanceUID'),
-    Attribute('PatientName', fuzzy=True),
-    Attribute('PatientID'),
+    Attribute("StudyInstanceUID"),
+    Attribute("PatientName", fuzzy=True),
+    Attribute("PatientID"),
 ]
 
 QUERY_FIELDS_INSTANCE = [
-    Attribute('SOPInstanceUID'),
-    Attribute('SOPClassUID'),
-    Attribute('InstanceNumber'),
-    Attribute('Rows'),
-    Attribute('Columns'),
-    Attribute('BitsAllocated'),
-    Attribute('NumberOfFrames'),
+    Attribute("SOPInstanceUID"),
+    Attribute("SOPClassUID"),
+    Attribute("InstanceNumber"),
+    Attribute("Rows"),
+    Attribute("Columns"),
+    Attribute("BitsAllocated"),
+    Attribute("NumberOfFrames"),
     # Series pass-through
-    Attribute('SeriesInstanceUID', orm_field='series__SeriesInstanceUID'),
-    Attribute('StudyInstanceUID', orm_field='series__StudyInstanceUID'),
+    Attribute("SeriesInstanceUID", orm_field="series__SeriesInstanceUID"),
+    Attribute("StudyInstanceUID", orm_field="series__StudyInstanceUID"),
 ]
 
 
@@ -277,22 +289,23 @@ QUERY_FIELDS_INSTANCE = [
 # QueryFilter
 # ---------------------------------------------------------------------------
 
+
 class QueryFilter:
-    """
-    Translates QIDO-RS URL parameters into ORM filter expressions.
+    """Translates QIDO-RS URL parameters into ORM filter expressions.
 
     Unsupported tags are silently dropped (PS3.18 §F.7: servers may ignore
     unsupported match attributes).
     """
+
     HARD_LIMIT = 5000
     DEFAULT_LIMIT = 50
     TAG_MAPS_BY_RESOURCE_TYPE = {
-        'study': {field.tag: field for field in QUERY_FIELDS_STUDY},
-        'series': {field.tag: field for field in QUERY_FIELDS_SERIES},
-        'instance': {field.tag: field for field in QUERY_FIELDS_INSTANCE},
+        "study": {field.tag: field for field in QUERY_FIELDS_STUDY},
+        "series": {field.tag: field for field in QUERY_FIELDS_SERIES},
+        "instance": {field.tag: field for field in QUERY_FIELDS_INSTANCE},
     }
 
-    def __init__(self, target_resource_type: Literal['study', 'series', 'instance']):
+    def __init__(self, target_resource_type: Literal["study", "series", "instance"]):
         try:
             self.tag_map = self.TAG_MAPS_BY_RESOURCE_TYPE[target_resource_type]
         except KeyError:
@@ -300,7 +313,6 @@ class QueryFilter:
 
     def apply(self, qs: QuerySet, search_query: SearchQuery) -> QuerySet:
         """Filter a QuerySet according to a SearchQuery."""
-
         for tag, values in search_query.match.items():
             try:
                 attribute = self.tag_map[tag]
@@ -315,19 +327,21 @@ class QueryFilter:
                     case RangeValue(start, end):
                         range_q = Q()
                         if start is not None:
-                            range_q &= Q(**{f'{attribute.orm_field}__gte': start})
+                            range_q &= Q(**{f"{attribute.orm_field}__gte": start})
                         if end is not None:
-                            range_q &= Q(**{f'{attribute.orm_field}__lte': end})
+                            range_q &= Q(**{f"{attribute.orm_field}__lte": end})
                         q |= range_q
                         continue
                     case MultipleValue(multi_values):
                         multi_value_q = Q()
                         for value in multi_values:
-                            multi_value_q &= Q(**{f'{attribute.orm_field}__contains': value})
+                            multi_value_q &= Q(
+                                **{f"{attribute.orm_field}__contains": value}
+                            )
                         q |= multi_value_q
                         continue
                     case UIDListValue(uid_list):
-                        q |= Q(**{f'{attribute.orm_field}__in': uid_list})
+                        q |= Q(**{f"{attribute.orm_field}__in": uid_list})
                         continue
                     case UniversalValue():
                         # PS3.4 §C.2.2.2.3 Universal Matching
@@ -338,22 +352,34 @@ class QueryFilter:
                             # TODO: log warning
                             continue
                         # Match NULL or '' on text columns
-                        q |= Q(**{f'{attribute.orm_field}__isnull': True})
+                        q |= Q(**{f"{attribute.orm_field}__isnull": True})
                         if _is_text_column(qs.model, attribute.orm_field):
-                            q |= Q(**{attribute.orm_field: ''})
+                            q |= Q(**{attribute.orm_field: ""})
                         continue
                     case single_value:
                         value = single_value
 
                 # Single value handling
-                if attribute.cap_wildcard() and ('*' in value or '?' in value):
+                if attribute.cap_wildcard() and ("*" in value or "?" in value):
                     # Wildcard matching
-                    q |= Q(**{f'{attribute.orm_field}__{attribute.wildcard_lookup}': _wildcard_to_regex(value)})
+                    q |= Q(
+                        **{
+                            f"{attribute.orm_field}__{attribute.wildcard_lookup}": _wildcard_to_regex(
+                                value
+                            )
+                        }
+                    )
                 else:
                     if search_query.fuzzymatching and attribute.fuzzy:
                         # Fuzzy matching
-                        q |= Q(**{f'{attribute.orm_field}__{attribute.fuzzy_lookup}': value})
-                    q |= Q(**{f'{attribute.orm_field}__{attribute.standard_lookup}': value})
+                        q |= Q(
+                            **{
+                                f"{attribute.orm_field}__{attribute.fuzzy_lookup}": value
+                            }
+                        )
+                    q |= Q(
+                        **{f"{attribute.orm_field}__{attribute.standard_lookup}": value}
+                    )
 
             qs = qs.filter(q)
         return qs
@@ -374,7 +400,7 @@ class QueryFilter:
         offset = max(0, offset)
 
         total = qs.count()
-        return qs[offset:offset + limit], total, limit
+        return qs[offset : offset + limit], total, limit
 
 
 # ---------------------------------------------------------------------------
@@ -385,7 +411,7 @@ class QueryFilter:
 def _is_text_column(model, orm_field: str) -> bool:
     """Determine whether ``orm_field`` maps to a text column."""
     field = None
-    for part in orm_field.split('__'):
+    for part in orm_field.split("__"):
         field = model._meta.get_field(part)
         if field.is_relation:
             model = field.related_model
@@ -395,60 +421,63 @@ def _is_text_column(model, orm_field: str) -> bool:
 def _parse_da(s: str):
     """Parse DICOM DA string (YYYYMMDD) to Python date; raises ValueError on failure."""
     try:
-        return datetime.strptime(s[:8], '%Y%m%d').date()
+        return datetime.strptime(s[:8], "%Y%m%d").date()
     except (ValueError, TypeError):
-        raise ValueError(f'Unable to parse date value: {s}')
+        raise ValueError(f"Unable to parse date value: {s}")
 
 
 def _parse_tm(s: str):
     """Parse a DICOM TM string (HHMMSS[.ffffff], truncated forms allowed) to a
-    Python time; raises ValueError on failure."""
-    raw = s.split('.', 1)[0]
-    fmt = {6: '%H%M%S', 4: '%H%M', 2: '%H'}.get(len(raw))
+    Python time; raises ValueError on failure.
+    """
+    raw = s.split(".", 1)[0]
+    fmt = {6: "%H%M%S", 4: "%H%M", 2: "%H"}.get(len(raw))
     if fmt is None:
-        raise ValueError(f'Unable to parse time value: {s}')
+        raise ValueError(f"Unable to parse time value: {s}")
     try:
         return datetime.strptime(raw, fmt).time()
     except (ValueError, TypeError):
-        raise ValueError(f'Unable to parse time value: {s}')
+        raise ValueError(f"Unable to parse time value: {s}")
 
 
 def _parse_dt(s: str):
     """Parse a DICOM DT string (YYYYMMDD[HHMMSS], truncated forms allowed) to a
-    Python datetime; raises ValueError on failure."""
-    raw = s.split('.', 1)[0]
-    for fmt in ('%Y%m%d', '%Y%m%d%H', '%Y%m%d%H%M', '%Y%m%d%H%M%S'):
+    Python datetime; raises ValueError on failure.
+    """
+    raw = s.split(".", 1)[0]
+    for fmt in ("%Y%m%d", "%Y%m%d%H", "%Y%m%d%H%M", "%Y%m%d%H%M%S"):
         try:
             return datetime.strptime(raw, fmt)
         except (ValueError, TypeError):
             continue
-    raise ValueError(f'Unable to parse datetime value: {s}')
+    raise ValueError(f"Unable to parse datetime value: {s}")
 
 
 def _parse_temporal(vr: str, s: str):
     """Parse a DICOM DA/TM/DT string into its native type (date/time/datetime).
     Dispatches on VR so range and exact matching coerce correctly. Raises
-    ValueError on malformed input, or TypeError on an unsupported VR."""
-    if vr == 'DA':
+    ValueError on malformed input, or TypeError on an unsupported VR.
+    """
+    if vr == "DA":
         return _parse_da(s)
-    if vr == 'TM':
+    if vr == "TM":
         return _parse_tm(s)
-    if vr == 'DT':
+    if vr == "DT":
         return _parse_dt(s)
-    raise TypeError(f'Invalid VR for temporal value: {vr}')
+    raise TypeError(f"Invalid VR for temporal value: {vr}")
 
 
 def _wildcard_to_regex(value: str) -> str:
     """Convert a wildcard pattern to POSIX regex."""
-    parts = re.split(r'([*?])', value)
+    parts = re.split(r"([*?])", value)
     result = []
     for part in parts:
-        if part == '*':
-            result.append('.*')
-        elif part == '?':
-            result.append('.')
+        if part == "*":
+            result.append(".*")
+        elif part == "?":
+            result.append(".")
         else:
             result.append(re.escape(part))
     # wrap in ^$ to ensure a full match
-    result = ['^', *result, '$']
-    return ''.join(result)
+    result = ["^", *result, "$"]
+    return "".join(result)

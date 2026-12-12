@@ -1,5 +1,4 @@
-"""
-S3-compatible storage manager module.
+"""S3-compatible storage manager module.
 
 Supports any S3-compatible backend: AWS S3, MinIO, Ceph RGW, SeaweedFS, or
 Azure Blob Storage via S3Proxy gateway.
@@ -28,14 +27,13 @@ logger = logging.getLogger(__name__)
 # - path addressing: required for non-AWS endpoints (no virtual-hosted bucket DNS)
 # - checksum disabled: boto3 >= 1.36.0 auto-CRC breaks non-AWS S3 implementations
 _S3_CLIENT_CONFIG = Config(
-    s3={'addressing_style': 'path'},
-    request_checksum_calculation='when_required',
-    response_checksum_validation='when_required',
+    s3={"addressing_style": "path"},
+    request_checksum_calculation="when_required",
+    response_checksum_validation="when_required",
 )
 
 
 class S3Manager(ObjectStorageManager):
-
     #: the most keys S3 returns in one listing request
     PAGE_SIZE = 1000
     #: the most keys one DeleteObjects request takes
@@ -47,19 +45,17 @@ class S3Manager(ObjectStorageManager):
         self._client = None
 
     def __get_client(self):
-        """
-        Connect to S3-compatible storage and return the client object.
-        """
+        """Connect to S3-compatible storage and return the client object."""
         if self._client is not None:
             return self._client
         for i in range(5):
             try:
                 self._client = boto3.client(
-                    's3',
-                    endpoint_url=self.conn_params.get('endpoint_url'),
-                    aws_access_key_id=self.conn_params.get('access_key'),
-                    aws_secret_access_key=self.conn_params.get('secret_key'),
-                    region_name=self.conn_params.get('region_name', 'us-east-1'),
+                    "s3",
+                    endpoint_url=self.conn_params.get("endpoint_url"),
+                    aws_access_key_id=self.conn_params.get("access_key"),
+                    aws_secret_access_key=self.conn_params.get("secret_key"),
+                    region_name=self.conn_params.get("region_name", "us-east-1"),
                     config=_S3_CLIENT_CONFIG,
                 )
             except ClientError as e:
@@ -71,62 +67,63 @@ class S3Manager(ObjectStorageManager):
                 return self._client
 
     def create_container(self) -> None:
-        """
-        Create the S3 bucket if it does not already exist.
-        """
+        """Create the S3 bucket if it does not already exist."""
         client = self.__get_client()
         try:
             client.head_bucket(Bucket=self.bucket_name)
         except ClientError as e:
-            error_code = int(e.response['Error']['Code'])
+            error_code = int(e.response["Error"]["Code"])
             if error_code == 404:
-                create_kwargs = {'Bucket': self.bucket_name}
-                region = self.conn_params.get('region_name')
-                if region and region != 'us-east-1':
-                    create_kwargs['CreateBucketConfiguration'] = {
-                        'LocationConstraint': region
+                create_kwargs = {"Bucket": self.bucket_name}
+                region = self.conn_params.get("region_name")
+                if region and region != "us-east-1":
+                    create_kwargs["CreateBucketConfiguration"] = {
+                        "LocationConstraint": region
                     }
                 client.create_bucket(**create_kwargs)
             else:
                 logger.error(str(e))
                 raise
 
-    def _objects(self, prefix: str, limit: Optional[int] = None) -> Iterator[StorageObject]:
+    def _objects(
+        self, prefix: str, limit: Optional[int] = None
+    ) -> Iterator[StorageObject]:
         for page in self._pages(prefix, limit):
             for obj in page:
-                yield StorageObject(obj['Key'], obj['Size'])
+                yield StorageObject(obj["Key"], obj["Size"])
 
     def _pages(self, prefix: str, limit: Optional[int] = None) -> Iterator[List[dict]]:
-        """
-        The objects whose keys start with ``prefix`` (``Key``, ``Size``...), a page of a
+        """The objects whose keys start with ``prefix`` (``Key``, ``Size``...), a page of a
         listing request at a time, ``limit`` objects in all at most when given. A request
         that fails is made again on its own, up to 5 tries in all, so nothing is listed
         twice.
         """
         client = self.__get_client()
-        request: dict = {'Bucket': self.bucket_name, 'Prefix': prefix}
+        request: dict = {"Bucket": self.bucket_name, "Prefix": prefix}
         left = limit
 
         while left is None or left > 0:
-            request['MaxKeys'] = self.PAGE_SIZE if left is None else min(left, self.PAGE_SIZE)
+            request["MaxKeys"] = (
+                self.PAGE_SIZE if left is None else min(left, self.PAGE_SIZE)
+            )
             resp = self._list(client, request)
-            page = resp.get('Contents', [])
+            page = resp.get("Contents", [])
             if left is not None:
                 left -= len(page)
             if page:
                 yield page
-            if not resp.get('IsTruncated'):
+            if not resp.get("IsTruncated"):
                 return
-            if not resp.get('NextContinuationToken'):
-                raise ValueError(f'The listing of {prefix} in bucket {self.bucket_name} '
-                                 f'is cut short without a continuation token')
-            request['ContinuationToken'] = resp['NextContinuationToken']
+            if not resp.get("NextContinuationToken"):
+                raise ValueError(
+                    f"The listing of {prefix} in bucket {self.bucket_name} "
+                    f"is cut short without a continuation token"
+                )
+            request["ContinuationToken"] = resp["NextContinuationToken"]
 
     @staticmethod
     def _list(client, request: dict) -> dict:
-        """
-        The response to one listing request, made again on a failure, up to 5 tries.
-        """
+        """The response to one listing request, made again on a failure, up to 5 tries."""
         attempt = 1
         while True:
             try:
@@ -139,15 +136,13 @@ class S3Manager(ObjectStorageManager):
                 time.sleep(0.4)
 
     def obj_exists(self, file_path: str) -> bool:
-        """
-        Return True if an object exists at the exact key.
-        """
+        """Return True if an object exists at the exact key."""
         client = self.__get_client()
         for i in range(5):
             try:
                 client.head_object(Bucket=self.bucket_name, Key=file_path)
             except ClientError as e:
-                if e.response['Error']['Code'] == '404':
+                if e.response["Error"]["Code"] == "404":
                     return False
                 logger.error(str(e))
                 if i == 4:
@@ -156,21 +151,20 @@ class S3Manager(ObjectStorageManager):
             else:
                 return True
 
-    def upload_obj(self, file_path: str, contents: AnyStr,
-                   content_type: Optional[str] = None) -> None:
-        """
-        Upload data to S3 at the given key.
-        """
+    def upload_obj(
+        self, file_path: str, contents: AnyStr, content_type: Optional[str] = None
+    ) -> None:
+        """Upload data to S3 at the given key."""
         if isinstance(contents, str):
-            contents = contents.encode('utf-8')
+            contents = contents.encode("utf-8")
         client = self.__get_client()
         put_kwargs = {
-            'Bucket': self.bucket_name,
-            'Key': file_path,
-            'Body': contents,
+            "Bucket": self.bucket_name,
+            "Key": file_path,
+            "Body": contents,
         }
         if content_type:
-            put_kwargs['ContentType'] = content_type
+            put_kwargs["ContentType"] = content_type
         for i in range(5):
             try:
                 client.put_object(**put_kwargs)
@@ -183,14 +177,12 @@ class S3Manager(ObjectStorageManager):
                 break
 
     def download_obj(self, file_path: str) -> bytes:
-        """
-        Download object data from S3.
-        """
+        """Download object data from S3."""
         client = self.__get_client()
         for i in range(5):
             try:
                 resp = client.get_object(Bucket=self.bucket_name, Key=file_path)
-                return resp['Body'].read()
+                return resp["Body"].read()
             except ClientError as e:
                 logger.error(str(e))
                 if i == 4:
@@ -198,12 +190,11 @@ class S3Manager(ObjectStorageManager):
                 time.sleep(0.4)
 
     def copy_obj(self, src: str, dst: str) -> None:
-        """
-        Copy an object within the same bucket. One that is not there raises at once
+        """Copy an object within the same bucket. One that is not there raises at once
         (``is_missing``): no request made again for it.
         """
         client = self.__get_client()
-        copy_source = {'Bucket': self.bucket_name, 'Key': src}
+        copy_source = {"Bucket": self.bucket_name, "Key": src}
         for i in range(5):
             try:
                 client.copy_object(
@@ -223,16 +214,14 @@ class S3Manager(ObjectStorageManager):
 
     @contextlib.contextmanager
     def _copier(self) -> Iterator[Callable[[str, str], None]]:
-        """
-        ``copy_obj``: a boto3 client may be shared by threads, but not made by several at
+        """``copy_obj``: a boto3 client may be shared by threads, but not made by several at
         once, so it is made here, in the calling thread, before any copy.
         """
         self.__get_client()
         yield self.copy_obj
 
     def delete_obj(self, file_path: str) -> None:
-        """
-        Delete an object from S3: one that is not there counts as deleted (S3 itself
+        """Delete an object from S3: one that is not there counts as deleted (S3 itself
         answers so; some S3-compatible services answer 404).
         """
         client = self.__get_client()
@@ -250,12 +239,12 @@ class S3Manager(ObjectStorageManager):
                 break
 
     def is_missing(self, error: Exception) -> bool:
-        return (isinstance(error, ClientError)
-                and error.response.get('Error', {}).get('Code') in ('404', 'NoSuchKey'))
+        return isinstance(error, ClientError) and error.response.get("Error", {}).get(
+            "Code"
+        ) in ("404", "NoSuchKey")
 
     def delete_path(self, path: str) -> None:
-        """
-        Delete the object at ``path`` and every object under the folder ``path``, 1,000
+        """Delete the object at ``path`` and every object under the folder ``path``, 1,000
         keys per DeleteObjects request (its limit), sent as the listing goes. A key that
         S3 reports it could not delete (the request itself succeeding) raises once the
         others are deleted.
@@ -264,12 +253,12 @@ class S3Manager(ObjectStorageManager):
         failed = []
 
         for objs in batched(self._tree(path), self.DELETE_BATCH):
-            delete_keys = [{'Key': obj.path} for obj in objs]
+            delete_keys = [{"Key": obj.path} for obj in objs]
             for i in range(5):
                 try:
                     resp = client.delete_objects(
                         Bucket=self.bucket_name,
-                        Delete={'Objects': delete_keys, 'Quiet': True},
+                        Delete={"Objects": delete_keys, "Quiet": True},
                     )
                 except ClientError as e:
                     logger.error(str(e))
@@ -277,9 +266,12 @@ class S3Manager(ObjectStorageManager):
                         raise
                     time.sleep(0.4)
                 else:
-                    failed += [e for e in resp.get('Errors', [])
-                               if e.get('Code') != 'NoSuchKey']
+                    failed += [
+                        e
+                        for e in resp.get("Errors", [])
+                        if e.get("Code") != "NoSuchKey"
+                    ]
                     break
         if failed:
-            keys = ', '.join(f"{e.get('Key')} ({e.get('Code')})" for e in failed[:5])
-            raise OSError(f'S3 did not delete {len(failed)} objects of {path}: {keys}')
+            keys = ", ".join(f"{e.get('Key')} ({e.get('Code')})" for e in failed[:5])
+            raise OSError(f"S3 did not delete {len(failed)} objects of {path}: {keys}")

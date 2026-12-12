@@ -1,5 +1,4 @@
-"""
-Enable pg_trgm extension and add GIN trigram indexes for QIDO-RS wildcard search.
+"""Enable pg_trgm extension and add GIN trigram indexes for QIDO-RS wildcard search.
 
 pg_trgm is a standard PostgreSQL contrib module (available in all Postgres
 installations). Enabling it allows GIN indexes to accelerate arbitrary substring
@@ -9,19 +8,19 @@ This migration depends only on dicomweb.0001_initial and is independent of B-1
 (PACSStudy). Once B-1 merges, this migration will be renumbered to 0003 and its
 dependency updated to reference the PACSStudy migration.
 """
+
 from django.db import migrations
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('dicomweb', '0001_initial'),
+        ("dicomweb", "0001_initial"),
     ]
 
     operations = [
         migrations.RunSQL(
-            sql='CREATE EXTENSION IF NOT EXISTS pg_trgm;',
-            reverse_sql='DROP EXTENSION IF EXISTS pg_trgm;',
+            sql="CREATE EXTENSION IF NOT EXISTS pg_trgm;",
+            reverse_sql="DROP EXTENSION IF EXISTS pg_trgm;",
         ),
         migrations.RunSQL(
             sql="""

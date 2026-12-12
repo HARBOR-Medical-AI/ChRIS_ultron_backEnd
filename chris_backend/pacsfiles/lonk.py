@@ -1,8 +1,8 @@
-"""
-Implementation of the "Light Oxidicom NotifiKations Encoding"
+"""Implementation of the "Light Oxidicom NotifiKations Encoding"
 
 See https://chrisproject.org/docs/oxidicom/lonk
 """
+
 import asyncio
 import enum
 import logging
@@ -25,42 +25,37 @@ logger = logging.getLogger(__name__)
 
 
 class SubscriptionRequest(TypedDict):
-    """
-    A request to subscribe to LONK notifications about a DICOM series.
-    """
+    """A request to subscribe to LONK notifications about a DICOM series."""
 
     pacs_name: str
     SeriesInstanceUID: str
-    action: Literal['subscribe']
+    action: Literal["subscribe"]
 
 
 class UnsubscriptionRequest(TypedDict):
-    """
-    A request to unsubscribe from *all* series notifications.
-    """
+    """A request to unsubscribe from *all* series notifications."""
 
-    action: Literal['unsubscribe']
+    action: Literal["unsubscribe"]
 
 
 def validate_subscription(data: Any) -> TypeGuard[SubscriptionRequest]:
     if not isinstance(data, dict):
         return False
     return (
-        data.get('action', None) == 'subscribe'
-        and isinstance(data.get('SeriesInstanceUID', None), str)
-        and isinstance(data.get('pacs_name', None), str)
+        data.get("action", None) == "subscribe"
+        and isinstance(data.get("SeriesInstanceUID", None), str)
+        and isinstance(data.get("pacs_name", None), str)
     )
 
 
 def validate_unsubscription(data: Any) -> TypeGuard[UnsubscriptionRequest]:
     if not isinstance(data, dict):
         return False
-    return data.get('action', None) == 'unsubscribe'
+    return data.get("action", None) == "unsubscribe"
 
 
 class LonkProgress(TypedDict):
-    """
-    LONK "done" message.
+    """LONK "done" message.
 
     https://chrisproject.org/docs/oxidicom/lonk#lonk-message-encoding
     """
@@ -69,8 +64,7 @@ class LonkProgress(TypedDict):
 
 
 class LonkError(TypedDict):
-    """
-    LONK "error" message.
+    """LONK "error" message.
 
     https://chrisproject.org/docs/oxidicom/lonk#lonk-message-encoding
     """
@@ -79,8 +73,7 @@ class LonkError(TypedDict):
 
 
 class LonkDone(TypedDict):
-    """
-    LONK "done" message.
+    """LONK "done" message.
 
     https://chrisproject.org/docs/oxidicom/lonk#lonk-message-encoding
     """
@@ -89,8 +82,7 @@ class LonkDone(TypedDict):
 
 
 class LonkWsSubscription(TypedDict):
-    """
-    LONK-WS "subscribed" message.
+    """LONK-WS "subscribed" message.
 
     https://chrisproject.org/docs/oxidicom/lonk-ws#lonk-ws-subscription
     """
@@ -107,8 +99,7 @@ https://chrisproject.org/docs/oxidicom/lonk-ws#messages
 
 
 class Lonk(TypedDict):
-    """
-    Serialized LONK message about a DICOM series.
+    """Serialized LONK message about a DICOM series.
 
     https://chrisproject.org/docs/oxidicom#lonk-message-encoding
     """
@@ -119,8 +110,7 @@ class Lonk(TypedDict):
 
 
 class LonkClient:
-    """
-    "Light Oxidicom NotifiKations Encoding" client:
+    """ "Light Oxidicom NotifiKations Encoding" client:
     A client for the messages sent by *oxidicom* over NATS.
 
     https://chrisproject.org/docs/oxidicom/lonk
@@ -141,9 +131,7 @@ class LonkClient:
         cb: Callable[[Lonk], Awaitable[None]],
     ):
         subject = subject_of(pacs_name, series_instance_uid)
-        if (
-            subscription := self._subscriptions.get(subject, None)
-        ) is not None:
+        if (subscription := self._subscriptions.get(subject, None)) is not None:
             return subscription  # already subscribed
         cb = _curry_message2json(pacs_name, series_instance_uid, cb)
         subscription = await self._nc.subscribe(subject, cb=cb)
@@ -151,9 +139,7 @@ class LonkClient:
         return subscription
 
     async def unsubscribe_all(self):
-        await asyncio.gather(
-            *(s.unsubscribe() for s in self._subscriptions.values())
-        )
+        await asyncio.gather(*(s.unsubscribe() for s in self._subscriptions.values()))
         self._subscriptions = {}
 
     async def close(self):
@@ -162,27 +148,24 @@ class LonkClient:
 
 
 def subject_of(pacs_name: str, series_instance_uid: str) -> str:
-    """
-    Get the NATS subject for a series.
+    """Get the NATS subject for a series.
 
     Equivalent to https://github.com/HARBOR-Medical-AI/oxidicom/blob/33838f22a5431a349b3b83a313035b8e22d16bb1/src/lonk.rs#L36-L48
     """
-    return f'oxidicom.{_sanitize_topic_part(pacs_name)}.{_sanitize_topic_part(series_instance_uid)}'
+    return f"oxidicom.{_sanitize_topic_part(pacs_name)}.{_sanitize_topic_part(series_instance_uid)}"
 
 
 def _sanitize_topic_part(s: str) -> str:
     return (
-        s.replace('\0', '')
-        .replace(' ', '_')
-        .replace('.', '_')
-        .replace('*', '_')
-        .replace('>', '_')
+        s.replace("\0", "")
+        .replace(" ", "_")
+        .replace(".", "_")
+        .replace("*", "_")
+        .replace(">", "_")
     )
 
 
-def _message2json(
-    pacs_name: str, series_instance_uid: str, message: Msg
-) -> Lonk:
+def _message2json(pacs_name: str, series_instance_uid: str, message: Msg) -> Lonk:
     return Lonk(
         pacs_name=pacs_name,
         SeriesInstanceUID=series_instance_uid,
@@ -204,9 +187,7 @@ def _curry_message2json(
 
 @enum.unique
 class LonkMagicByte(enum.IntEnum):
-    """
-    LONK message first magic byte.
-    """
+    """LONK message first magic byte."""
 
     DONE = 0x00
     PROGRESS = 0x01
@@ -214,24 +195,22 @@ class LonkMagicByte(enum.IntEnum):
 
 
 def _serialize_to_lonkws(payload: bytes) -> LonkMessageData:
-    """
-    Translate LONK binary encoding to LONK-WS JSON.
-    """
+    """Translate LONK binary encoding to LONK-WS JSON."""
     if len(payload) == 0:
-        raise ValueError('Empty message')
+        raise ValueError("Empty message")
     data = payload[1:]
 
     match payload[0]:
         case LonkMagicByte.DONE.value:
             return LonkDone(done=True)
         case LonkMagicByte.PROGRESS.value:
-            ndicom = int.from_bytes(data, 'little', signed=False)
+            ndicom = int.from_bytes(data, "little", signed=False)
             return LonkProgress(ndicom=ndicom)
         case LonkMagicByte.ERROR.value:
-            msg = data.decode(encoding='utf-8')
-            logger.error(f'Error from oxidicom: {msg}')
-            error = 'oxidicom reported an error, check logs for details.'
+            msg = data.decode(encoding="utf-8")
+            logger.error(f"Error from oxidicom: {msg}")
+            error = "oxidicom reported an error, check logs for details."
             return LonkError(error=error)
         case _:
-            hexstr = ' '.join(hex(b) for b in payload)
-            raise ValueError(f'Unrecognized message: {hexstr}')
+            hexstr = " ".join(hex(b) for b in payload)
+            raise ValueError(f"Unrecognized message: {hexstr}")

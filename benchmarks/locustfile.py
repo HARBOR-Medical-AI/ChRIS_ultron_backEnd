@@ -1,5 +1,4 @@
-"""
-Locust control-plane load test for CUBE — the Layer-1 (control plane / RED) from
+"""Locust control-plane load test for CUBE — the Layer-1 (control plane / RED) from
 STRATEGY §4 built on the ``chris_api`` Collection+JSON seam.
 
 The data-plane harness (``run_bench``) measures orchestration (makespan, DAG execution).
@@ -60,8 +59,7 @@ _step: dict = {}
 
 
 class CubeUser(HttpUser):
-    """
-    One simulated API client: authenticates once via a DRF token, then exercises the
+    """One simulated API client: authenticates once via a DRF token, then exercises the
     control-plane endpoints. Reads dominate (the cleanest saturation signal); a low-weight
     create exercises the write path too.
     """
@@ -70,14 +68,17 @@ class CubeUser(HttpUser):
     wait_time = between(0.1, 0.5)
 
     def on_start(self) -> None:
-        with self.client.post("auth-token/",
-                              json={"username": USERNAME, "password": PASSWORD},
-                              name="auth-token", catch_response=True) as r:
+        with self.client.post(
+            "auth-token/",
+            json={"username": USERNAME, "password": PASSWORD},
+            name="auth-token",
+            catch_response=True,
+        ) as r:
             if r.status_code // 100 != 2:
                 r.failure(f"auth HTTP {r.status_code}")
                 self.fs_id = None
                 return
-            
+
             token = r.json().get("token")
             if not token:
                 r.failure("no token in auth response")
@@ -90,14 +91,18 @@ class CubeUser(HttpUser):
         self.fs_id = self._resolve_fs_id()
 
     def _resolve_fs_id(self):
-        with self.client.get("plugins/search/", params={"name_exact": FS_PLUGIN},
-                             name="search-plugins", catch_response=True) as r:
+        with self.client.get(
+            "plugins/search/",
+            params={"name_exact": FS_PLUGIN},
+            name="search-plugins",
+            catch_response=True,
+        ) as r:
             self._check(r)
 
             try:
                 items = _items(r.json())
                 return int(items[0]["id"]) if items else None
-            except Exception:                      # noqa: BLE001 - best effort
+            except Exception:  # noqa: BLE001 - best effort
                 return None
 
     # -- read tasks (control-plane RED) ----------------------------------------------
@@ -124,12 +129,16 @@ class CubeUser(HttpUser):
     def create_instance(self) -> None:
         if not WRITE_ENABLED or not getattr(self, "fs_id", None):
             return
-        
+
         body = json.dumps(_template(FS_PARAMS))
 
-        with self.client.post(f"plugins/{self.fs_id}/instances/", data=body,
-                              headers={"Content-Type": CJ}, name="create-instance",
-                              catch_response=True) as r:
+        with self.client.post(
+            f"plugins/{self.fs_id}/instances/",
+            data=body,
+            headers={"Content-Type": CJ},
+            name="create-instance",
+            catch_response=True,
+        ) as r:
             self._check(r)
 
     # -- helpers ----------------------------------------------------------------------
@@ -148,21 +157,19 @@ class CubeUser(HttpUser):
 
 # -- step health: was the API healthy before the step, and did it recover after it? ------
 
+
 def _checks_step_health(environment) -> bool:
-    """
-    Only one process checks: the local or master runner, not each ``--processes`` worker.
-    """
+    """Only one process checks: the local or master runner, not each ``--processes`` worker."""
     return RECOVERY_S > 0 and not isinstance(environment.runner, WorkerRunner)
 
 
 def _postgres_settings(docker) -> dict:
-    """
-    The Postgres server's effective settings; ``{}`` when they cannot be read, which
+    """The Postgres server's effective settings; ``{}`` when they cannot be read, which
     must not decide whether the step recovered.
     """
     try:
         return postgres_settings(docker) if docker is not None else {}
-    except Exception:                              # noqa: BLE001 - instrumentation only
+    except Exception:  # noqa: BLE001 - instrumentation only
         logging.exception("could not read the Postgres settings")
         return {}
 
@@ -192,13 +199,22 @@ def _record_recovery(environment, **_kwargs) -> None:
     docker = None
 
     try:
-        docker = DockerClient(project=os.environ.get("COMPOSE_PROJECT_NAME") or None,
-                              exclude_services=("benchmark",))
-        result.update(api_recovery(
-            _api_url(environment), docker, window_s=RECOVERY_S,
-            stats_interval_s=float(os.environ.get("CUBE_DB_POOL_STATS_INTERVAL") or 0),
-            workers=int(os.environ.get("CUBE_UVICORN_WORKERS") or 0) or None))
-    except Exception as exc:                       # noqa: BLE001 - must still be recorded
+        docker = DockerClient(
+            project=os.environ.get("COMPOSE_PROJECT_NAME") or None,
+            exclude_services=("benchmark",),
+        )
+        result.update(
+            api_recovery(
+                _api_url(environment),
+                docker,
+                window_s=RECOVERY_S,
+                stats_interval_s=float(
+                    os.environ.get("CUBE_DB_POOL_STATS_INTERVAL") or 0
+                ),
+                workers=int(os.environ.get("CUBE_UVICORN_WORKERS") or 0) or None,
+            )
+        )
+    except Exception as exc:  # noqa: BLE001 - must still be recorded
         logging.exception("could not check whether the API recovered")
         result.update({"recovered": False, "seconds": None, "error": repr(exc)})
 
@@ -210,8 +226,12 @@ def _record_recovery(environment, **_kwargs) -> None:
         with open(f"{prefix}_recovery.json", "w") as fh:
             json.dump(result, fh, indent=2)
 
-    logging.info("API healthy before the step: %s; recovered after it: %s (%s s)",
-                 result["healthy_at_start"], result["recovered"], result["seconds"])
+    logging.info(
+        "API healthy before the step: %s; recovered after it: %s (%s s)",
+        result["healthy_at_start"],
+        result["recovered"],
+        result["seconds"],
+    )
 
     if not (result["healthy_at_start"] and result["recovered"]):
         environment.process_exit_code = UNHEALTHY_EXIT_CODE

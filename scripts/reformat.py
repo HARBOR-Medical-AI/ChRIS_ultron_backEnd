@@ -1,5 +1,4 @@
-"""
-Format with Ruff the lines of Python this branch changed and the statements they are in.
+"""Format with Ruff the lines of Python this branch changed and the statements they are in.
 
 Ruff's whole-file format would rewrite most of CUBE's Python files. Therefore this formats
 only what the branch touches: the lines changed since the merge-base with origin/master
@@ -41,8 +40,7 @@ MAX_PASSES = 4
 
 
 def changed_lines(diff):
-    """
-    The ranges of lines, 1-based and inclusive, that a ``git diff -U0`` adds or changes
+    """The ranges of lines, 1-based and inclusive, that a ``git diff -U0`` adds or changes
     in the new file. A hunk that only deletes changes no line of it.
     """
     ranges = []
@@ -59,9 +57,7 @@ def changed_lines(diff):
 
 
 def merged(ranges):
-    """
-    The ranges in order, those that overlap or touch made one.
-    """
+    """The ranges in order, those that overlap or touch made one."""
     out = []
 
     for start, end in sorted(ranges):
@@ -73,9 +69,7 @@ def merged(ranges):
 
 
 def first_difference(old, new):
-    """
-    The first line, 1-based, at which two texts differ.
-    """
+    """The first line, 1-based, at which two texts differ."""
     old_lines, new_lines = old.split(b"\n"), new.split(b"\n")
 
     for number, (a, b) in enumerate(zip(old_lines, new_lines), 1):
@@ -85,8 +79,7 @@ def first_difference(old, new):
 
 
 def format_ranges(text, ranges, format_range):
-    """
-    Apply ``format_range(text, start, end)`` to each range of lines, the last first, so
+    """Apply ``format_range(text, start, end)`` to each range of lines, the last first, so
     that a range's numbers stay valid while the ones below it change their line counts.
     Ruff can widen a range upwards to the start of a statement: a range above that
     reaches into the lines a call rewrote then ends where they begin, and one that lies
@@ -106,8 +99,7 @@ def format_ranges(text, ranges, format_range):
 
 
 def ruff(path, text, start=None, end=None):
-    """
-    ``text``, the content of ``path``, formatted by Ruff: the lines ``start`` to ``end``
+    """``text``, the content of ``path``, formatted by Ruff: the lines ``start`` to ``end``
     (and the whole statements they touch) or else all of it.
     """
     cmd = ["ruff", "format", "--isolated", "--no-cache", "--stdin-filename", path]
@@ -123,30 +115,34 @@ def ruff(path, text, start=None, end=None):
 
 
 def base_content(base, path):
-    """
-    The content of ``path`` at the commit ``base``, empty when it has no such file.
-    """
+    """The content of ``path`` at the commit ``base``, empty when it has no such file."""
     if not git("ls-tree", "--name-only", base, "--", path).strip():
         return b""
     return git("show", f"{base}:{path}", text=False)
 
 
 def changed_ranges(old, new):
-    """
-    The ranges of lines of ``new`` that ``git diff -U0`` shows changed from ``old``.
-    """
+    """The ranges of lines of ``new`` that ``git diff -U0`` shows changed from ``old``."""
     with tempfile.TemporaryDirectory() as directory:
         a, b = Path(directory, "a"), Path(directory, "b")
         a.write_bytes(old)
         b.write_bytes(new)
-        diff = git("diff", "--no-index", "-U0", "--no-color", "--no-ext-diff", str(a),
-                   str(b), ok=(0, 1), text=False)
+        diff = git(
+            "diff",
+            "--no-index",
+            "-U0",
+            "--no-color",
+            "--no-ext-diff",
+            str(a),
+            str(b),
+            ok=(0, 1),
+            text=False,
+        )
     return changed_lines(diff)
 
 
 def formatted(base, path, untracked):
-    """
-    The content of ``path`` and what it is with the lines the branch changed formatted,
+    """The content of ``path`` and what it is with the lines the branch changed formatted,
     pass after pass until one changes nothing; raises when MAX_PASSES all changed it.
     """
     text = Path(path).read_bytes()
@@ -164,22 +160,29 @@ def formatted(base, path, untracked):
         if result == new:
             return text, new
         new = result
-    raise ToolError(f"{path}: Ruff's format of the changed lines did not settle in "
-                    f"{MAX_PASSES} passes; format those lines by hand")
+    raise ToolError(
+        f"{path}: Ruff's format of the changed lines did not settle in "
+        f"{MAX_PASSES} passes; format those lines by hand"
+    )
 
 
 def unified(path, old, new):
-    return "".join(difflib.unified_diff(
-        old.decode(errors="replace").splitlines(keepends=True),
-        new.decode(errors="replace").splitlines(keepends=True),
-        fromfile=f"a/{path}", tofile=f"b/{path}"))
+    return "".join(
+        difflib.unified_diff(
+            old.decode(errors="replace").splitlines(keepends=True),
+            new.decode(errors="replace").splitlines(keepends=True),
+            fromfile=f"a/{path}",
+            tofile=f"b/{path}",
+        )
+    )
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0].strip())
     parser.add_argument("command", choices=("format", "check"))
-    parser.add_argument("--base",
-                        help="branch to compare with (origin/master, else master)")
+    parser.add_argument(
+        "--base", help="branch to compare with (origin/master, else master)"
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -204,16 +207,23 @@ def main(argv=None):
             for path, old, new in changes:
                 print(unified(path, old, new), end="")
 
-            print(f"{len(changes)} of {len(python)} changed Python files would be "
-                  f"reformatted" if changes else "Nothing to format")
+            print(
+                f"{len(changes)} of {len(python)} changed Python files would be "
+                f"reformatted"
+                if changes
+                else "Nothing to format"
+            )
             return 1 if changes else 0
 
         for path, _, new in changes:
             Path(path).write_bytes(new)
             print(f"Reformatted {path}")
 
-        print(f"Reformatted {len(changes)} of {len(python)} changed Python files"
-              if changes else "Nothing to format")
+        print(
+            f"Reformatted {len(changes)} of {len(python)} changed Python files"
+            if changes
+            else "Nothing to format"
+        )
         return 0
     except (ToolError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)

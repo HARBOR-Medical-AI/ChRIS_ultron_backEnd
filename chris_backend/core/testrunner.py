@@ -1,5 +1,4 @@
-"""
-Custom Django test runner.
+"""Custom Django test runner.
 
 It keeps a test run apart from a dev stack running beside it, which shares the stack's
 broker and cache: every Celery task a test publishes goes to the default 'celery' queue,
@@ -29,30 +28,35 @@ from core.celery import app as celery_app
 
 
 #: the only queue tests publish to
-TEST_QUEUE = 'celery'
+TEST_QUEUE = "celery"
 
 
 def run_cache_settings(caches, run_id):
-    """
-    ``caches`` (a ``CACHES`` setting) with a key prefix of a test run's own: the
+    """``caches`` (a ``CACHES`` setting) with a key prefix of a test run's own: the
     configured one (``cube``) followed by ``-test-`` and ``run_id``.
     """
-    return {alias: {**conf, 'KEY_PREFIX': f"{conf.get('KEY_PREFIX') or 'cube'}-test-{run_id}"}
-            for alias, conf in caches.items()}
+    return {
+        alias: {
+            **conf,
+            "KEY_PREFIX": f"{conf.get('KEY_PREFIX') or 'cube'}-test-{run_id}",
+        }
+        for alias, conf in caches.items()
+    }
 
 
 class TerminateConnectionsTestRunner(DiscoverRunner):
-
     def setup_test_environment(self, **kwargs):
         if self.parallel > 1:
             raise ImproperlyConfigured(
                 "CUBE's tests cannot run in parallel: the Celery workers they start would "
                 f"share the {TEST_QUEUE!r} queue, and the stray publishes of a forked "
-                "process would not fail the run")
+                "process would not fail the run"
+            )
 
         super().setup_test_environment(**kwargs)
         self._cache_settings = override_settings(
-            CACHES=run_cache_settings(settings.CACHES, secrets.token_hex(4)))
+            CACHES=run_cache_settings(settings.CACHES, secrets.token_hex(4))
+        )
         self._cache_settings.enable()
 
         self._routes = celery_app.conf.task_routes
@@ -75,15 +79,18 @@ class TerminateConnectionsTestRunner(DiscoverRunner):
 
     def _check_queue(self, sender=None, routing_key=None, **kwargs):
         if routing_key != TEST_QUEUE:
-            self.stray_publishes.append(f'{sender} to {routing_key!r}')
+            self.stray_publishes.append(f"{sender} to {routing_key!r}")
 
     def suite_result(self, suite, result, **kwargs):
         failures = super().suite_result(suite, result, **kwargs)
 
         if self.stray_publishes:
-            print(f'\nFAILED (stray publishes={len(self.stray_publishes)}): tasks published '
-                  f'to a queue other than {TEST_QUEUE!r}, which a running stack consumes: '
-                  f'{", ".join(sorted(set(self.stray_publishes)))}', file=sys.stderr)
+            print(
+                f"\nFAILED (stray publishes={len(self.stray_publishes)}): tasks published "
+                f"to a queue other than {TEST_QUEUE!r}, which a running stack consumes: "
+                f"{', '.join(sorted(set(self.stray_publishes)))}",
+                file=sys.stderr,
+            )
         return failures + len(self.stray_publishes)
 
     def teardown_databases(self, old_config, **kwargs):
@@ -93,7 +100,7 @@ class TerminateConnectionsTestRunner(DiscoverRunner):
         # was created but the connection still names the development database whose
         # sessions belong to the running stack.
         if old_config:
-            test_db_name = connection.settings_dict['NAME']
+            test_db_name = connection.settings_dict["NAME"]
             with connection.cursor() as cursor:
                 cursor.execute(
                     "SELECT pg_terminate_backend(pid) "

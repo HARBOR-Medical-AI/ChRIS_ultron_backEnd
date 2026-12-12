@@ -1,6 +1,4 @@
-"""
-Tests for the locustfile's step-health hooks: the recovery record and the exit code.
-"""
+"""Tests for the locustfile's step-health hooks: the recovery record and the exit code."""
 
 import json
 import os
@@ -24,9 +22,7 @@ class FakeRunner:
 
 
 class FakeWorkerRunner(WorkerRunner):
-    """
-    A runner of a ``--processes`` worker that connects to nothing and owns no greenlets.
-    """
+    """A runner of a ``--processes`` worker that connects to nothing and owns no greenlets."""
 
     def __init__(self):
         self.greenlet = None
@@ -34,16 +30,23 @@ class FakeWorkerRunner(WorkerRunner):
 
 def step_environment(tmp_path, host=None, runner=None):
     return SimpleNamespace(
-        host=host, runner=runner or FakeRunner(), process_exit_code=None,
-        parsed_options=SimpleNamespace(csv_prefix=str(tmp_path / "read_u10")))
+        host=host,
+        runner=runner or FakeRunner(),
+        process_exit_code=None,
+        parsed_options=SimpleNamespace(csv_prefix=str(tmp_path / "read_u10")),
+    )
 
 
 def recovery(recovered=True, seen=None):
     def api_recovery(base_url, docker, **kwargs):
         if seen is not None:
             seen.append(base_url)
-        return {"recovered": recovered, "seconds": 0.0 if recovered else None,
-                "rounds": []}
+        return {
+            "recovered": recovered,
+            "seconds": 0.0 if recovered else None,
+            "rounds": [],
+        }
+
     return api_recovery
 
 
@@ -59,7 +62,9 @@ def healthy_start_without_docker(monkeypatch):
     monkeypatch.setitem(locustfile._step, "healthy_at_start", True)
 
 
-def test_a_recovered_step_is_recorded_and_keeps_locusts_exit_code(tmp_path, monkeypatch):
+def test_a_recovered_step_is_recorded_and_keeps_locusts_exit_code(
+    tmp_path, monkeypatch
+):
     monkeypatch.setattr(locustfile, "api_recovery", recovery())
     env = step_environment(tmp_path)
 
@@ -76,8 +81,11 @@ def test_a_recovered_step_is_recorded_and_keeps_locusts_exit_code(tmp_path, monk
 
 def test_a_step_records_the_postgres_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(locustfile, "api_recovery", recovery())
-    monkeypatch.setattr(locustfile, "postgres_settings",
-                        lambda docker: {"settings": {"work_mem": "32MB"}})
+    monkeypatch.setattr(
+        locustfile,
+        "postgres_settings",
+        lambda docker: {"settings": {"work_mem": "32MB"}},
+    )
 
     locustfile._record_recovery(step_environment(tmp_path))
 
@@ -137,8 +145,9 @@ def test_a_check_that_fails_is_recorded_as_not_recovered(tmp_path, monkeypatch):
 
 def test_both_probes_use_the_host_locust_was_given(tmp_path, monkeypatch):
     seen = []
-    monkeypatch.setattr(locustfile, "probe_api",
-                        lambda base_url: seen.append(base_url) or [200])
+    monkeypatch.setattr(
+        locustfile, "probe_api", lambda base_url: seen.append(base_url) or [200]
+    )
     monkeypatch.setattr(locustfile, "api_recovery", recovery(seen=seen))
     env = step_environment(tmp_path, host="http://other:8000/api/v1/")
 

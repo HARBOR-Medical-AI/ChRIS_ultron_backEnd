@@ -1,5 +1,4 @@
-"""
-A module for interfacing with file storage backends.
+"""A module for interfacing with file storage backends.
 
 File storage backends are "services" which store arbitrary data identified by path-like
 strings. Examples include OpenStack Swift object storage, AWS S3, Azure Blob Storage
@@ -12,6 +11,7 @@ ChRIS files are immutable, so file storage services can be optimized for WORM
 Note to developers: historically, *ChRIS* was tightly-coupled to OpenStack Swift, hence
 variable and function names use Swift terminology.
 """
+
 from typing import Dict
 
 from .storagemanager import (

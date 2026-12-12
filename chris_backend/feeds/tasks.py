@@ -1,4 +1,3 @@
-
 import logging
 
 from celery import shared_task
@@ -14,14 +13,13 @@ def delete_feed(self, feed_id):
         feed = Feed.objects.get(id=feed_id)
 
         if not feed.is_pending_deletion():
-            return # idempotent safety
+            return  # idempotent safety
 
         feed.delete()
     except Feed.DoesNotExist:
         pass
     except Exception as e:
         Feed.objects.filter(id=feed_id).update(  # atomic update
-            deletion_status=Feed.DeletionStatus.FAILED,
-            deletion_error=str(e)
+            deletion_status=Feed.DeletionStatus.FAILED, deletion_error=str(e)
         )
         raise

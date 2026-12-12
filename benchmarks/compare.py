@@ -1,5 +1,4 @@
-"""
-Compare benchmark runs over time (pure logic + rendering + CLI).
+"""Compare benchmark runs over time (pure logic + rendering + CLI).
 
 Answers two questions about a *baseline* and a *candidate* run:
 
@@ -37,33 +36,46 @@ BLOCKER, WARNING, INFO = "blocker", "warning", "info"
 
 REGRESSED, IMPROVED, UNCHANGED = "REGRESSED", "IMPROVED", "UNCHANGED"
 
-ONLY_ONE_RUN = "—"          # level present in only one run (explained by a bp shift)
+ONLY_ONE_RUN = "—"  # level present in only one run (explained by a bp shift)
 
 #: level-row metrics that get delta flags (others are diagnostic, not SLO-like)
 COMPARED_METRICS = ("makespan_median_s", "worst_p95_ms")
 
 #: whole-run Postgres and db-container counters (``summary.json`` ``db_counters.run``)
 #: shown side by side, unflagged: what they should be depends on the change under test
-RUN_COUNTERS = ("reset", "unreadable", "num_done", "num_timed", "num_requested",
-                "wal_bytes", "wal_fpi", "temp_bytes", "cgroup_write_bytes", "wal_init_bytes",
-                "cgroup_pswpout", "cgroup_oom_kill", "seconds")
+RUN_COUNTERS = (
+    "reset",
+    "unreadable",
+    "num_done",
+    "num_timed",
+    "num_requested",
+    "wal_bytes",
+    "wal_fpi",
+    "temp_bytes",
+    "cgroup_write_bytes",
+    "wal_init_bytes",
+    "cgroup_pswpout",
+    "cgroup_oom_kill",
+    "seconds",
+)
 
 _VERDICT_SEVERITY = {"PASS": 0, "DEGRADED": 1, "FAIL": 2}
 
 
 # --- data contracts ---------------------------------------------------------------------
 
+
 @dataclass(frozen=True)
 class FieldDiff:
     field: str
     baseline: object
     candidate: object
-    severity: str               # BLOCKER | WARNING | INFO
+    severity: str  # BLOCKER | WARNING | INFO
 
 
 @dataclass(frozen=True)
 class Comparability:
-    status: str                 # "comparable" | "caution" | "not_comparable"
+    status: str  # "comparable" | "caution" | "not_comparable"
     diffs: tuple[FieldDiff, ...]
 
 
@@ -85,22 +97,21 @@ class LevelDelta:
     baseline_verdict: Optional[str]
     candidate_verdict: Optional[str]
     metrics: tuple[MetricDelta, ...]
-    flag: str                   # worst across metrics and verdict flip
+    flag: str  # worst across metrics and verdict flip
 
 
 @dataclass(frozen=True)
 class AxisShift:
     topology: str
     axis: str
-    baseline_level: Optional[int]    # None = no breaking point (clean to cap)
+    baseline_level: Optional[int]  # None = no breaking point (clean to cap)
     candidate_level: Optional[int]
-    direction: str                   # "regressed" | "improved" | "unchanged"
+    direction: str  # "regressed" | "improved" | "unchanged"
 
 
 @dataclass(frozen=True)
 class DeltaPolicy:
-    """
-    REGRESSED/IMPROVED require BOTH thresholds: makespan resolution is the poll
+    """REGRESSED/IMPROVED require BOTH thresholds: makespan resolution is the poll
     cadence (~1-5 s) and API latency has a measured noise floor, so small absolute
     moves are noise regardless of how large they look in percent.
     """
@@ -112,7 +123,7 @@ class DeltaPolicy:
     def floor_for(self, metric: str) -> float:
         if metric.startswith("makespan"):
             return self.makespan_floor_s
-        
+
         if metric.endswith("_ms"):
             return self.latency_floor_ms
         return 0.0
@@ -160,38 +171,54 @@ RENAMED_SERVICES = {"dragonflydb": "chris-broker"}
 
 #: the level-row metrics the resource sampler produces: a trend of one across runs sampled
 #: differently says so
-SAMPLED_METRICS = ("peak_cpu_pct", "peak_job_cpu_pct", "peak_write_bytes", "peak_mem_bytes",
-                   "peak_mem_anon_bytes", "cpu_throttled_s", "peak_queue_depth")
+SAMPLED_METRICS = (
+    "peak_cpu_pct",
+    "peak_job_cpu_pct",
+    "peak_write_bytes",
+    "peak_mem_bytes",
+    "peak_mem_anon_bytes",
+    "cpu_throttled_s",
+    "peak_queue_depth",
+)
 
 _NOISE_FLOOR_RATIO = 3.0
 
 
 def _predates_rename(env: dict) -> bool:
-    """
-    Whether a run was recorded before the services were renamed: its images and limits
+    """Whether a run was recorded before the services were renamed: its images and limits
     name none of them by its current name. A later run that records an old name too ran
     beside containers left over from before, and shows them as they are.
     """
     current = set(RENAMED_SERVICES.values())
-    return not any(service in current
-                   for key in ("images", "limits") if isinstance(env.get(key), dict)
-                   for service in env[key])
+    return not any(
+        service in current
+        for key in ("images", "limits")
+        if isinstance(env.get(key), dict)
+        for service in env[key]
+    )
 
 
 def _current_names(env: dict) -> dict:
-    """
-    A run from before the rename with its services under their current names in the
+    """A run from before the rename with its services under their current names in the
     images and limits recorded per service; a later run as it is.
     """
     if not _predates_rename(env):
         return env
 
     def renamed(block):
-        return {RENAMED_SERVICES.get(service, service): value
-                for service, value in block.items()}
+        return {
+            RENAMED_SERVICES.get(service, service): value
+            for service, value in block.items()
+        }
 
-    return {**env, **{key: renamed(env[key]) for key in ("images", "limits")
-                      if isinstance(env.get(key), dict)}}
+    return {
+        **env,
+        **{
+            key: renamed(env[key])
+            for key in ("images", "limits")
+            if isinstance(env.get(key), dict)
+        },
+    }
 
 
 def _dig(env: dict, path: tuple) -> object:
@@ -211,16 +238,26 @@ def check_comparability(base_env: dict, cand_env: dict) -> Comparability:
     b = _dig(cand_env, ("matrix", "workload_sha256"))
 
     if a is None or b is None:
-        diffs.append(FieldDiff("matrix.workload_sha256",
-                               a or "unknown (predates fingerprint)",
-                               b or "unknown (predates fingerprint)", WARNING))
+        diffs.append(
+            FieldDiff(
+                "matrix.workload_sha256",
+                a or "unknown (predates fingerprint)",
+                b or "unknown (predates fingerprint)",
+                WARNING,
+            )
+        )
     elif a != b:
         diffs.append(FieldDiff("matrix.workload_sha256", a, b, BLOCKER))
 
-    diffs += _workload_plugin_diffs(base_env.get("workload_plugins") or {},
-                                    cand_env.get("workload_plugins") or {})
-    diffs += _block_diffs("workload_plugins_pin", base_env.get("workload_plugins_pin") or {},
-                          cand_env.get("workload_plugins_pin") or {}, INFO)
+    diffs += _workload_plugin_diffs(
+        base_env.get("workload_plugins") or {}, cand_env.get("workload_plugins") or {}
+    )
+    diffs += _block_diffs(
+        "workload_plugins_pin",
+        base_env.get("workload_plugins_pin") or {},
+        cand_env.get("workload_plugins_pin") or {},
+        INFO,
+    )
 
     for label, path, severity in _SCALAR_FIELDS:
         a, b = _dig(base_env, path), _dig(cand_env, path)
@@ -228,17 +265,28 @@ def check_comparability(base_env: dict, cand_env: dict) -> Comparability:
             diffs.append(FieldDiff(label, a, b, severity))
 
     # STORAGE_ENV is already reported via the blocker-level storage_mode
-    diffs += _block_diffs("envelope", base_env.get("envelope") or {},
-                          cand_env.get("envelope") or {}, WARNING, skip=("STORAGE_ENV",))
+    diffs += _block_diffs(
+        "envelope",
+        base_env.get("envelope") or {},
+        cand_env.get("envelope") or {},
+        WARNING,
+        skip=("STORAGE_ENV",),
+    )
 
     diffs += _limits_diffs(base_env.get("limits") or {}, cand_env.get("limits") or {})
-    diffs += _commands_diffs(base_env.get("commands") or {}, cand_env.get("commands") or {})
-    diffs += _sampler_diffs(base_env.get("sampler") or {}, cand_env.get("sampler") or {})
-    diffs += _postgres_diffs(base_env.get("postgres") or {}, cand_env.get("postgres") or {})
+    diffs += _commands_diffs(
+        base_env.get("commands") or {}, cand_env.get("commands") or {}
+    )
+    diffs += _sampler_diffs(
+        base_env.get("sampler") or {}, cand_env.get("sampler") or {}
+    )
+    diffs += _postgres_diffs(
+        base_env.get("postgres") or {}, cand_env.get("postgres") or {}
+    )
 
     a = _dig(base_env, ("noise_floor", "health_p50_ms"))
     b = _dig(cand_env, ("noise_floor", "health_p50_ms"))
-    
+
     if a and b and max(a, b) / min(a, b) > _NOISE_FLOOR_RATIO:
         diffs.append(FieldDiff("noise_floor.health_p50_ms", a, b, WARNING))
 
@@ -248,37 +296,42 @@ def check_comparability(base_env: dict, cand_env: dict) -> Comparability:
         status = "caution"
     else:
         status = "comparable"
-        
+
     return Comparability(status, tuple(diffs))
 
 
-def _block_diffs(label: str, base: dict, cand: dict, severity: str,
-                 skip: tuple = ()) -> list[FieldDiff]:
-    """
-    One diff per key whose value differs between two flat blocks of the environment.
-    """
-    return [FieldDiff(f"{label}.{key}", base.get(key), cand.get(key), severity)
-            for key in sorted(set(base) | set(cand))
-            if key not in skip and base.get(key) != cand.get(key)]
+def _block_diffs(
+    label: str, base: dict, cand: dict, severity: str, skip: tuple = ()
+) -> list[FieldDiff]:
+    """One diff per key whose value differs between two flat blocks of the environment."""
+    return [
+        FieldDiff(f"{label}.{key}", base.get(key), cand.get(key), severity)
+        for key in sorted(set(base) | set(cand))
+        if key not in skip and base.get(key) != cand.get(key)
+    ]
 
 
 def _unrecorded(label: str, base: dict, cand: dict) -> Optional[list[FieldDiff]]:
-    """
-    For an environment block older runs lack: no diff when neither run recorded it, one
+    """For an environment block older runs lack: no diff when neither run recorded it, one
     caution when only one did (not one per entry), ``None`` when both did.
     """
     if not base and not cand:
         return []
 
     if not base or not cand:
-        return [FieldDiff(label, "recorded" if base else "not recorded",
-                          "recorded" if cand else "not recorded", WARNING)]
+        return [
+            FieldDiff(
+                label,
+                "recorded" if base else "not recorded",
+                "recorded" if cand else "not recorded",
+                WARNING,
+            )
+        ]
     return None
 
 
 def _workload_plugin_diffs(base: dict, cand: dict) -> list[FieldDiff]:
-    """
-    Differences in the workload plugins, per role: another name or version is another
+    """Differences in the workload plugins, per role: another name or version is another
     workload (a blocker, like the matrix fingerprint); another image reference is
     information, unless both name digests that differ, and other image digests a caution
     (the same version rebuilt, or a local build).
@@ -288,19 +341,32 @@ def _workload_plugin_diffs(base: dict, cand: dict) -> list[FieldDiff]:
         return unrecorded
 
     def flat(plugins: dict, *fields: str) -> dict:
-        return {f"{role}.{name}": (p or {}).get(name)
-                for role, p in plugins.items() for name in fields}
+        return {
+            f"{role}.{name}": (p or {}).get(name)
+            for role, p in plugins.items()
+            for name in fields
+        }
 
     def digests(plugins: dict) -> dict:
         # on overlay2 a local build has none
-        return {f"{role}.digests": " ".join(record_digests(p["image"])) or "none"
-                for role, p in plugins.items() if (p or {}).get("image")}
+        return {
+            f"{role}.digests": " ".join(record_digests(p["image"])) or "none"
+            for role, p in plugins.items()
+            if (p or {}).get("image")
+        }
 
-    diffs = _block_diffs("workload_plugins", flat(base, "name", "version"),
-                         flat(cand, "name", "version"), BLOCKER)
-    diffs += [replace(d, severity=WARNING) if _other_digests(d.baseline, d.candidate) else d
-              for d in _block_diffs("workload_plugins", flat(base, "dock_image"),
-                                    flat(cand, "dock_image"), INFO)]
+    diffs = _block_diffs(
+        "workload_plugins",
+        flat(base, "name", "version"),
+        flat(cand, "name", "version"),
+        BLOCKER,
+    )
+    diffs += [
+        replace(d, severity=WARNING) if _other_digests(d.baseline, d.candidate) else d
+        for d in _block_diffs(
+            "workload_plugins", flat(base, "dock_image"), flat(cand, "dock_image"), INFO
+        )
+    ]
 
     base_digests, cand_digests = digests(base), digests(cand)
     unrecorded = _unrecorded("workload_plugins.image", base_digests, cand_digests)
@@ -311,34 +377,35 @@ def _workload_plugin_diffs(base: dict, cand: dict) -> list[FieldDiff]:
 
 
 def _other_digests(a, b) -> bool:
-    """
-    Return ``True`` when both image references include SHA-256 digests and those digests
+    """Return ``True`` when both image references include SHA-256 digests and those digests
     differ; otherwise return ``False``.
     """
-    a, b = (ref.rpartition("@")[2] if isinstance(ref, str) and "@sha256:" in ref else None
-            for ref in (a, b))
+    a, b = (
+        ref.rpartition("@")[2] if isinstance(ref, str) and "@sha256:" in ref else None
+        for ref in (a, b)
+    )
     return a is not None and b is not None and a != b
 
 
 def _limits_diffs(base: dict, cand: dict) -> list[FieldDiff]:
-    """
-    Cautions for differing container resource limits (``limits.<service>.<limit>``).
-    """
+    """Cautions for differing container resource limits (``limits.<service>.<limit>``)."""
     unrecorded = _unrecorded("limits", base, cand)
 
     if unrecorded is not None:
         return unrecorded
 
     def flat(limits: dict) -> dict:
-        return {f"{service}.{name}": value for service, values in limits.items()
-                for name, value in (values or {}).items()}
+        return {
+            f"{service}.{name}": value
+            for service, values in limits.items()
+            for name, value in (values or {}).items()
+        }
 
     return _block_diffs("limits", flat(base), flat(cand), WARNING)
 
 
 def _commands_diffs(base: dict, cand: dict) -> list[FieldDiff]:
-    """
-    Cautions for Celery services started with other command lines (``commands.<service>``):
+    """Cautions for Celery services started with other command lines (``commands.<service>``):
     another concurrency, or other queues.
     """
     unrecorded = _unrecorded("commands", base, cand)
@@ -347,15 +414,16 @@ def _commands_diffs(base: dict, cand: dict) -> list[FieldDiff]:
         return unrecorded
 
     def joined(commands: dict) -> dict:
-        return {service: " ".join(cmd) if isinstance(cmd, list) else cmd
-                for service, cmd in commands.items()}
+        return {
+            service: " ".join(cmd) if isinstance(cmd, list) else cmd
+            for service, cmd in commands.items()
+        }
 
     return _block_diffs("commands", joined(base), joined(cand), WARNING)
 
 
 def _sampler_diffs(base: dict, cand: dict) -> list[FieldDiff]:
-    """
-    Cautions for runs whose resources and queues were sampled differently, the peaks of one
+    """Cautions for runs whose resources and queues were sampled differently, the peaks of one
     taken more sparsely or over other windows than the other's.
     """
     unrecorded = _unrecorded("sampler", base, cand)
@@ -366,8 +434,7 @@ def _sampler_diffs(base: dict, cand: dict) -> list[FieldDiff]:
 
 
 def _postgres_diffs(base: dict, cand: dict) -> list[FieldDiff]:
-    """
-    Cautions for differing Postgres settings, ``ALTER SYSTEM`` overrides and table
+    """Cautions for differing Postgres settings, ``ALTER SYSTEM`` overrides and table
     storage parameters.
     """
     unrecorded = _unrecorded("postgres", base, cand)
@@ -375,34 +442,46 @@ def _postgres_diffs(base: dict, cand: dict) -> list[FieldDiff]:
     if unrecorded is not None:
         return unrecorded
 
-    diffs = _block_diffs("postgres", base.get("settings") or {},
-                         cand.get("settings") or {}, WARNING)
+    diffs = _block_diffs(
+        "postgres", base.get("settings") or {}, cand.get("settings") or {}, WARNING
+    )
 
-    diffs += _block_diffs("postgres.table_options", base.get("table_options") or {},
-                          cand.get("table_options") or {}, WARNING)
+    diffs += _block_diffs(
+        "postgres.table_options",
+        base.get("table_options") or {},
+        cand.get("table_options") or {},
+        WARNING,
+    )
 
     if (base.get("altered") or []) != (cand.get("altered") or []):
-        diffs.append(FieldDiff("postgres.altered", base.get("altered"),
-                               cand.get("altered"), WARNING))
+        diffs.append(
+            FieldDiff(
+                "postgres.altered", base.get("altered"), cand.get("altered"), WARNING
+            )
+        )
     return diffs
 
 
 # --- level deltas -----------------------------------------------------------------------
 
-def classify_delta(metric: str, baseline, candidate, policy: DeltaPolicy) -> MetricDelta:
+
+def classify_delta(
+    metric: str, baseline, candidate, policy: DeltaPolicy
+) -> MetricDelta:
     if baseline is None or candidate is None:
         # one-sided values must not masquerade as UNCHANGED (a CSV consumer filtering
         # on flags would silently drop or miscount them)
         return MetricDelta(metric, baseline, candidate, None, None, ONLY_ONE_RUN)
-    
+
     delta = candidate - baseline
     pct = round(delta / baseline * 100.0, 1) if baseline else None
     flag = UNCHANGED
-    
-    if (abs(delta) >= policy.floor_for(metric)
-            and (pct is None or abs(pct) >= policy.regress_pct)):
+
+    if abs(delta) >= policy.floor_for(metric) and (
+        pct is None or abs(pct) >= policy.regress_pct
+    ):
         flag = REGRESSED if delta > 0 else IMPROVED
-    
+
     return MetricDelta(metric, baseline, candidate, round(delta, 2), pct, flag)
 
 
@@ -413,58 +492,73 @@ def _index(levels: list[dict]) -> dict[tuple, dict]:
 def _level_flag(base_verdict, cand_verdict, metrics: tuple[MetricDelta, ...]) -> str:
     if base_verdict is None or cand_verdict is None:
         return ONLY_ONE_RUN
-    
+
     sev_a = _VERDICT_SEVERITY.get(base_verdict)
     sev_b = _VERDICT_SEVERITY.get(cand_verdict)
-    
+
     if sev_a is not None and sev_b is not None and sev_a != sev_b:
         # a verdict flip dominates metric flags in BOTH directions: FAIL->PASS counts
         # as IMPROVED even if a metric regressed past its thresholds (the level went
         # from broken to working; the metric rows still show the regression, but it
         # does not trip the --fail-on-regression gate)
         return REGRESSED if sev_b > sev_a else IMPROVED
-    
+
     flags = {m.flag for m in metrics}
-    
+
     if REGRESSED in flags:
         return REGRESSED
-    
+
     if IMPROVED in flags:
         return IMPROVED
     return UNCHANGED
 
 
-def compare_levels(base_levels: list[dict], cand_levels: list[dict],
-                   policy: DeltaPolicy) -> tuple[LevelDelta, ...]:
-    """
-    Join level rows on (topology, axis, level). Asymmetric ladders are expected —
+def compare_levels(
+    base_levels: list[dict], cand_levels: list[dict], policy: DeltaPolicy
+) -> tuple[LevelDelta, ...]:
+    """Join level rows on (topology, axis, level). Asymmetric ladders are expected —
     an axis that broke earlier has fewer levels; those rows flag as '—' and the
     breaking-point shift carries the meaning.
     """
     base_idx, cand_idx = _index(base_levels), _index(cand_levels)
     out = []
 
-    for key in sorted(set(base_idx) | set(cand_idx),
-                      key=lambda k: (str(k[0]), str(k[1]), k[2] or 0)):
+    for key in sorted(
+        set(base_idx) | set(cand_idx), key=lambda k: (str(k[0]), str(k[1]), k[2] or 0)
+    ):
         a, b = base_idx.get(key), cand_idx.get(key)
-        
-        metrics = tuple(classify_delta(m, (a or {}).get(m), (b or {}).get(m), policy)
-                        for m in COMPARED_METRICS)
-        
+
+        metrics = tuple(
+            classify_delta(m, (a or {}).get(m), (b or {}).get(m), policy)
+            for m in COMPARED_METRICS
+        )
+
         base_verdict = (a or {}).get("verdict")
         cand_verdict = (b or {}).get("verdict")
-        
-        out.append(LevelDelta(key[0], key[1], key[2], base_verdict, cand_verdict,
-                              metrics, _level_flag(base_verdict, cand_verdict, metrics)))
+
+        out.append(
+            LevelDelta(
+                key[0],
+                key[1],
+                key[2],
+                base_verdict,
+                cand_verdict,
+                metrics,
+                _level_flag(base_verdict, cand_verdict, metrics),
+            )
+        )
     return tuple(out)
 
 
 # --- breaking-point shifts --------------------------------------------------------------
 
+
 def breaking_point_shifts(base: RunData, cand: RunData) -> tuple[AxisShift, ...]:
     def bp_levels(run: RunData) -> dict[tuple, int]:
-        return {(bp.get("topology"), bp.get("axis")): bp.get("level")
-                for bp in run.summary.get("breaking_points", [])}
+        return {
+            (bp.get("topology"), bp.get("axis")): bp.get("level")
+            for bp in run.summary.get("breaking_points", [])
+        }
 
     base_axes = {(r.get("topology"), r.get("axis")) for r in base.levels}
     cand_axes = {(r.get("topology"), r.get("axis")) for r in cand.levels}
@@ -474,7 +568,7 @@ def breaking_point_shifts(base: RunData, cand: RunData) -> tuple[AxisShift, ...]
 
     for key in sorted(base_axes & cand_axes):  # axes actually run in both
         a, b = base_bps.get(key), cand_bps.get(key)
-        
+
         if a == b:
             direction = "unchanged"
         elif a is None:  # was clean to cap, now breaks
@@ -490,46 +584,49 @@ def breaking_point_shifts(base: RunData, cand: RunData) -> tuple[AxisShift, ...]
 
 # --- top level --------------------------------------------------------------------------
 
-def compare_runs(baseline: RunData, candidate: RunData,
-                 policy: DeltaPolicy = DeltaPolicy()) -> RunComparison:
+
+def compare_runs(
+    baseline: RunData, candidate: RunData, policy: DeltaPolicy = DeltaPolicy()
+) -> RunComparison:
     return RunComparison(
-        baseline=baseline, candidate=candidate,
+        baseline=baseline,
+        candidate=candidate,
         comparability=check_comparability(baseline.environment, candidate.environment),
         shifts=breaking_point_shifts(baseline, candidate),
         level_deltas=compare_levels(baseline.levels, candidate.levels, policy),
-        policy=policy)
+        policy=policy,
+    )
 
 
 def flag_counts(level_deltas: tuple[LevelDelta, ...]) -> dict[str, int]:
     counts = {REGRESSED: 0, IMPROVED: 0, UNCHANGED: 0, ONLY_ONE_RUN: 0}
-    
+
     for delta in level_deltas:
         counts[delta.flag] += 1
     return counts
 
 
 def has_regressions(comparison: RunComparison) -> bool:
-    """
-    True if any level regressed (including a verdict flip toward FAIL) or any
+    """True if any level regressed (including a verdict flip toward FAIL) or any
     breaking point moved down — the --fail-on-regression gate.
     """
-    return (any(d.flag == REGRESSED for d in comparison.level_deltas)
-            or any(s.direction == "regressed" for s in comparison.shifts))
+    return any(d.flag == REGRESSED for d in comparison.level_deltas) or any(
+        s.direction == "regressed" for s in comparison.shifts
+    )
 
 
 # --- trend (3+ runs) --------------------------------------------------------------------
 
+
 def _metric_path(metric: str) -> tuple:
-    """
-    A level-row metric as a key path: ``peak_write_bytes.db`` or
+    """A level-row metric as a key path: ``peak_write_bytes.db`` or
     ``db_counters.workload.num_requested`` reach into the nested blocks.
     """
     return tuple(metric.split("."))
 
 
 def _recorded_path(run: RunData, path: tuple) -> tuple:
-    """
-    ``path`` as ``run`` recorded it: a run from before the rename keeps its per-service
+    """``path`` as ``run`` recorded it: a run from before the rename keeps its per-service
     peaks under the old names (``peak_cpu_pct.dragonflydb``).
     """
     if not _predates_rename(run.environment or {}):
@@ -540,8 +637,7 @@ def _recorded_path(run: RunData, path: tuple) -> tuple:
 
 
 def _sampler_note(runs: list[RunData], metric: str) -> list[str]:
-    """
-    A note when a sampled metric is trended across runs that were sampled differently:
+    """A note when a sampled metric is trended across runs that were sampled differently:
     a run that records no sampler predates the 1 s sampler and read each container only
     every ~2 s times the number of containers, so its peaks are lower bounds.
     """
@@ -550,8 +646,9 @@ def _sampler_note(runs: list[RunData], metric: str) -> list[str]:
 
     groups: dict[str, list[str]] = {}
     for run in runs:
-        groups.setdefault(_sampler_label((run.environment or {}).get("sampler")),
-                          []).append(run.run_id)
+        groups.setdefault(
+            _sampler_label((run.environment or {}).get("sampler")), []
+        ).append(run.run_id)
 
     if len(groups) < 2:
         return []
@@ -561,9 +658,7 @@ def _sampler_note(runs: list[RunData], metric: str) -> list[str]:
 
 
 def _sampler_label(sampler: dict | None) -> str:
-    """
-    Every setting of a run's sampler record, so that runs sampled alike share a label.
-    """
+    """Every setting of a run's sampler record, so that runs sampled alike share a label."""
     if not sampler:
         return "not recorded (the sparse sampler: lower bounds)"
 
@@ -571,33 +666,44 @@ def _sampler_label(sampler: dict | None) -> str:
 
 
 def trend_tables(runs: list[RunData], metric: str) -> list[tuple[tuple, list, list]]:
-    """
-    Per (topology, axis): ((topology, axis), headers, rows) tracking ``metric`` (a
+    """Per (topology, axis): ((topology, axis), headers, rows) tracking ``metric`` (a
     dotted path for nested values) across all runs (chronological = argument order);
     last row is the breaking point.
     """
     paths = [_recorded_path(run, _metric_path(metric)) for run in runs]
     indexes = [_index(r.levels) for r in runs]
 
-    axes = sorted({(r.get("topology"), r.get("axis"))
-                   for run in runs for r in run.levels},
-                  key=lambda k: (str(k[0]), str(k[1])))
-    
-    bp_maps = [{(bp.get("topology"), bp.get("axis")): bp.get("level")
-                for bp in run.summary.get("breaking_points", [])} for run in runs]
+    axes = sorted(
+        {(r.get("topology"), r.get("axis")) for run in runs for r in run.levels},
+        key=lambda k: (str(k[0]), str(k[1])),
+    )
+
+    bp_maps = [
+        {
+            (bp.get("topology"), bp.get("axis")): bp.get("level")
+            for bp in run.summary.get("breaking_points", [])
+        }
+        for run in runs
+    ]
 
     tables = []
     for axis_key in axes:
-        levels = sorted({key[2] for idx in indexes for key in idx
-                         if (key[0], key[1]) == axis_key},
-                        key=lambda v: (v is None, v))
-        
+        levels = sorted(
+            {key[2] for idx in indexes for key in idx if (key[0], key[1]) == axis_key},
+            key=lambda v: (v is None, v),
+        )
+
         headers = ["Level"] + [run.run_id for run in runs]
 
-        rows = [[lvl] + [_dig(idx.get((*axis_key, lvl), {}), path)
-                         for idx, path in zip(indexes, paths)]
-                for lvl in levels]
-        
+        rows = [
+            [lvl]
+            + [
+                _dig(idx.get((*axis_key, lvl), {}), path)
+                for idx, path in zip(indexes, paths)
+            ]
+            for lvl in levels
+        ]
+
         rows.append(["breaking point"] + [bps.get(axis_key) for bps in bp_maps])
 
         tables.append((axis_key, headers, rows))
@@ -613,8 +719,11 @@ _STATUS_BANNER = {
 }
 
 
-def render_markdown(comparison: RunComparison, trend_runs: "list[RunData] | None" = None,
-                    metric: str = "makespan_median_s") -> str:
+def render_markdown(
+    comparison: RunComparison,
+    trend_runs: "list[RunData] | None" = None,
+    metric: str = "makespan_median_s",
+) -> str:
     base, cand = comparison.baseline, comparison.candidate
     policy = comparison.policy
 
@@ -637,23 +746,42 @@ def render_markdown(comparison: RunComparison, trend_runs: "list[RunData] | None
     if comparison.comparability.diffs:
         lines += markdown_table(
             ["Field", "Baseline", "Candidate", "Severity"],
-            [[d.field, d.baseline, d.candidate, d.severity]
-             for d in comparison.comparability.diffs])
+            [
+                [d.field, d.baseline, d.candidate, d.severity]
+                for d in comparison.comparability.diffs
+            ],
+        )
         lines.append("")
 
     lines += ["## Breaking-point shifts", ""]
 
     if comparison.shifts:
         lines += markdown_table(
-            ["Topology", "Axis", "Baseline broke at", "Candidate broke at", "Direction"],
-            [[s.topology, s.axis,
-              s.baseline_level if s.baseline_level is not None else "did not break",
-              s.candidate_level if s.candidate_level is not None else "did not break",
-              s.direction.upper() if s.direction != "unchanged" else ""]
-             for s in comparison.shifts])
+            [
+                "Topology",
+                "Axis",
+                "Baseline broke at",
+                "Candidate broke at",
+                "Direction",
+            ],
+            [
+                [
+                    s.topology,
+                    s.axis,
+                    s.baseline_level
+                    if s.baseline_level is not None
+                    else "did not break",
+                    s.candidate_level
+                    if s.candidate_level is not None
+                    else "did not break",
+                    s.direction.upper() if s.direction != "unchanged" else "",
+                ]
+                for s in comparison.shifts
+            ],
+        )
     else:
         lines.append("_No axes in common._")
-    
+
     lines.append("")
     lines += _run_counters_section(base, cand)
 
@@ -661,8 +789,11 @@ def render_markdown(comparison: RunComparison, trend_runs: "list[RunData] | None
     lines += [
         f"**Levels compared:** {counts[REGRESSED]} regressed, {counts[IMPROVED]} "
         f"improved, {counts[UNCHANGED]} unchanged"
-        + (f", {counts[ONLY_ONE_RUN]} present in only one run"
-           if counts[ONLY_ONE_RUN] else ""),
+        + (
+            f", {counts[ONLY_ONE_RUN]} present in only one run"
+            if counts[ONLY_ONE_RUN]
+            else ""
+        ),
         "",
         "## Per-axis deltas",
         "",
@@ -672,30 +803,60 @@ def render_markdown(comparison: RunComparison, trend_runs: "list[RunData] | None
         rows = []
 
         for d in deltas:
-            mk, p95 = d.metrics            # COMPARED_METRICS order
-            
-            verdict = (d.baseline_verdict if d.baseline_verdict == d.candidate_verdict
-                       else f"{d.baseline_verdict or '—'}→{d.candidate_verdict or '—'}")
-            
-            rows.append([d.level, mk.baseline, mk.candidate, _pct(mk.pct),
-                         p95.baseline, p95.candidate, _pct(p95.pct), verdict,
-                         d.flag if d.flag != UNCHANGED else ""])
-        
+            mk, p95 = d.metrics  # COMPARED_METRICS order
+
+            verdict = (
+                d.baseline_verdict
+                if d.baseline_verdict == d.candidate_verdict
+                else f"{d.baseline_verdict or '—'}→{d.candidate_verdict or '—'}"
+            )
+
+            rows.append(
+                [
+                    d.level,
+                    mk.baseline,
+                    mk.candidate,
+                    _pct(mk.pct),
+                    p95.baseline,
+                    p95.candidate,
+                    _pct(p95.pct),
+                    verdict,
+                    d.flag if d.flag != UNCHANGED else "",
+                ]
+            )
+
         lines += markdown_table(
-            ["Level", "Makespan A (s)", "Makespan B (s)", "Δ%",
-             "p95 A (ms)", "p95 B (ms)", "Δ%", "Verdict", "Flag"], rows)
+            [
+                "Level",
+                "Makespan A (s)",
+                "Makespan B (s)",
+                "Δ%",
+                "p95 A (ms)",
+                "p95 B (ms)",
+                "Δ%",
+                "Verdict",
+                "Flag",
+            ],
+            rows,
+        )
         lines.append("")
 
     if trend_runs:
         lines += [f"## Trend — {metric} across {len(trend_runs)} runs", ""]
-        
-        if not any(_dig(row, _recorded_path(run, _metric_path(metric))) is not None
-                   for run in trend_runs for row in run.levels):
-            lines += [f"_metric {metric!r} not found in any run's level rows — "
-                      f"check --metric_", ""]
+
+        if not any(
+            _dig(row, _recorded_path(run, _metric_path(metric))) is not None
+            for run in trend_runs
+            for row in run.levels
+        ):
+            lines += [
+                f"_metric {metric!r} not found in any run's level rows — "
+                f"check --metric_",
+                "",
+            ]
 
         lines += _sampler_note(trend_runs, metric)
-        
+
         for axis_key, headers, rows in trend_tables(trend_runs, metric):
             lines += [f"### {axis_key[0]} — {axis_key[1]}", ""]
             lines += markdown_table(headers, rows)
@@ -704,9 +865,7 @@ def render_markdown(comparison: RunComparison, trend_runs: "list[RunData] | None
 
 
 def _run_counters_section(base: RunData, cand: RunData) -> list[str]:
-    """
-    The two runs' whole-run Postgres and db-container counters, when either has them.
-    """
+    """The two runs' whole-run Postgres and db-container counters, when either has them."""
     a = _dig(base.summary, ("db_counters", "run")) or {}
     b = _dig(cand.summary, ("db_counters", "run")) or {}
 
@@ -720,39 +879,71 @@ def _run_counters_section(base: RunData, cand: RunData) -> list[str]:
         if va is None and vb is None:
             continue
 
-        numbers = all(isinstance(v, (int, float)) and not isinstance(v, bool)
-                      for v in (va, vb))
+        numbers = all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) for v in (va, vb)
+        )
         pct = round((vb - va) / va * 100.0, 1) if numbers and va else None
         rows.append([key, va, vb, _pct(pct)])
 
-    return (["## Postgres over the whole run", "",
-             "_Diagnostic, not flagged. `reset` (Postgres's statistics were reset during "
-             "the run) or `unreadable` (Postgres could not be read at its start or end): "
-             "Postgres's counters are unknown and only the container's remain._", ""]
-            + markdown_table(["Counter", "Baseline", "Candidate", "Δ%"], rows) + [""])
+    return (
+        [
+            "## Postgres over the whole run",
+            "",
+            "_Diagnostic, not flagged. `reset` (Postgres's statistics were reset during "
+            "the run) or `unreadable` (Postgres could not be read at its start or end): "
+            "Postgres's counters are unknown and only the container's remain._",
+            "",
+        ]
+        + markdown_table(["Counter", "Baseline", "Candidate", "Δ%"], rows)
+        + [""]
+    )
 
 
 def render_csv(comparison: RunComparison) -> str:
-    """
-    Tidy CSV: one row per (topology, axis, level, metric) — the plotting seam.
-    """
-    cols = ["topology", "axis", "level", "metric", "baseline", "candidate", "delta",
-            "pct", "flag", "baseline_verdict", "candidate_verdict"]
-    
+    """Tidy CSV: one row per (topology, axis, level, metric) — the plotting seam."""
+    cols = [
+        "topology",
+        "axis",
+        "level",
+        "metric",
+        "baseline",
+        "candidate",
+        "delta",
+        "pct",
+        "flag",
+        "baseline_verdict",
+        "candidate_verdict",
+    ]
+
     rows = [",".join(cols)]
-    
+
     for d in comparison.level_deltas:
         for m in d.metrics:
-            rows.append(",".join(csv_cell(v) for v in (
-                d.topology, d.axis, d.level, m.metric, m.baseline, m.candidate,
-                m.delta, m.pct, m.flag, d.baseline_verdict, d.candidate_verdict)))
-    
+            rows.append(
+                ",".join(
+                    csv_cell(v)
+                    for v in (
+                        d.topology,
+                        d.axis,
+                        d.level,
+                        m.metric,
+                        m.baseline,
+                        m.candidate,
+                        m.delta,
+                        m.pct,
+                        m.flag,
+                        d.baseline_verdict,
+                        d.candidate_verdict,
+                    )
+                )
+            )
+
     return "\n".join(rows) + "\n"
 
 
 def _group_by_axis(deltas: tuple[LevelDelta, ...]) -> dict[tuple, list[LevelDelta]]:
     grouped: dict[tuple, list[LevelDelta]] = {}
-    
+
     for d in deltas:
         grouped.setdefault((d.topology, d.axis), []).append(d)
     return grouped
@@ -764,28 +955,50 @@ def _pct(value: Optional[float]) -> Optional[str]:
 
 # --- CLI --------------------------------------------------------------------------------
 
+
 def main(argv: "list[str] | None" = None) -> int:
     ap = argparse.ArgumentParser(
         description="Compare benchmark runs (first = baseline, last = candidate; "
-                    "3+ runs add a trend section)")
-    ap.add_argument("runs", nargs="+",
-                    help="run ids or run directories, oldest first")
-    ap.add_argument("--metric", default=None,
-                    help="level-row metric for the trend table (default "
-                         "makespan_median_s); a dotted path reaches nested values, e.g. "
-                         "peak_write_bytes.db or db_counters.workload.num_requested. "
-                         "Given explicitly, the trend table also renders for two runs")
-    ap.add_argument("--regress-pct", type=float, default=DeltaPolicy.regress_pct,
-                    help="relative change (%%) required to flag a metric")
-    ap.add_argument("--makespan-floor", type=float, default=DeltaPolicy.makespan_floor_s,
-                    help="absolute makespan change (s) required to flag")
-    ap.add_argument("--latency-floor", type=float, default=DeltaPolicy.latency_floor_ms,
-                    help="absolute p95 change (ms) required to flag")
-    ap.add_argument("--out", default=None,
-                    help="output dir (default results/comparisons/<base>_vs_<cand>)")
-    ap.add_argument("--fail-on-regression", action="store_true",
-                    help="exit 1 if any level regresses, a breaking point moves down, "
-                         "or the runs are not comparable")
+        "3+ runs add a trend section)"
+    )
+    ap.add_argument("runs", nargs="+", help="run ids or run directories, oldest first")
+    ap.add_argument(
+        "--metric",
+        default=None,
+        help="level-row metric for the trend table (default "
+        "makespan_median_s); a dotted path reaches nested values, e.g. "
+        "peak_write_bytes.db or db_counters.workload.num_requested. "
+        "Given explicitly, the trend table also renders for two runs",
+    )
+    ap.add_argument(
+        "--regress-pct",
+        type=float,
+        default=DeltaPolicy.regress_pct,
+        help="relative change (%%) required to flag a metric",
+    )
+    ap.add_argument(
+        "--makespan-floor",
+        type=float,
+        default=DeltaPolicy.makespan_floor_s,
+        help="absolute makespan change (s) required to flag",
+    )
+    ap.add_argument(
+        "--latency-floor",
+        type=float,
+        default=DeltaPolicy.latency_floor_ms,
+        help="absolute p95 change (ms) required to flag",
+    )
+    ap.add_argument(
+        "--out",
+        default=None,
+        help="output dir (default results/comparisons/<base>_vs_<cand>)",
+    )
+    ap.add_argument(
+        "--fail-on-regression",
+        action="store_true",
+        help="exit 1 if any level regresses, a breaking point moves down, "
+        "or the runs are not comparable",
+    )
 
     args = ap.parse_args(argv)
     if len(args.runs) < 2:
@@ -796,33 +1009,40 @@ def main(argv: "list[str] | None" = None) -> int:
     except FileNotFoundError as exc:
         print(f"[compare] {exc}")
         return 2
-    
+
     baseline, candidate = runs[0], runs[-1]
     policy = DeltaPolicy(args.regress_pct, args.makespan_floor, args.latency_floor)
     comparison = compare_runs(baseline, candidate, policy)
 
     trend = len(runs) > 2 or args.metric is not None
-    markdown = render_markdown(comparison, trend_runs=runs if trend else None,
-                               metric=args.metric or "makespan_median_s")
-    
-    out_dir = (Path(args.out) if args.out else
-               default_results_root() / "comparisons"
-               / f"{baseline.run_id}_vs_{candidate.run_id}")
-    
+    markdown = render_markdown(
+        comparison,
+        trend_runs=runs if trend else None,
+        metric=args.metric or "makespan_median_s",
+    )
+
+    out_dir = (
+        Path(args.out)
+        if args.out
+        else default_results_root()
+        / "comparisons"
+        / f"{baseline.run_id}_vs_{candidate.run_id}"
+    )
+
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "compare.md").write_text(markdown)
     (out_dir / "compare.csv").write_text(render_csv(comparison))
 
     print(markdown)
     print(f"[compare] wrote {out_dir / 'compare.md'}")
-    
+
     if args.fail_on_regression:
         # an incomparable pair must not gate green: passing thresholds on a
         # meaningless comparison proves nothing
         if comparison.comparability.status == "not_comparable":
             print("[compare] runs are not comparable (--fail-on-regression)")
             return 1
-        
+
         if has_regressions(comparison):
             print("[compare] regressions detected (--fail-on-regression)")
             return 1

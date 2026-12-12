@@ -4,15 +4,14 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('pacsfiles', '0005_pacsquery_status_pacsretrieve_status'),
+        ("pacsfiles", "0005_pacsquery_status_pacsretrieve_status"),
     ]
 
     operations = [
         migrations.AlterField(
-            model_name='pacs',
-            name='identifier',
+            model_name="pacs",
+            name="identifier",
             field=models.CharField(max_length=100, unique=True),
         ),
     ]

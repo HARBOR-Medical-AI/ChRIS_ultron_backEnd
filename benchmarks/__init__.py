@@ -1,5 +1,4 @@
-"""
-CUBE load & scalability benchmark harness (v1, data plane).
+"""CUBE load & scalability benchmark harness (v1, data plane).
 
 See ``benchmarks/STRATEGY.md`` for the design rationale. The package is organized
 as small single-responsibility modules: pure logic (``units``, ``topologies``,

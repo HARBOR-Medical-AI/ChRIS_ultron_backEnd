@@ -1,4 +1,3 @@
-
 from django.contrib.auth.models import User, Group
 from django.shortcuts import get_object_or_404
 from django.conf import settings
@@ -14,15 +13,14 @@ from .permissions import IsUserOrChrisOrReadOnly, IsAdminOrReadOnly
 
 
 class UserCreate(generics.ListCreateAPIView):
-    http_method_names = ['get'] if settings.DISABLE_USER_ACCOUNT_CREATION else ['get',
-                                                                                'post']
+    http_method_names = (
+        ["get"] if settings.DISABLE_USER_ACCOUNT_CREATION else ["get", "post"]
+    )
     queryset = User.objects.all()
     serializer_class = UserSerializer
 
     def list(self, request, *args, **kwargs):
-        """
-        Overriden to append a collection+json write template.
-        """
+        """Overriden to append a collection+json write template."""
         response = services.get_list_response(self, [])
 
         if settings.DISABLE_USER_ACCOUNT_CREATION:
@@ -33,44 +31,39 @@ class UserCreate(generics.ListCreateAPIView):
 
 
 class UserGroupList(generics.ListAPIView):
-    """
-    A view for a user-specific collection of groups.
-    """
-    http_method_names = ['get']
+    """A view for a user-specific collection of groups."""
+
+    http_method_names = ["get"]
     queryset = User.objects.all()
     serializer_class = GroupSerializer
     permission_classes = (permissions.IsAuthenticated, IsUserOrChrisOrReadOnly)
 
     def list(self, request, *args, **kwargs):
-        """
-        Overriden to return a list of the groups for the queried user.
+        """Overriden to return a list of the groups for the queried user.
         Document-level link relations are also added to the response.
         """
         queryset = self.get_groups_queryset()
         response = services.get_list_response(self, queryset)
         user = self.get_object()
-        links = {'user': reverse('user-detail', request=request,
-                                   kwargs={"pk": user.id})}
+        links = {
+            "user": reverse("user-detail", request=request, kwargs={"pk": user.id})
+        }
         return services.append_collection_links(response, links)
 
     def get_groups_queryset(self):
-        """
-        Custom method to get the actual groups queryset for the user.
-        """
+        """Custom method to get the actual groups queryset for the user."""
         user = self.get_object()
         return user.groups.all()
 
 
 class UserDetail(generics.RetrieveUpdateAPIView):
-    http_method_names = ['get', 'put']
+    http_method_names = ["get", "put"]
     queryset = User.objects.all()
     serializer_class = UserSerializer
     permission_classes = (permissions.IsAuthenticated, IsUserOrChrisOrReadOnly)
 
     def retrieve(self, request, *args, **kwargs):
-        """
-        Overriden to append a collection+json template.
-        """
+        """Overriden to append a collection+json template."""
         instance = self.get_object()
         serializer = self.get_serializer(instance)
         response = Response(serializer.data)
@@ -78,45 +71,41 @@ class UserDetail(generics.RetrieveUpdateAPIView):
         return services.append_collection_template(response, template_data)
 
     def perform_update(self, serializer):
-        """
-        Overriden to update user's password and email when requested by a PUT request.
-        """
+        """Overriden to update user's password and email when requested by a PUT request."""
         serializer.save(email=serializer.validated_data.get("email"))
         user = self.get_object()
         password = serializer.validated_data.get("password")
         user.set_password(password)
         user.save()
 
+
 class GroupList(generics.ListCreateAPIView):
-    """
-    A view for the collection of groups that can be used by ChRIS admins to add a new
+    """A view for the collection of groups that can be used by ChRIS admins to add a new
     group through a REST API (alternative to the HTML-based admin site).
     """
-    http_method_names = ['get', 'post']
+
+    http_method_names = ["get", "post"]
     serializer_class = GroupSerializer
     queryset = Group.objects.all()
     permission_classes = (permissions.IsAuthenticated, IsAdminOrReadOnly)
 
     def list(self, request, *args, **kwargs):
-        """
-        Overriden to append a collection+json template to the response.
-        """
+        """Overriden to append a collection+json template to the response."""
         response = super(GroupList, self).list(request, *args, **kwargs)
 
         # append query list
-        query_list = [reverse('group-list-query-search', request=request)]
+        query_list = [reverse("group-list-query-search", request=request)]
         response = services.append_collection_querylist(response, query_list)
 
         # append write template
-        template_data = {'name': ''}
+        template_data = {"name": ""}
         return services.append_collection_template(response, template_data)
 
 
 class GroupListQuerySearch(generics.ListAPIView):
-    """
-    A view for the collection of groups resulting from a query search.
-    """
-    http_method_names = ['get']
+    """A view for the collection of groups resulting from a query search."""
+
+    http_method_names = ["get"]
     serializer_class = GroupSerializer
     queryset = Group.objects.all()
     permission_classes = (permissions.IsAuthenticated,)
@@ -124,40 +113,40 @@ class GroupListQuerySearch(generics.ListAPIView):
 
 
 class GroupDetail(generics.RetrieveDestroyAPIView):
-    """
-    A view for a group that can be used by ChRIS admins to delete the
+    """A view for a group that can be used by ChRIS admins to delete the
     group through a REST API.
     """
-    http_method_names = ['get', 'delete']
+
+    http_method_names = ["get", "delete"]
     serializer_class = GroupSerializer
     queryset = Group.objects.all()
     permission_classes = (permissions.IsAuthenticated, IsAdminOrReadOnly)
 
 
 class GroupUserList(generics.ListCreateAPIView):
-    """
-    A view for a group-specific collection of group users.
-    """
-    http_method_names = ['get', 'post']
+    """A view for a group-specific collection of group users."""
+
+    http_method_names = ["get", "post"]
     queryset = Group.objects.all()
     serializer_class = GroupUserSerializer
     permission_classes = (permissions.IsAuthenticated, IsAdminOrReadOnly)
 
     def perform_create(self, serializer):
-        """
-        Overriden to provide a user and group before first saving to the DB.
-        """
-        user = serializer.validated_data.pop('username')
+        """Overriden to provide a user and group before first saving to the DB."""
+        user = serializer.validated_data.pop("username")
         group = self.get_object()
         if group.user_set.filter(username=user.username).exists():
             raise serializers.ValidationError(
-                {'non_field_errors': [f"User '{user.username}' already in group '"
-                                      f"{group.name}'."]})
+                {
+                    "non_field_errors": [
+                        f"User '{user.username}' already in group '{group.name}'."
+                    ]
+                }
+            )
         serializer.save(user=user, group=group)
 
     def list(self, request, *args, **kwargs):
-        """
-        Overriden to return a list of the group users for the queried group.
+        """Overriden to return a list of the group users for the queried group.
         A query list, document-level link relations and a collection+json template
         are also added to the response.
         """
@@ -165,52 +154,53 @@ class GroupUserList(generics.ListCreateAPIView):
         response = services.get_list_response(self, queryset)
         group = self.get_object()
 
-        query_list = [reverse('group-user-list-query-search',
-                              request=request, kwargs={"pk": group.id})]
+        query_list = [
+            reverse(
+                "group-user-list-query-search", request=request, kwargs={"pk": group.id}
+            )
+        ]
         response = services.append_collection_querylist(response, query_list)
 
-        links = {'group': reverse('group-detail', request=request,
-                                   kwargs={"pk": group.id})}
+        links = {
+            "group": reverse("group-detail", request=request, kwargs={"pk": group.id})
+        }
         response = services.append_collection_links(response, links)
 
         template_data = {"username": ""}
         return services.append_collection_template(response, template_data)
 
     def get_users_queryset(self):
-        """
-        Custom method to get the actual group users queryset for the group.
-        """
+        """Custom method to get the actual group users queryset for the group."""
         group = self.get_object()
         return User.groups.through.objects.filter(group=group)
 
 
 class GroupUserListQuerySearch(generics.ListAPIView):
-    """
-    A view for the collection of group users resulting from a query
+    """A view for the collection of group users resulting from a query
     search.
     """
-    http_method_names = ['get']
+
+    http_method_names = ["get"]
     serializer_class = GroupUserSerializer
     permission_classes = (permissions.IsAuthenticated, IsAdminOrReadOnly)
     filterset_class = GroupUserFilter
 
     def get_queryset(self):
-        """
-        Overriden to return a custom queryset that is comprised by the group-specific
+        """Overriden to return a custom queryset that is comprised by the group-specific
         group users.
         """
         if getattr(self, "swagger_fake_view", False):
             return User.groups.through.objects.none()
-        group = get_object_or_404(Group, pk=self.kwargs['pk'])
+        group = get_object_or_404(Group, pk=self.kwargs["pk"])
         return User.groups.through.objects.filter(group=group)
 
 
 class GroupUserDetail(generics.RetrieveDestroyAPIView):
-    """
-    A view for a group-user relationship that can be used by ChRIS admins to delete
+    """A view for a group-user relationship that can be used by ChRIS admins to delete
     a user from a group through a REST API.
     """
-    http_method_names = ['get', 'delete']
+
+    http_method_names = ["get", "delete"]
     serializer_class = GroupUserSerializer
     queryset = User.groups.through.objects.all()
     permission_classes = (permissions.IsAuthenticated, IsAdminOrReadOnly)

@@ -1,4 +1,3 @@
-
 import logging
 import time
 from datetime import timedelta
@@ -23,33 +22,35 @@ CHRIS_SUPERUSER_PASSWORD = settings.CHRIS_SUPERUSER_PASSWORD
 
 
 class TasksTests(TestCase):
-
     def setUp(self):
         # avoid cluttered console output (for instance logging all the http requests)
         logging.disable(logging.WARNING)
 
         # superuser chris (owner of root folders)
-        self.chris_username = 'chris'
+        self.chris_username = "chris"
         self.chris_password = CHRIS_SUPERUSER_PASSWORD
 
-        self.username = 'foo'
-        self.password = 'bar'
+        self.username = "foo"
+        self.password = "bar"
 
         (self.compute_resource, tf) = ComputeResource.objects.get_or_create(
-            name="host", compute_url=COMPUTE_RESOURCE_URL, compute_user='pfcon',
-            compute_password='pfcon1234')
+            name="host",
+            compute_url=COMPUTE_RESOURCE_URL,
+            compute_user="pfcon",
+            compute_password="pfcon1234",
+        )
 
         # create the chris user
         User.objects.create_user(username=self.username, password=self.password)
 
         # create two plugins
-        (pl_meta, tf) = PluginMeta.objects.get_or_create(name='pacspull', type='fs')
-        (plugin_fs, tf) = Plugin.objects.get_or_create(meta=pl_meta, version='0.1')
+        (pl_meta, tf) = PluginMeta.objects.get_or_create(name="pacspull", type="fs")
+        (plugin_fs, tf) = Plugin.objects.get_or_create(meta=pl_meta, version="0.1")
         plugin_fs.compute_resources.set([self.compute_resource])
         plugin_fs.save()
 
-        (pl_meta, tf) = PluginMeta.objects.get_or_create(name='mri_convert', type='ds')
-        (plugin_ds, tf) = Plugin.objects.get_or_create(meta=pl_meta, version='0.1')
+        (pl_meta, tf) = PluginMeta.objects.get_or_create(name="mri_convert", type="ds")
+        (plugin_ds, tf) = Plugin.objects.get_or_create(meta=pl_meta, version="0.1")
         plugin_ds.compute_resources.set([self.compute_resource])
         plugin_ds.save()
 
@@ -59,9 +60,7 @@ class TasksTests(TestCase):
 
 
 class PluginInstanceTasksTests(TasksTests):
-    """
-    Test the plugin instance tasks.
-    """
+    """Test the plugin instance tasks."""
 
     def setUp(self):
         super(PluginInstanceTasksTests, self).setUp()
@@ -72,47 +71,58 @@ class PluginInstanceTasksTests(TasksTests):
         (self.plg_inst, tf) = PluginInstance.objects.get_or_create(
             plugin=plugin,
             owner=user,
-            compute_resource=plugin.compute_resources.all()[0])
-        self.plg_inst.status = 'started'
+            compute_resource=plugin.compute_resources.all()[0],
+        )
+        self.plg_inst.status = "started"
         self.plg_inst.save()
 
     def test_task_run_plugin_instance(self):
-        with mock.patch.object(tasks.PluginInstanceAppJob, 'run',
-                               return_value=None) as run_mock:
-            tasks.run_plugin_instance_job(self.plg_inst.id, 'PluginInstanceAppJob')
+        with mock.patch.object(
+            tasks.PluginInstanceAppJob, "run", return_value=None
+        ) as run_mock:
+            tasks.run_plugin_instance_job(self.plg_inst.id, "PluginInstanceAppJob")
             run_mock.assert_called_with()
 
     def test_task_check_plugin_instance_exec_status(self):
-        with mock.patch.object(tasks.PluginInstanceAppJob,
-                               'check_exec_status',
-                               return_value=None) as check_exec_status_mock:
-            tasks.check_plugin_instance_job_exec_status(self.plg_inst.id, 'PluginInstanceAppJob')
+        with mock.patch.object(
+            tasks.PluginInstanceAppJob, "check_exec_status", return_value=None
+        ) as check_exec_status_mock:
+            tasks.check_plugin_instance_job_exec_status(
+                self.plg_inst.id, "PluginInstanceAppJob"
+            )
             check_exec_status_mock.assert_called_with()
 
     def test_task_cancel_plugin_instance(self):
-        with mock.patch.object(tasks.PluginInstanceAppJob,
-                               'cancel_exec',
-                               return_value=None) as cancel_mock:
-            tasks.cancel_plugin_instance_job(self.plg_inst.id, 'PluginInstanceAppJob',
-                                             error_code='CODE13')
-            cancel_mock.assert_called_with('CODE13', None)  # from any active status
+        with mock.patch.object(
+            tasks.PluginInstanceAppJob, "cancel_exec", return_value=None
+        ) as cancel_mock:
+            tasks.cancel_plugin_instance_job(
+                self.plg_inst.id, "PluginInstanceAppJob", error_code="CODE13"
+            )
+            cancel_mock.assert_called_with("CODE13", None)  # from any active status
 
-            tasks.cancel_plugin_instance_job(self.plg_inst.id, 'PluginInstanceAppJob',
-                                             error_code='CODE18', source='scheduled')
-            cancel_mock.assert_called_with('CODE18', 'scheduled')
+            tasks.cancel_plugin_instance_job(
+                self.plg_inst.id,
+                "PluginInstanceAppJob",
+                error_code="CODE18",
+                source="scheduled",
+            )
+            cancel_mock.assert_called_with("CODE18", "scheduled")
 
     def test_task_check_running_plugin_instances_exec_status(self):
-        with mock.patch.object(tasks.check_plugin_instance_job_exec_status, 'enqueue_once',
-                               return_value=None) as enqueue_mock:
+        with mock.patch.object(
+            tasks.check_plugin_instance_job_exec_status,
+            "enqueue_once",
+            return_value=None,
+        ) as enqueue_mock:
             tasks.check_running_plugin_instances_exec_status()
 
             # check that the check_plugin_instance_job_exec_status task was called with appropriate args
-            enqueue_mock.assert_called_with(self.plg_inst.id, 'PluginInstanceAppJob')
-            self.assertEqual(self.plg_inst.status, 'started')
+            enqueue_mock.assert_called_with(self.plg_inst.id, "PluginInstanceAppJob")
+            self.assertEqual(self.plg_inst.status, "started")
 
 
 class TasksAsyncTests(TransactionTestCase):
-
     @classmethod
     def setUpClass(cls):
         logging.disable(logging.WARNING)
@@ -123,12 +133,12 @@ class TasksAsyncTests(TransactionTestCase):
         # the worker, so leftover tasks from previous runs don't produce noise
         try:
             with celery_app.connection_for_write() as conn:
-                conn.default_channel.queue_purge('celery')
+                conn.default_channel.queue_purge("celery")
         except Exception:
             pass
-        cls.celery_worker = start_worker(celery_app,
-                                         concurrency=1,
-                                         perform_ping_check=False)
+        cls.celery_worker = start_worker(
+            celery_app, concurrency=1, perform_ping_check=False
+        )
         cls.celery_worker.__enter__()
 
     @classmethod
@@ -158,35 +168,36 @@ class TasksAsyncTests(TransactionTestCase):
 
     def setUp(self):
         # superuser chris (owner of root folders)
-        self.chris_username = 'chris'
+        self.chris_username = "chris"
         self.chris_password = CHRIS_SUPERUSER_PASSWORD
 
-        self.username = 'foo'
-        self.password = 'bar'
+        self.username = "foo"
+        self.password = "bar"
 
         (self.compute_resource, tf) = ComputeResource.objects.get_or_create(
-            name="host", compute_url=COMPUTE_RESOURCE_URL, compute_user='pfcon',
-            compute_password='pfcon1234')
+            name="host",
+            compute_url=COMPUTE_RESOURCE_URL,
+            compute_user="pfcon",
+            compute_password="pfcon1234",
+        )
 
         # create the chris user
         User.objects.create_user(username=self.username, password=self.password)
 
         # create two plugins
-        (pl_meta, tf) = PluginMeta.objects.get_or_create(name='pacspull', type='fs')
-        (plugin_fs, tf) = Plugin.objects.get_or_create(meta=pl_meta, version='0.1')
+        (pl_meta, tf) = PluginMeta.objects.get_or_create(name="pacspull", type="fs")
+        (plugin_fs, tf) = Plugin.objects.get_or_create(meta=pl_meta, version="0.1")
         plugin_fs.compute_resources.set([self.compute_resource])
         plugin_fs.save()
 
-        (pl_meta, tf) = PluginMeta.objects.get_or_create(name='mri_convert', type='ds')
-        (plugin_ds, tf) = Plugin.objects.get_or_create(meta=pl_meta, version='0.1')
+        (pl_meta, tf) = PluginMeta.objects.get_or_create(name="mri_convert", type="ds")
+        (plugin_ds, tf) = Plugin.objects.get_or_create(meta=pl_meta, version="0.1")
         plugin_ds.compute_resources.set([self.compute_resource])
         plugin_ds.save()
 
 
 class PluginInstanceAsyncTasksTests(TasksAsyncTests):
-    """
-    Test the plugin instance tasks when running async in the worker.
-    """
+    """Test the plugin instance tasks when running async in the worker."""
 
     def setUp(self):
         super(PluginInstanceAsyncTasksTests, self).setUp()
@@ -197,92 +208,126 @@ class PluginInstanceAsyncTasksTests(TasksAsyncTests):
         (self.plg_inst, tf) = PluginInstance.objects.get_or_create(
             plugin=plugin,
             owner=user,
-            compute_resource=plugin.compute_resources.all()[0])
-        self.plg_inst.status = 'started'
+            compute_resource=plugin.compute_resources.all()[0],
+        )
+        self.plg_inst.status = "started"
         self.plg_inst.save()
 
-    @tag('integration')
-    def test_task_run_plugin_instance_triggers_cancelling_when_exception_raised_during_async_run(self):
-        with mock.patch.object(tasks.PluginInstanceAppJob, 'enqueue_run',
-                               return_value=None):
-            with mock.patch.object(tasks.PluginInstanceAppJob, 'run',
-                                   side_effect=Exception):
+    @tag("integration")
+    def test_task_run_plugin_instance_triggers_cancelling_when_exception_raised_during_async_run(
+        self,
+    ):
+        with mock.patch.object(
+            tasks.PluginInstanceAppJob, "enqueue_run", return_value=None
+        ):
+            with mock.patch.object(
+                tasks.PluginInstanceAppJob, "run", side_effect=Exception
+            ):
                 # the deliberately-raised exception drives expected ERROR logging
                 # (task failure + cancel handler); capture/suppress with assertLogs
                 # rather than mocking out logging globally
-                with self.assertLogs(level='ERROR'):
-                    tasks.run_plugin_instance_job.delay(self.plg_inst.id, 'PluginInstanceAppJob')  # call async task
+                with self.assertLogs(level="ERROR"):
+                    tasks.run_plugin_instance_job.delay(
+                        self.plg_inst.id, "PluginInstanceAppJob"
+                    )  # call async task
 
                     for _ in range(10):
                         time.sleep(3)
                         self.plg_inst.refresh_from_db()
-                        if self.plg_inst.status == 'cancelled': break
+                        if self.plg_inst.status == "cancelled":
+                            break
 
-                    self.assertEqual(self.plg_inst.status, 'cancelled')  # instance must be cancelled
+                    self.assertEqual(
+                        self.plg_inst.status, "cancelled"
+                    )  # instance must be cancelled
 
-    @tag('integration')
-    def test_task_cancel_plugin_instance_tries_again_when_exception_raised_during_async_run(self):
+    @tag("integration")
+    def test_task_cancel_plugin_instance_tries_again_when_exception_raised_during_async_run(
+        self,
+    ):
         original = tasks.PluginInstanceAppJob.cancel_exec
         calls = []
 
         def fails_once(job, *args, **kwargs):
             calls.append(args)
             if len(calls) == 1:
-                raise Exception('the database went away')
+                raise Exception("the database went away")
             return original(job, *args, **kwargs)
 
-        with mock.patch.object(tasks.PluginInstanceAppJob, 'enqueue_run',
-                               return_value=None), \
-                mock.patch.object(tasks.PluginInstanceAppJob, 'cancel_exec', fails_once), \
-                mock.patch("logging.Logger._log"):  # disable the error logging
-            tasks.cancel_plugin_instance_job.delay(self.plg_inst.id, 'PluginInstanceAppJob')  # call async task
+        with (
+            mock.patch.object(
+                tasks.PluginInstanceAppJob, "enqueue_run", return_value=None
+            ),
+            mock.patch.object(tasks.PluginInstanceAppJob, "cancel_exec", fails_once),
+            mock.patch("logging.Logger._log"),
+        ):  # disable the error logging
+            tasks.cancel_plugin_instance_job.delay(
+                self.plg_inst.id, "PluginInstanceAppJob"
+            )  # call async task
 
             for _ in range(10):
                 time.sleep(3)
                 self.plg_inst.refresh_from_db()
-                if self.plg_inst.status == 'cancelled': break
+                if self.plg_inst.status == "cancelled":
+                    break
 
-        self.assertEqual(self.plg_inst.status, 'cancelled')  # cancelled by the retry
+        self.assertEqual(self.plg_inst.status, "cancelled")  # cancelled by the retry
         self.assertEqual(len(calls), 2)
 
-    @tag('integration')
+    @tag("integration")
     def test_task_cancel_plugin_instances_stuck_in_lock_during_async_run(self):
         # registering files since the transition stamped end_date, 241 minutes ago
         # (hardcoded cutoff delta in tasks.py), whether or not a registration started
-        self.plg_inst.status = 'registeringFiles'
+        self.plg_inst.status = "registeringFiles"
         self.plg_inst.end_date = timezone.now() - timedelta(minutes=241)
-        self.plg_inst.save(update_fields=['status', 'end_date'])
+        self.plg_inst.save(update_fields=["status", "end_date"])
 
-        with mock.patch.object(tasks.PluginInstanceAppJob, 'enqueue_run',
-                               return_value=None):
+        with mock.patch.object(
+            tasks.PluginInstanceAppJob, "enqueue_run", return_value=None
+        ):
             # plugininstances.tasks logger has propagate=False (see LOGGING in
             # config/settings/local.py), so target it directly
-            with self.assertLogs('plugininstances.tasks', level='ERROR') as cm:
+            with self.assertLogs("plugininstances.tasks", level="ERROR") as cm:
                 tasks.cancel_plugin_instances_stuck_in_lock.delay()  # call async task
 
                 for _ in range(10):
                     time.sleep(3)
                     self.plg_inst.refresh_from_db()
-                    if self.plg_inst.status == 'cancelled': break
+                    if self.plg_inst.status == "cancelled":
+                        break
 
-                self.assertEqual(self.plg_inst.status, 'cancelled')  # instance must be cancelled
-            self.assertTrue(any('stuck registering its files' in msg for msg in cm.output))
+                self.assertEqual(
+                    self.plg_inst.status, "cancelled"
+                )  # instance must be cancelled
+            self.assertTrue(
+                any("stuck registering its files" in msg for msg in cm.output)
+            )
 
-    @tag('integration')
-    def test_task_cancel_plugin_instances_stuck_in_scheduled_status_during_async_run(self):
-        self.plg_inst.status = 'scheduled'
-        self.plg_inst.start_date = timezone.now() - timedelta(minutes=241)  # hardcoded cutoff delta in tasks.py
-        self.plg_inst.save(update_fields=['status', 'start_date'])
+    @tag("integration")
+    def test_task_cancel_plugin_instances_stuck_in_scheduled_status_during_async_run(
+        self,
+    ):
+        self.plg_inst.status = "scheduled"
+        self.plg_inst.start_date = timezone.now() - timedelta(
+            minutes=241
+        )  # hardcoded cutoff delta in tasks.py
+        self.plg_inst.save(update_fields=["status", "start_date"])
 
-        with mock.patch.object(tasks.PluginInstanceAppJob, 'enqueue_run',
-                               return_value=None):
-            with self.assertLogs('plugininstances.tasks', level='ERROR') as cm:
+        with mock.patch.object(
+            tasks.PluginInstanceAppJob, "enqueue_run", return_value=None
+        ):
+            with self.assertLogs("plugininstances.tasks", level="ERROR") as cm:
                 tasks.cancel_plugin_instances_stuck_in_scheduled_status.delay()  # call async task
 
                 for _ in range(10):
                     time.sleep(3)
                     self.plg_inst.refresh_from_db()
-                    if self.plg_inst.status == 'cancelled': break
+                    if self.plg_inst.status == "cancelled":
+                        break
 
-                self.assertEqual(self.plg_inst.status, 'cancelled')  # instance must be cancelled
-            self.assertTrue(any('stuck in scheduled status' in msg for msg in cm.output))
+                self.assertEqual(
+                    self.plg_inst.status, "cancelled"
+                )  # instance must be cancelled
+            self.assertTrue(
+                any("stuck in scheduled status" in msg for msg in cm.output)
+            )

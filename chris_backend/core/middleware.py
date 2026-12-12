@@ -1,4 +1,3 @@
-
 from functools import wraps
 
 import django
@@ -17,34 +16,33 @@ _django_convert_exception_to_response = handlers_exception.convert_exception_to_
 
 
 class RenderedResponse(HttpResponse):
-    """
-    An HttpResponse that renders its content into Collection+JSON or JSON.
-    """
+    """An HttpResponse that renders its content into Collection+JSON or JSON."""
 
     def __init__(self, data, **kwargs):
-        request = data.pop('request')
-        mime = request.META.get('HTTP_ACCEPT')
-        if mime == 'application/json':
-            kwargs['content_type'] = 'application/json'
-            data['error'] = data.pop('detail')
+        request = data.pop("request")
+        mime = request.META.get("HTTP_ACCEPT")
+        if mime == "application/json":
+            kwargs["content_type"] = "application/json"
+            data["error"] = data.pop("detail")
             renderer = JSONRenderer()
             content = renderer.render(data)
         else:
-            kwargs['content_type'] = 'application/vnd.collection+json'
+            kwargs["content_type"] = "application/vnd.collection+json"
             self.exception = True
-            renderer_context = {'request': request, 'view': None, 'response': self}
+            renderer_context = {"request": request, "view": None, "response": self}
             renderer = CollectionJsonRenderer()
             content = renderer.render(data, renderer_context=renderer_context)
         super(RenderedResponse, self).__init__(content, **kwargs)
 
 
 def api_500(request):
-    return RenderedResponse({'detail': 'Internal server error', 'request': request},
-                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    return RenderedResponse(
+        {"detail": "Internal server error", "request": request},
+        status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+    )
 
 
 class ResponseMiddleware(object):
-
     def __init__(self, get_response):
         self.get_response = get_response
 
@@ -55,14 +53,13 @@ class ResponseMiddleware(object):
         if settings.DEBUG:
             raise exception
         print(exception, flush=True)
-        mime = request.META.get('HTTP_ACCEPT')
-        if mime != 'text/html':
+        mime = request.META.get("HTTP_ACCEPT")
+        if mime != "text/html":
             return api_500(request)
 
 
 def convert_exception_to_response(get_response):
-    """
-    Django's ``convert_exception_to_response`` (which wraps every middleware) with the
+    """Django's ``convert_exception_to_response`` (which wraps every middleware) with the
     fix for Django ticket #36027 (commit 6fc8150, first in Django 6.2): in the async
     request path the error response is rendered on the request's thread-sensitive thread
     rather than on the event loop's default executor.
@@ -99,8 +96,7 @@ def convert_exception_to_response(get_response):
 
 
 def backport_thread_sensitive_error_responses():
-    """
-    Install ``convert_exception_to_response`` above in place of Django's, which the
+    """Install ``convert_exception_to_response`` above in place of Django's, which the
     handler applies to every middleware when it loads them. Must run before an ASGI
     handler is created, so it is called from ``Core.ready()``. A no-op from Django 6.2,
     which ships the fix; delete it then.

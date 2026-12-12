@@ -2,7 +2,7 @@ from django.apps import AppConfig
 
 
 class DicomwebConfig(AppConfig):
-    name = 'dicomweb'
+    name = "dicomweb"
 
     def ready(self):
         # Register the PACSStudy counter-maintenance signal receivers.

@@ -1,5 +1,4 @@
-"""
-Tests for the registration of a plugin instance's output files at scale and when it runs
+"""Tests for the registration of a plugin instance's output files at scale and when it runs
 again (HARBOR-planning #155), on a storage of their own (``mock_storage``): one walk of the
 output, a batch of rows at a time, resumed after a worker died, stopped when overtaken.
 """
@@ -47,25 +46,22 @@ from userfiles.serializers import UserFileSerializer
 
 
 class Killed(BaseException):
-    """
-    What a worker that dies does to the registration it runs: nothing catches it.
-    """
+    """What a worker that dies does to the registration it runs: nothing catches it."""
 
 
 def fixed_batches(size):
-    """
-    Keep every batch at ``size`` rows: each sizer starts there and learns nothing.
-    """
+    """Keep every batch at ``size`` rows: each sizer starts there and learns nothing."""
+
     def init(sizer, *args, **kwargs):
         sizer.size = size
 
-    return mock.patch.multiple(BatchSizer, __init__=init,
-                               took=lambda sizer, rows, seconds: None)
+    return mock.patch.multiple(
+        BatchSizer, __init__=init, took=lambda sizer, rows, seconds: None
+    )
 
 
 def file_inserts(fail_at=None, error=None, after=None):
-    """
-    Have the ``fail_at``-th insert of files raise ``error`` instead, and call ``after()``
+    """Have the ``fail_at``-th insert of files raise ``error`` instead, and call ``after()``
     after each one that ran (``core.registration.insert_rows``).
     """
     real, count = registration.insert_rows, []
@@ -80,12 +76,11 @@ def file_inserts(fail_at=None, error=None, after=None):
         if after is not None:
             after()
 
-    return mock.patch.object(registration, 'insert_rows', insert_rows)
+    return mock.patch.object(registration, "insert_rows", insert_rows)
 
 
 class OutputRegistrationFixture(PluginInstanceFixture):
-    """
-    A plugin instance registering its output files on a storage of its own, the files
+    """A plugin instance registering its output files on a storage of its own, the files
     written there with ``write``, and ``job``/``register`` to run its registration, its
     remote mocked: the job ended successfully and its JSON lists the files written.
     """
@@ -95,11 +90,11 @@ class OutputRegistrationFixture(PluginInstanceFixture):
         storage = mock_storage(settings)
         self.storage = storage.__enter__()
         self.addCleanup(storage.__exit__, None, None, None)
-        self.inst = self.instance('registeringFiles')
+        self.inst = self.instance("registeringFiles")
         self.output = self.inst.get_output_path()
         self.names = []
 
-    def write(self, names, data=b'12345'):
+    def write(self, names, data=b"12345"):
         base = Path(settings.MEDIA_ROOT) / self.output
         for name in names:
             path = base / name
@@ -107,11 +102,17 @@ class OutputRegistrationFixture(PluginInstanceFixture):
             path.write_bytes(data)
         self.names += names
 
-    def job(self, remote_status='finishedSuccessfully'):
-        job = pluginjobs.PluginInstanceAppJob(PluginInstance.objects.get(pk=self.inst.pk))
-        job._get_status = mock.Mock(return_value={'compute': {'status': remote_status}})
-        job._get_job_json_data = mock.Mock(return_value={
-            'job_output_path': self.output, 'rel_file_paths': list(self.names)})
+    def job(self, remote_status="finishedSuccessfully"):
+        job = pluginjobs.PluginInstanceAppJob(
+            PluginInstance.objects.get(pk=self.inst.pk)
+        )
+        job._get_status = mock.Mock(return_value={"compute": {"status": remote_status}})
+        job._get_job_json_data = mock.Mock(
+            return_value={
+                "job_output_path": self.output,
+                "rel_file_paths": list(self.names),
+            }
+        )
         job.enqueue_run = mock.Mock()  # the remote cleanup
         return job
 
@@ -121,7 +122,7 @@ class OutputRegistrationFixture(PluginInstanceFixture):
         return job
 
     def rows(self):
-        return ChrisFile.objects.filter(fname__startswith=self.output + '/')
+        return ChrisFile.objects.filter(fname__startswith=self.output + "/")
 
     def status(self):
         inst = PluginInstance.objects.get(pk=self.inst.pk)
@@ -129,51 +130,64 @@ class OutputRegistrationFixture(PluginInstanceFixture):
 
 
 class ScaleTests(OutputRegistrationFixture, TestCase):
-
     FILES = 100_000
     FOLDERS = 400
     BATCH = 1000
 
-    def test_a_large_output_is_registered_a_batch_at_a_time_with_one_stat_per_file(self):
+    def test_a_large_output_is_registered_a_batch_at_a_time_with_one_stat_per_file(
+        self,
+    ):
         per_folder = self.FILES // self.FOLDERS
-        self.write([f'd{i % 20}/e{i}/f{j}.dat' for i in range(self.FOLDERS)
-                    for j in range(per_folder)], b'x')
+        self.write(
+            [
+                f"d{i % 20}/e{i}/f{j}.dat"
+                for i in range(self.FOLDERS)
+                for j in range(per_folder)
+            ],
+            b"x",
+        )
         job = self.job()
         stats, folder_stats = [], []
-        names = self.output.split('/')
-        folders = {str(Path(settings.MEDIA_ROOT, *names[:i]))
-                   for i in range(1, len(names) + 1)}  # the output and the folders above
+        names = self.output.split("/")
+        folders = {
+            str(Path(settings.MEDIA_ROOT, *names[:i])) for i in range(1, len(names) + 1)
+        }  # the output and the folders above
 
         def counted(real):
             def call(path, *args, **kwargs):
                 try:
                     name = str(os.fspath(path))
                 except TypeError:  # a file descriptor
-                    name = ''
-                if self.output + '/' in name:
+                    name = ""
+                if self.output + "/" in name:
                     stats.append(name)
                 elif name in folders:  # checked for links (crosses_link), not per file
                     folder_stats.append(name)
                 return real(path, *args, **kwargs)
+
             return call
 
         tracemalloc.start()
         try:
-            with fixed_batches(self.BATCH), \
-                    mock.patch('os.stat', counted(os.stat)), \
-                    mock.patch('os.lstat', counted(os.lstat)), \
-                    mock.patch('os.path.getsize', counted(os.path.getsize)), \
-                    mock.patch.object(FieldFile, 'size',
-                                      new_callable=mock.PropertyMock) as size, \
-                    mock.patch.object(job.storage_manager, 'walk',
-                                      wraps=job.storage_manager.walk) as walk, \
-                    CaptureQueriesContext(connection) as queries:
+            with (
+                fixed_batches(self.BATCH),
+                mock.patch("os.stat", counted(os.stat)),
+                mock.patch("os.lstat", counted(os.lstat)),
+                mock.patch("os.path.getsize", counted(os.path.getsize)),
+                mock.patch.object(
+                    FieldFile, "size", new_callable=mock.PropertyMock
+                ) as size,
+                mock.patch.object(
+                    job.storage_manager, "walk", wraps=job.storage_manager.walk
+                ) as walk,
+                CaptureQueriesContext(connection) as queries,
+            ):
                 job.register_output()
             _, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
 
-        self.assertEqual(self.status(), ('finishedSuccessfully', self.FILES, ''))
+        self.assertEqual(self.status(), ("finishedSuccessfully", self.FILES, ""))
         self.assertEqual(self.rows().count(), self.FILES)
         # one walk, and no stat of an output file but the walk's own (DirEntry.stat)
         walk.assert_called_once_with(self.output, irregular=True)
@@ -181,12 +195,18 @@ class ScaleTests(OutputRegistrationFixture, TestCase):
         self.assertLessEqual(len(folder_stats), 2 * len(names))
 
         # the savepoints of each insert's atomic block are the test transaction's
-        sql = [q['sql'] for q in queries if 'SAVEPOINT' not in q['sql']]
+        sql = [q["sql"] for q in queries if "SAVEPOINT" not in q["sql"]]
         batches = math.ceil(self.FILES / self.BATCH)
         file_inserts = [q for q in sql if q.startswith('INSERT INTO "core_chrisfile"')]
-        folder_inserts = [q for q in sql if q.startswith('INSERT INTO "core_chrisfolder"')]
-        claim_checks = [q for q in sql if q.startswith('SELECT 1 AS')
-                        and '"plugininstances_plugininstancelock"' in q]
+        folder_inserts = [
+            q for q in sql if q.startswith('INSERT INTO "core_chrisfolder"')
+        ]
+        claim_checks = [
+            q
+            for q in sql
+            if q.startswith("SELECT 1 AS")
+            and '"plugininstances_plugininstancelock"' in q
+        ]
         self.assertEqual(len(file_inserts), batches)
         # a batch's folders: two levels at most, a statement each
         self.assertLessEqual(len(folder_inserts), 2 * batches)
@@ -198,82 +218,92 @@ class ScaleTests(OutputRegistrationFixture, TestCase):
 
 
 class ResumeTests(OutputRegistrationFixture, TestCase):
-
     def setUp(self):
         super().setUp()
-        self.write([f'sub{i % 7}/f{i}.txt' for i in range(2500)])
+        self.write([f"sub{i % 7}/f{i}.txt" for i in range(2500)])
 
     def test_a_registration_a_dead_worker_left_is_resumed_once_per_file(self):
-        with fixed_batches(500), file_inserts(fail_at=3, error=Killed()), \
-                self.assertRaises(Killed):
+        with (
+            fixed_batches(500),
+            file_inserts(fail_at=3, error=Killed()),
+            self.assertRaises(Killed),
+        ):
             self.register()
 
         self.assertEqual(self.rows().count(), 1000)  # two batches committed
-        self.assertEqual(self.status(), ('registeringFiles', 0, ''))
+        self.assertEqual(self.status(), ("registeringFiles", 0, ""))
 
         with fixed_batches(500), CaptureQueriesContext(connection) as queries:
-            job = self.register()   # the task redelivered
+            job = self.register()  # the task redelivered
 
         self.assertTrue(job._resume)
-        self.assertEqual(self.status(), ('finishedSuccessfully', 2500 * 5, ''))
+        self.assertEqual(self.status(), ("finishedSuccessfully", 2500 * 5, ""))
         self.assertEqual(self.rows().count(), 2500)
-        inserts = [q['sql'] for q in queries
-                   if q['sql'].startswith('INSERT INTO "core_chrisfile"')]
+        inserts = [
+            q["sql"]
+            for q in queries
+            if q["sql"].startswith('INSERT INTO "core_chrisfile"')
+        ]
         # the batches the first run committed are not inserted again, and no insert
         # fails on a row there already
         self.assertEqual(len(inserts), 3)
-        self.assertFalse([sql for sql in inserts if 'ON CONFLICT' in sql])
+        self.assertFalse([sql for sql in inserts if "ON CONFLICT" in sql])
 
     def test_the_next_attempt_after_a_soft_time_limit_resumes(self):
-        with fixed_batches(1000), file_inserts(fail_at=2, error=SoftTimeLimitExceeded()), \
-                self.assertRaises(SoftTimeLimitExceeded):
+        with (
+            fixed_batches(1000),
+            file_inserts(fail_at=2, error=SoftTimeLimitExceeded()),
+            self.assertRaises(SoftTimeLimitExceeded),
+        ):
             self.register()
 
         with fixed_batches(1000):
             self.register()
 
-        self.assertEqual(self.status(), ('finishedSuccessfully', 2500 * 5, ''))
+        self.assertEqual(self.status(), ("finishedSuccessfully", 2500 * 5, ""))
         self.assertEqual(self.rows().count(), 2500)
 
 
 class RunAgainTests(OutputRegistrationFixture, TestCase):
-
     def test_a_run_again_finds_the_objects_the_first_run_renamed(self):
-        self.write(['a,b/c,d.txt', 'e.txt'])
+        self.write(["a,b/c,d.txt", "e.txt"])
         first = self.job()
         first._end_registration = mock.Mock(side_effect=Killed())
 
         with self.assertRaises(Killed):
             first.register_output()  # renamed the objects, then its worker died
 
-        self.assertTrue(self.storage.obj_exists(f'{self.output}/ab/cd.txt'))
+        self.assertTrue(self.storage.obj_exists(f"{self.output}/ab/cd.txt"))
         self.register()  # the job JSON names the objects as the plugin wrote them
 
-        self.assertEqual(self.status(), ('finishedSuccessfully', 10, ''))
-        self.assertEqual(sorted(self.rows().values_list('fname', flat=True)),
-                         [f'{self.output}/ab/cd.txt', f'{self.output}/e.txt'])
+        self.assertEqual(self.status(), ("finishedSuccessfully", 10, ""))
+        self.assertEqual(
+            sorted(self.rows().values_list("fname", flat=True)),
+            [f"{self.output}/ab/cd.txt", f"{self.output}/e.txt"],
+        )
 
     def test_a_run_again_after_the_renames_of_object_storage_finds_them(self):
-        self.write(['a,b/c,d.txt', 'e.txt'])
+        self.write(["a,b/c,d.txt", "e.txt"])
         first = self.job()
         # object storage's rename: each object copied to its new name and deleted
         first.storage_manager.sanitize_obj_names = types.MethodType(
-            StorageManager.sanitize_obj_names, first.storage_manager)
+            StorageManager.sanitize_obj_names, first.storage_manager
+        )
         first._end_registration = mock.Mock(side_effect=Killed())
 
         with self.assertRaises(Killed):
             first.register_output()
 
-        self.assertFalse(self.storage.obj_exists(f'{self.output}/a,b/c,d.txt'))
+        self.assertFalse(self.storage.obj_exists(f"{self.output}/a,b/c,d.txt"))
         self.register()
 
-        self.assertEqual(self.status(), ('finishedSuccessfully', 10, ''))
+        self.assertEqual(self.status(), ("finishedSuccessfully", 10, ""))
         self.assertEqual(self.rows().count(), 2)
 
     def test_the_renamed_objects_are_walked_again_at_once_after_a_slow_walk(self):
-        self.write(['a,b.txt', 'c.txt'])
+        self.write(["a,b.txt", "c.txt"])
         job = self.job()
-        job.storage_env = 'swift'
+        job.storage_env = "swift"
         clock, walk = Clock(), job.storage_manager.walk
         walks = []
 
@@ -283,10 +313,10 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
             return walk(folder, **kwargs)
 
         job.storage_manager.walk = slow
-        with mock.patch.object(abstractjobs, 'time', clock):
+        with mock.patch.object(abstractjobs, "time", clock):
             job.register_output()
 
-        self.assertEqual(self.status(), ('finishedSuccessfully', 10, ''))
+        self.assertEqual(self.status(), ("finishedSuccessfully", 10, ""))
         self.assertEqual((len(walks), clock.sleeps), (2, []))
 
     def test_a_run_overtaken_deletes_no_link_file_its_walk_meets(self):
@@ -306,99 +336,115 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
         self.assertTrue(self.storage.obj_exists(link))
 
     def test_a_run_overtaken_before_renaming_renames_nothing(self):
-        self.write(['a,b.txt', 'c.txt'])
+        self.write(["a,b.txt", "c.txt"])
         job = self.job()
         walk = job.storage_manager.walk
 
         def walked_then_overtaken(folder, **kwargs):
             yield from walk(folder, **kwargs)
             PluginInstanceLock.objects.filter(plugin_inst_id=self.inst.pk).update(
-                owner_token=NEWER_RUN)
+                owner_token=NEWER_RUN
+            )
 
         job.storage_manager.walk = walked_then_overtaken
         job.register_output()
 
-        self.assertTrue(self.storage.obj_exists(f'{self.output}/a,b.txt'))
-        self.assertEqual(self.status(), ('registeringFiles', 0, ''))
+        self.assertTrue(self.storage.obj_exists(f"{self.output}/a,b.txt"))
+        self.assertEqual(self.status(), ("registeringFiles", 0, ""))
 
     def test_files_missing_after_a_job_that_failed_keep_the_rows_found(self):
-        self.write(['a.txt', 'b.txt'])
-        self.names.append('gone.txt')
+        self.write(["a.txt", "b.txt"])
+        self.names.append("gone.txt")
 
-        with mock.patch.object(abstractjobs, 'time', Clock()), \
-                self.assertLogs('plugininstances.services', 'ERROR') as logs:
-            self.job('finishedWithError').register_output()
+        with (
+            mock.patch.object(abstractjobs, "time", Clock()),
+            self.assertLogs("plugininstances.services", "ERROR") as logs,
+        ):
+            self.job("finishedWithError").register_output()
 
-        self.assertIn('[CODE14,', logs.output[0])
-        self.assertEqual(self.status(), ('finishedWithError', 10, 'CODE14'))
+        self.assertIn("[CODE14,", logs.output[0])
+        self.assertEqual(self.status(), ("finishedWithError", 10, "CODE14"))
         self.assertEqual(self.rows().count(), 2)
 
     def test_the_files_of_a_zip_are_registered_once_when_run_again(self):
         archive = io.BytesIO()
-        with zipfile.ZipFile(archive, 'w') as zf:
-            zf.writestr('a.txt', '123')
-            zf.writestr('sub/b.txt', '45')
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("a.txt", "123")
+            zf.writestr("sub/b.txt", "45")
 
         for _ in range(2):  # the second run resumes the first
-            PluginInstance.objects.filter(pk=self.inst.pk).update(status='registeringFiles')
+            PluginInstance.objects.filter(pk=self.inst.pk).update(
+                status="registeringFiles"
+            )
             job = self.job()
             job.pfcon_client.pfcon_innetwork = False
             job._get_job_zip_data = mock.Mock(return_value=archive.getvalue())
             job.register_output()
 
-        self.assertEqual(self.status(), ('finishedSuccessfully', 5, ''))
-        self.assertEqual(sorted(self.rows().values_list('fname', flat=True)),
-                         [f'{self.output}/a.txt', f'{self.output}/sub/b.txt'])
+        self.assertEqual(self.status(), ("finishedSuccessfully", 5, ""))
+        self.assertEqual(
+            sorted(self.rows().values_list("fname", flat=True)),
+            [f"{self.output}/a.txt", f"{self.output}/sub/b.txt"],
+        )
 
     def test_an_overtaken_run_stops_before_its_next_batch_and_writes_nothing_more(self):
-        self.write([f'f{i}.txt' for i in range(30)])
+        self.write([f"f{i}.txt" for i in range(30)])
 
         def a_newer_run_claims_it():
             PluginInstanceLock.objects.filter(plugin_inst_id=self.inst.pk).update(
-                owner_token=NEWER_RUN)
+                owner_token=NEWER_RUN
+            )
 
         with fixed_batches(10), file_inserts(after=a_newer_run_claims_it):
             self.register()
 
         self.assertEqual(self.rows().count(), 10)
-        self.assertEqual(self.status(), ('registeringFiles', 0, ''))
+        self.assertEqual(self.status(), ("registeringFiles", 0, ""))
 
     def test_names_with_commas_are_left_alone_when_every_file_is_found(self):
-        self.write(['a.txt'])
-        Path(settings.MEDIA_ROOT, self.output, 'stray,b.txt').write_bytes(b'x')  # not the job's
+        self.write(["a.txt"])
+        Path(settings.MEDIA_ROOT, self.output, "stray,b.txt").write_bytes(
+            b"x"
+        )  # not the job's
         job = self.job()
 
-        with mock.patch.object(job.storage_manager, 'sanitize_obj_names') as rename:
+        with mock.patch.object(job.storage_manager, "sanitize_obj_names") as rename:
             job.register_output()
 
         rename.assert_not_called()
-        self.assertEqual(self.status(), ('finishedSuccessfully', 5, ''))
+        self.assertEqual(self.status(), ("finishedSuccessfully", 5, ""))
 
     def test_names_a_later_listing_shows_are_renamed_on_that_try(self):
-        self.write(['a,b.txt', 'c,d.txt'])
+        self.write(["a,b.txt", "c,d.txt"])
         job = self.job()
         storage = job.storage_manager
         # object storage's rename, and a listing that shows c,d.txt only from the second
-        storage.sanitize_obj_names = types.MethodType(StorageManager.sanitize_obj_names,
-                                                      storage)
+        storage.sanitize_obj_names = types.MethodType(
+            StorageManager.sanitize_obj_names, storage
+        )
         walk, walks = storage.walk, []
 
         def lagging(folder, **kwargs):
             walks.append(folder)
-            return (obj for obj in walk(folder, **kwargs)
-                    if len(walks) > 2 or not obj.path.endswith('c,d.txt'))
+            return (
+                obj
+                for obj in walk(folder, **kwargs)
+                if len(walks) > 2 or not obj.path.endswith("c,d.txt")
+            )
 
         storage.walk = lagging
-        with mock.patch.object(abstractjobs, 'time', Clock()):
+        with mock.patch.object(abstractjobs, "time", Clock()):
             job.register_output()
 
-        self.assertEqual(self.status(), ('finishedSuccessfully', 10, ''))
-        self.assertEqual(sorted(self.rows().values_list('fname', flat=True)),
-                         [f'{self.output}/ab.txt', f'{self.output}/cd.txt'])
+        self.assertEqual(self.status(), ("finishedSuccessfully", 10, ""))
+        self.assertEqual(
+            sorted(self.rows().values_list("fname", flat=True)),
+            [f"{self.output}/ab.txt", f"{self.output}/cd.txt"],
+        )
 
     def test_an_overtaken_run_looks_no_further_for_missing_files(self):
-        self.write(['a.txt'])
-        self.names.append('gone.txt')
+        self.write(["a.txt"])
+        self.names.append("gone.txt")
         job = self.job()
         walk, walks = job.storage_manager.walk, []
 
@@ -406,19 +452,19 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
             walks.append(folder)
             yield from walk(folder, **kwargs)
             PluginInstanceLock.objects.filter(plugin_inst_id=self.inst.pk).update(
-                owner_token=NEWER_RUN)
+                owner_token=NEWER_RUN
+            )
 
         job.storage_manager.walk = walked_then_overtaken
         clock = Clock()
-        with mock.patch.object(abstractjobs, 'time', clock):
+        with mock.patch.object(abstractjobs, "time", clock):
             job.register_output()
 
         self.assertEqual((len(walks), clock.sleeps), (1, [1]))
-        self.assertEqual(self.status(), ('registeringFiles', 0, ''))
+        self.assertEqual(self.status(), ("registeringFiles", 0, ""))
 
     def copy(self, source, size, destination):
-        """
-        A step of an assembly that copies the object at ``source`` of ``size`` bytes to
+        """A step of an assembly that copies the object at ``source`` of ``size`` bytes to
         ``destination`` in the output folder.
         """
         return lambda assembly: assembly.copy(
@@ -426,8 +472,8 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
         )
 
     def test_a_copy_lands_at_the_path_of_its_row_and_a_run_again_keeps_it(self):
-        source = 'home/foo/uploads/a,b.txt'
-        self.storage.upload_obj(source, b'123')
+        source = "home/foo/uploads/a,b.txt"
+        self.storage.upload_obj(source, b"123")
 
         for _ in range(2):  # a run again finds the copy and the row there
             assemble(self.job(), self.copy(source, 3, "home_foo_uploads/a,b.txt"))
@@ -444,8 +490,8 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
         )
 
     def test_a_copy_that_fails_fails_with_code09(self):
-        source = 'home/foo/uploads/a.txt'
-        self.storage.upload_obj(source, b'123')
+        source = "home/foo/uploads/a.txt"
+        self.storage.upload_obj(source, b"123")
         job = self.job()
 
         with (
@@ -457,13 +503,14 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
         ):
             assemble(job, self.copy(source, 3, "home_foo_uploads/a.txt"))
 
-        self.assertIn('[CODE09,', logs.output[0])
+        self.assertIn("[CODE09,", logs.output[0])
         self.assertEqual(job.c_plugin_inst.error_code, "CODE09")
         self.assertFalse(self.rows().exists())
 
     def test_a_link_file_that_cannot_be_written_fails_with_code09(self):
-        ChrisFolder.objects.get_or_create(path='home/foo/uploads',
-                                          defaults={'owner': self.user})
+        ChrisFolder.objects.get_or_create(
+            path="home/foo/uploads", defaults={"owner": self.user}
+        )
         job = self.job()
 
         with (
@@ -477,92 +524,100 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
                 job, lambda assembly: assembly.link("home/foo/uploads", assembly.output)
             )
 
-        self.assertIn('[CODE09,', logs.output[0])
-        self.assertEqual(job.c_plugin_inst.error_code, 'CODE09')
-        self.assertFalse(ChrisLinkFile.objects.filter(
-            parent_folder=self.inst.output_folder).exists())
+        self.assertIn("[CODE09,", logs.output[0])
+        self.assertEqual(job.c_plugin_inst.error_code, "CODE09")
+        self.assertFalse(
+            ChrisLinkFile.objects.filter(parent_folder=self.inst.output_folder).exists()
+        )
 
     def test_a_path_that_is_not_plain_is_not_expected(self):
         job = self.job()
 
-        for path in ('a/./b.txt', 'a/../b.txt', '../b.txt', 'a.chrislink', ', ,'):
+        for path in ("a/./b.txt", "a/../b.txt", "../b.txt", "a.chrislink", ", ,"):
             job._expect(path)
-        job._expect('a//b.txt')  # its empty name dropped
+        job._expect("a//b.txt")  # its empty name dropped
 
         # the rows are inserted in bulk, without the check of ChrisFile.save
-        self.assertEqual(job._expected, {'a/b.txt'})
+        self.assertEqual(job._expected, {"a/b.txt"})
 
     def test_a_plugin_link_file_another_run_deleted_is_no_failure(self):
         job = self.job()
-        missing = f'{self.output}/evil.chrislink'
+        missing = f"{self.output}/evil.chrislink"
 
-        job._refuse(missing, 'link file')  # gone already: no CODE07
+        job._refuse(missing, "link file")  # gone already: no CODE07
 
-        self.assertEqual(job.c_plugin_inst.error_code, '')
+        self.assertEqual(job.c_plugin_inst.error_code, "")
 
     def test_the_files_of_a_zip_with_commas_are_renamed_and_registered(self):
         archive = io.BytesIO()
-        with zipfile.ZipFile(archive, 'w') as zf:
-            zf.writestr('x,y/a,b.txt', '123')
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("x,y/a,b.txt", "123")
         job = self.job()
         job.pfcon_client.pfcon_innetwork = False
         job._get_job_zip_data = mock.Mock(return_value=archive.getvalue())
 
         job.register_output()
 
-        self.assertEqual(self.status(), ('finishedSuccessfully', 3, ''))
-        self.assertEqual(list(self.rows().values_list('fname', flat=True)),
-                         [f'{self.output}/xy/ab.txt'])
+        self.assertEqual(self.status(), ("finishedSuccessfully", 3, ""))
+        self.assertEqual(
+            list(self.rows().values_list("fname", flat=True)),
+            [f"{self.output}/xy/ab.txt"],
+        )
 
     def test_what_is_not_a_regular_file_or_a_folder_is_deleted_and_not_missing(self):
-        self.write(['a.txt'])
+        self.write(["a.txt"])
         media = Path(settings.MEDIA_ROOT)
         base = media / self.output
-        self.storage.upload_obj('home/foo/uploads/elsewhere/b.txt', b'b')
-        os.symlink(base / 'a.txt', base / 'link.txt')
-        os.symlink(base / 'a.txt', base / 'l,ink.txt')
-        os.symlink(media / 'home/foo/uploads/elsewhere', base / 'to_a_dir')
-        os.symlink(base / 'nowhere', base / 'dangling')
-        os.mkfifo(base / 'fifo')
+        self.storage.upload_obj("home/foo/uploads/elsewhere/b.txt", b"b")
+        os.symlink(base / "a.txt", base / "link.txt")
+        os.symlink(base / "a.txt", base / "l,ink.txt")
+        os.symlink(media / "home/foo/uploads/elsewhere", base / "to_a_dir")
+        os.symlink(base / "nowhere", base / "dangling")
+        os.mkfifo(base / "fifo")
         # a remote's file list may name them, and what is under a link to a folder
-        self.names += ['link.txt', 'l,ink.txt', 'to_a_dir/b.txt', 'dangling', 'fifo']
+        self.names += ["link.txt", "l,ink.txt", "to_a_dir/b.txt", "dangling", "fifo"]
 
         logging.disable(logging.INFO)  # setUp disables WARNING and below
-        with self.assertLogs('plugininstances.services', 'WARNING') as logs:
+        with self.assertLogs("plugininstances.services", "WARNING") as logs:
             self.register()
 
-        self.assertEqual(self.status(), ('finishedSuccessfully', 5, ''))
-        self.assertEqual(list(self.rows().values_list('fname', flat=True)),
-                         [f'{self.output}/a.txt'])
-        self.assertEqual([p.name for p in base.iterdir()], ['a.txt'])
+        self.assertEqual(self.status(), ("finishedSuccessfully", 5, ""))
+        self.assertEqual(
+            list(self.rows().values_list("fname", flat=True)), [f"{self.output}/a.txt"]
+        )
+        self.assertEqual([p.name for p in base.iterdir()], ["a.txt"])
         self.assertEqual(len(logs.output), 5)
-        self.assertTrue(all('symbolic link or special file' in line
-                            for line in logs.output))
-        self.assertTrue(self.storage.obj_exists('home/foo/uploads/elsewhere/b.txt'))
+        self.assertTrue(
+            all("symbolic link or special file" in line for line in logs.output)
+        )
+        self.assertTrue(self.storage.obj_exists("home/foo/uploads/elsewhere/b.txt"))
 
     def test_a_symbolic_link_that_cannot_be_deleted_fails_with_code07(self):
-        self.write(['a.txt'])
+        self.write(["a.txt"])
         base = Path(settings.MEDIA_ROOT) / self.output
-        os.symlink(base / 'a.txt', base / 'link.txt')
+        os.symlink(base / "a.txt", base / "link.txt")
         job = self.job()
 
         logging.disable(logging.INFO)  # setUp disables WARNING and below
-        with mock.patch.object(job.storage_manager, 'delete_obj',
-                               side_effect=PermissionError('denied')), \
-                self.assertLogs('plugininstances.services', 'WARNING') as logs:
+        with (
+            mock.patch.object(
+                job.storage_manager, "delete_obj", side_effect=PermissionError("denied")
+            ),
+            self.assertLogs("plugininstances.services", "WARNING") as logs,
+        ):
             job.register_output()
 
-        self.assertTrue(any('[CODE07,' in line for line in logs.output))
-        self.assertEqual(self.status(), ('cancelled', 0, 'CODE07'))
-        self.assertTrue((base / 'link.txt').is_symlink())
+        self.assertTrue(any("[CODE07," in line for line in logs.output))
+        self.assertEqual(self.status(), ("cancelled", 0, "CODE07"))
+        self.assertTrue((base / "link.txt").is_symlink())
 
     def test_the_copies_of_a_folder_leave_its_symbolic_links_out(self):
-        folder = 'home/foo/uploads/in'
+        folder = "home/foo/uploads/in"
         media = Path(settings.MEDIA_ROOT)
-        self.storage.upload_obj(f'{folder}/a.txt', b'a')
-        self.storage.upload_obj('home/foo/uploads/elsewhere/s.txt', b's')
-        os.symlink(media / 'home/foo/uploads/elsewhere/s.txt', media / folder / 'link')
-        os.symlink(media / 'home/foo/uploads/elsewhere', media / folder / 'to_a_dir')
+        self.storage.upload_obj(f"{folder}/a.txt", b"a")
+        self.storage.upload_obj("home/foo/uploads/elsewhere/s.txt", b"s")
+        os.symlink(media / "home/foo/uploads/elsewhere/s.txt", media / folder / "link")
+        os.symlink(media / "home/foo/uploads/elsewhere", media / folder / "to_a_dir")
         # rows of both folders, as when the second was a folder and not yet a link
         for path in (folder, f"{folder}/to_a_dir"):
             ChrisFolder.objects.get_or_create(path=path, defaults={"owner": self.user})
@@ -578,7 +633,7 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
 
         self.assertEqual([obj.path for obj in listed], [f"{folder}/a.txt"])
         copied = list(self.storage.walk(self.output, irregular=True))
-        self.assertEqual(copied, [(f'{self.output}/home_foo_uploads_in/a.txt', 1)])
+        self.assertEqual(copied, [(f"{self.output}/home_foo_uploads_in/a.txt", 1)])
         self.assertNotIsInstance(copied[0], IrregularFile)
         self.assertEqual(
             list(self.rows().values_list("fname", flat=True)),
@@ -586,46 +641,50 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
         )
 
     def test_a_copy_never_lands_where_a_link_the_plugin_wrote_points(self):
-        folder = 'home/foo/uploads/in'
+        folder = "home/foo/uploads/in"
         media = Path(settings.MEDIA_ROOT)
-        self.storage.upload_obj(f'{folder}/a.txt', b'a')
-        self.storage.upload_obj('home/bar/uploads/keep.txt', b'k')  # another user's
+        self.storage.upload_obj(f"{folder}/a.txt", b"a")
+        self.storage.upload_obj("home/bar/uploads/keep.txt", b"k")  # another user's
         out = media / self.output
         out.mkdir(parents=True, exist_ok=True)
-        os.symlink(media / 'home/bar/uploads', out / 'home_foo_uploads_in')
+        os.symlink(media / "home/bar/uploads", out / "home_foo_uploads_in")
         ChrisFolder.objects.get_or_create(path=folder, defaults={"owner": self.user})
         job = self.job()
 
-        with self.assertLogs('plugininstances.services', 'ERROR') as logs, \
-                self.assertRaisesRegex(ValueError, 'symbolic link'):
+        with (
+            self.assertLogs("plugininstances.services", "ERROR") as logs,
+            self.assertRaisesRegex(ValueError, "symbolic link"),
+        ):
             assemble(job, lambda assembly: assembly.copy_tree(folder))
 
-        self.assertIn('[CODE09,', logs.output[0])
-        self.assertEqual([p.name for p in (media / 'home/bar/uploads').iterdir()],
-                         ['keep.txt'])
+        self.assertIn("[CODE09,", logs.output[0])
+        self.assertEqual(
+            [p.name for p in (media / "home/bar/uploads").iterdir()], ["keep.txt"]
+        )
 
     def test_a_link_hides_no_listed_file_that_renaming_finds(self):
-        self.write(['a,'])  # expected as 'a', where the plugin also wrote a link
+        self.write(["a,"])  # expected as 'a', where the plugin also wrote a link
         base = Path(settings.MEDIA_ROOT) / self.output
-        os.symlink(base / 'a,', base / 'a')
+        os.symlink(base / "a,", base / "a")
 
         logging.disable(logging.INFO)  # setUp disables WARNING and below
-        with self.assertLogs('plugininstances.services', 'WARNING'):
+        with self.assertLogs("plugininstances.services", "WARNING"):
             self.register()
 
-        self.assertEqual(self.status(), ('finishedSuccessfully', 5, ''))
-        self.assertEqual(list(self.rows().values_list('fname', flat=True)),
-                         [f'{self.output}/a'])
-        self.assertFalse((base / 'a').is_symlink())
+        self.assertEqual(self.status(), ("finishedSuccessfully", 5, ""))
+        self.assertEqual(
+            list(self.rows().values_list("fname", flat=True)), [f"{self.output}/a"]
+        )
+        self.assertFalse((base / "a").is_symlink())
 
     def test_nothing_is_stored_in_an_output_its_plugin_may_still_write(self):
-        path = f'{self.output}/x.txt'
+        path = f"{self.output}/x.txt"
         serializer = UserFileSerializer()
         request = mock.Mock()
         request.user = self.user
 
         self.assertTrue(path_in_use(path))
-        self.assertTrue(path_in_use(f'{self.output}/sub/y.txt'))
+        self.assertTrue(path_in_use(f"{self.output}/sub/y.txt"))
         with (
             mock.patch.dict(serializer.context, {"request": request}, clear=True),
             self.assertRaisesRegex(ValidationError, "may still be running"),
@@ -652,10 +711,10 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
                 self.assertIs(path_in_use(path), in_use)
 
     def test_a_link_file_another_run_inserted_is_taken_if_it_links_the_same_path(self):
-        linked = 'home/foo/uploads'
-        ChrisFolder.objects.get_or_create(path=linked, defaults={'owner': self.user})
+        linked = "home/foo/uploads"
+        ChrisFolder.objects.get_or_create(path=linked, defaults={"owner": self.user})
         folder = self.inst.output_folder
-        name = linked.replace('/', '_')
+        name = linked.replace("/", "_")
         with mock.patch("core.models.connect_storage", return_value=self.storage):
             ChrisLinkFile(path=linked, owner=self.user, parent_folder=folder).save(
                 name=name
@@ -677,41 +736,54 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
         self.assertIn("[CODE09,", logs.output[0])
 
     def test_a_soft_time_limit_while_a_link_file_is_written_reaches_its_task(self):
-        link = ChrisLinkFile(path='home/foo/uploads', owner=self.user,
-                             parent_folder=self.inst.output_folder)
-        link.save(name='l')
+        link = ChrisLinkFile(
+            path="home/foo/uploads",
+            owner=self.user,
+            parent_folder=self.inst.output_folder,
+        )
+        link.save(name="l")
 
-        with mock.patch('core.models.connect_storage', return_value=self.storage), \
-                mock.patch.object(self.storage, 'delete_obj',
-                                  side_effect=SoftTimeLimitExceeded()), \
-                self.assertRaises(SoftTimeLimitExceeded):
-            link.save(name='l')
+        with (
+            mock.patch("core.models.connect_storage", return_value=self.storage),
+            mock.patch.object(
+                self.storage, "delete_obj", side_effect=SoftTimeLimitExceeded()
+            ),
+            self.assertRaises(SoftTimeLimitExceeded),
+        ):
+            link.save(name="l")
 
     def test_a_link_file_another_task_deleted_meanwhile_is_written_again(self):
-        link = ChrisLinkFile(path='home/foo/uploads', owner=self.user,
-                             parent_folder=self.inst.output_folder)
-        link.save(name='l')
+        link = ChrisLinkFile(
+            path="home/foo/uploads",
+            owner=self.user,
+            parent_folder=self.inst.output_folder,
+        )
+        link.save(name="l")
         storage, delete = self.storage, self.storage.delete_obj
 
         def deleted_first_by_another_task(path):
             delete(path)
             delete(path)  # nothing left: this task's delete comes second
 
-        with mock.patch('core.models.connect_storage', return_value=storage), \
-                mock.patch.object(storage, 'delete_obj', deleted_first_by_another_task):
-            link.save(name='l')
+        with (
+            mock.patch("core.models.connect_storage", return_value=storage),
+            mock.patch.object(storage, "delete_obj", deleted_first_by_another_task),
+        ):
+            link.save(name="l")
 
-        self.assertEqual(storage.download_obj(link.fname.name), b'home/foo/uploads')
+        self.assertEqual(storage.download_obj(link.fname.name), b"home/foo/uploads")
 
-        with mock.patch('core.models.connect_storage', return_value=storage), \
-                mock.patch.object(storage, 'delete_obj',
-                                  side_effect=RuntimeError('503')), \
-                self.assertRaisesRegex(RuntimeError, '503'):
-            link.save(name='l')  # still there: the delete failed
+        with (
+            mock.patch("core.models.connect_storage", return_value=storage),
+            mock.patch.object(storage, "delete_obj", side_effect=RuntimeError("503")),
+            self.assertRaisesRegex(RuntimeError, "503"),
+        ):
+            link.save(name="l")  # still there: the delete failed
 
     def test_a_link_file_counts_the_bytes_of_its_object(self):
-        ChrisFolder.objects.get_or_create(path='home/foo/uploads',
-                                          defaults={'owner': self.user})
+        ChrisFolder.objects.get_or_create(
+            path="home/foo/uploads", defaults={"owner": self.user}
+        )
         job = self.job()
 
         assemble(
@@ -719,8 +791,9 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
         )
 
         link = ChrisLinkFile.objects.get(parent_folder=self.inst.output_folder)
-        self.assertEqual(job.c_plugin_inst.size,
-                         len(self.storage.download_obj(link.fname.name)))
+        self.assertEqual(
+            job.c_plugin_inst.size, len(self.storage.download_obj(link.fname.name))
+        )
 
 
 class InputZipTests(OutputRegistrationFixture, TestCase):
@@ -793,8 +866,7 @@ class InputZipTests(OutputRegistrationFixture, TestCase):
 
 
 class InputPathTests(OutputRegistrationFixture, TestCase):
-    """
-    The paths whose objects the assembly of an output copies, or which its link files
+    """The paths whose objects the assembly of an output copies, or which its link files
     link (``LinkTargets``).
     """
 
@@ -807,8 +879,7 @@ class InputPathTests(OutputRegistrationFixture, TestCase):
         return lambda assembly: assembly.link(path, assembly.output)
 
     def refused(self, step, reason):
-        """
-        Run ``step`` as the assembly of the output, which fails with CODE17 for
+        """Run ``step`` as the assembly of the output, which fails with CODE17 for
         ``reason`` and adds nothing to it.
         """
         job, before = self.job(), list(self.storage.walk(self.output))
@@ -825,9 +896,7 @@ class InputPathTests(OutputRegistrationFixture, TestCase):
         self.assertEqual(list(self.storage.walk(self.output)), before)
 
     def folder(self, path):
-        """
-        A folder's row at ``path``, which the access check then finds.
-        """
+        """A folder's row at ``path``, which the access check then finds."""
         ChrisFolder.objects.get_or_create(path=path, defaults={"owner": self.user})
         return path
 
@@ -1121,8 +1190,7 @@ class InputPathTests(OutputRegistrationFixture, TestCase):
 
 
 class RunningOutputMoveTests(OutputRegistrationFixture, TestCase):
-    """
-    A folder that holds the output of a plugin instance whose job may still be running
+    """A folder that holds the output of a plugin instance whose job may still be running
     cannot be moved: the plugin would go on writing into it where it lands.
     """
 
@@ -1157,8 +1225,7 @@ class RunningOutputMoveTests(OutputRegistrationFixture, TestCase):
 
 
 class AssemblyInterruptionTests(OutputRegistrationFixture, TestCase):
-    """
-    A soft time limit, or a stop of a registration that another has taken over
+    """A soft time limit, or a stop of a registration that another has taken over
     (``Stopped``), while the assembly copies or writes link files reaches the
     registration as it is, with no error code.
     """
@@ -1214,8 +1281,7 @@ class AssemblyInterruptionTests(OutputRegistrationFixture, TestCase):
 
 
 class UnextpathTests(OutputRegistrationFixture, TestCase):
-    """
-    The registration of the output of a plugin with an 'unextpath' parameter, which adds
+    """The registration of the output of a plugin with an 'unextpath' parameter, which adds
     to it a copy of each object under the parameter's path, or a link file to the path.
     """
 
@@ -1298,8 +1364,7 @@ class UnextpathTests(OutputRegistrationFixture, TestCase):
 
 
 class MergeFixture(OutputRegistrationFixture):
-    """
-    A 'ts' plugin instance registering its output (``merge``), which its registration
+    """A 'ts' plugin instance registering its output (``merge``), which its registration
     assembles from the outputs of its input instances (``parent``) on the storage of the
     test (HARBOR-planning #156).
     """
@@ -1323,9 +1388,7 @@ class MergeFixture(OutputRegistrationFixture):
         }
 
     def parent(self, names, data=b"12345"):
-        """
-        A finished instance whose output holds ``names``, each with ``data``.
-        """
+        """A finished instance whose output holds ``names``, each with ``data``."""
         inst = self.instance("finishedSuccessfully")
         base = Path(settings.MEDIA_ROOT) / inst.get_output_path()
         for name in names:
@@ -1335,8 +1398,7 @@ class MergeFixture(OutputRegistrationFixture):
         return inst
 
     def merge(self, parents, filters=None, group=True, ids=None):
-        """
-        Make the instance registering its output a 'ts' instance of ``parents`` (or of
+        """Make the instance registering its output a 'ts' instance of ``parents`` (or of
         the ``ids`` given), with ``filters`` and ``groupByInstance`` as given.
         """
         inst = PluginInstance.objects.create(
@@ -1364,9 +1426,7 @@ class MergeFixture(OutputRegistrationFixture):
         return self.inst
 
     def merged(self):
-        """
-        The paths of the merge output's rows, relative to it, and what each object holds.
-        """
+        """The paths of the merge output's rows, relative to it, and what each object holds."""
         start = len(self.output) + 1
         return {
             fname[start:]: self.storage.download_obj(fname)
@@ -1374,9 +1434,7 @@ class MergeFixture(OutputRegistrationFixture):
         }
 
     def link(self, inst, name, target):
-        """
-        A link file of CUBE's named ``name`` in the output of ``inst`` to ``target``.
-        """
+        """A link file of CUBE's named ``name`` in the output of ``inst`` to ``target``."""
         folder = inst.output_folder
         with mock.patch("core.models.connect_storage", return_value=self.storage):
             ChrisLinkFile(path=target, owner=self.user, parent_folder=folder).save(

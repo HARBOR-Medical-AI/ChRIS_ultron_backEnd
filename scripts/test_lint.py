@@ -1,5 +1,4 @@
-"""
-Tests for scripts/lint.py, run in the dev image by ``just scripts-test``.
+"""Tests for scripts/lint.py, run in the dev image by ``just scripts-test``.
 
 A test that needs a repository makes one of its own (test_repo.RepositoryTestCase).
 """
@@ -19,12 +18,14 @@ from test_repo import RepositoryTestCase
 
 
 def edit(row, col, end_row, end_col, content=""):
-    return {"location": {"row": row, "column": col},
-            "end_location": {"row": end_row, "column": end_col}, "content": content}
+    return {
+        "location": {"row": row, "column": col},
+        "end_location": {"row": end_row, "column": end_col},
+        "content": content,
+    }
 
 
 class ApplyEditsTests(unittest.TestCase):
-
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -38,8 +39,9 @@ class ApplyEditsTests(unittest.TestCase):
     def test_crlf_line_ends_stay(self):
         text = "import os\r\nimport sys\r\nprint(sys)\r\n"
 
-        self.assertEqual(self.apply(text, [edit(1, 1, 2, 1)]),
-                         "import sys\r\nprint(sys)\r\n")
+        self.assertEqual(
+            self.apply(text, [edit(1, 1, 2, 1)]), "import sys\r\nprint(sys)\r\n"
+        )
 
     def test_a_form_feed_or_a_line_separator_ends_no_row(self):
         text = 's = "a b"\x0c\nimport os\nx = 1\n'
@@ -50,14 +52,16 @@ class ApplyEditsTests(unittest.TestCase):
         # Ruff's fix for an unused os: "sys, os" (columns 8 to 15) becomes "sys"
         text = "﻿import sys, os\nprint(sys)\n"
 
-        self.assertEqual(self.apply(text, [edit(1, 8, 1, 15, "sys")]),
-                         "﻿import sys\nprint(sys)\n")
+        self.assertEqual(
+            self.apply(text, [edit(1, 8, 1, 15, "sys")]), "﻿import sys\nprint(sys)\n"
+        )
 
     def test_columns_count_code_points(self):
         text = 'name = "café"; import os\nprint(name)\n'
 
-        self.assertEqual(self.apply(text, [edit(1, 14, 1, 25)]),
-                         'name = "café"\nprint(name)\n')
+        self.assertEqual(
+            self.apply(text, [edit(1, 14, 1, 25)]), 'name = "café"\nprint(name)\n'
+        )
 
     def test_adjacent_edits_apply_from_the_end(self):
         text = "a = 1\nb = 2\nc = 3\n"
@@ -67,7 +71,6 @@ class ApplyEditsTests(unittest.TestCase):
 
 
 class HelperTests(unittest.TestCase):
-
     def test_the_rows_an_edit_changes(self):
         self.assertEqual(lint.rows(edit(3, 1, 4, 1)), range(3, 4))
         self.assertEqual(lint.rows(edit(3, 5, 3, 9)), range(3, 4))
@@ -75,19 +78,21 @@ class HelperTests(unittest.TestCase):
 
     def test_the_subject_of_flake8_and_ruff_messages(self):
         for message, line, expected in (
-                ("'os' imported but unused", 3, "os"),
-                ("`os` imported but unused", 3, "os"),
-                ("'os.path as p' imported but unused", 3, "os.path"),
-                ("local variable 'x' is assigned to but never used", 3, "x"),
-                ("f-string is missing placeholders", 7, 7)):
+            ("'os' imported but unused", 3, "os"),
+            ("`os` imported but unused", 3, "os"),
+            ("'os.path as p' imported but unused", 3, "os.path"),
+            ("local variable 'x' is assigned to but never used", 3, "x"),
+            ("f-string is missing placeholders", 7, 7),
+        ):
             with self.subTest(message=message):
                 self.assertEqual(lint.subject(message, line), expected)
 
 
 class AdvisoriesTests(unittest.TestCase):
-
-    LOCK = ('[[package]]\nname = "botocore"\ndependencies = [\n    { name = "urllib3" },\n'
-            ']\n\n[[package]]\nname = "urllib3"\nversion = "2.7.0"\n')
+    LOCK = (
+        '[[package]]\nname = "botocore"\ndependencies = [\n    { name = "urllib3" },\n'
+        ']\n\n[[package]]\nname = "urllib3"\nversion = "2.7.0"\n'
+    )
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -96,11 +101,17 @@ class AdvisoriesTests(unittest.TestCase):
         self.tree = repo.Tree(directory.name)
 
     def test_one_advisory_from_two_databases_is_one_issue_on_the_first_reference(self):
-        vuln = {"dependency": {"name": "urllib3", "version": "2.7.0"},
-                "summary": "chunked", "fix_versions": ["2.8.0"]}
-        report = {"vulnerabilities": [
-            {**vuln, "id": "PYSEC-1", "aliases": ["GHSA-aaaa", "CVE-1"]},
-            {**vuln, "id": "GHSA-aaaa", "aliases": ["PYSEC-1"]}]}
+        vuln = {
+            "dependency": {"name": "urllib3", "version": "2.7.0"},
+            "summary": "chunked",
+            "fix_versions": ["2.8.0"],
+        }
+        report = {
+            "vulnerabilities": [
+                {**vuln, "id": "PYSEC-1", "aliases": ["GHSA-aaaa", "CVE-1"]},
+                {**vuln, "id": "GHSA-aaaa", "aliases": ["PYSEC-1"]},
+            ]
+        }
 
         with mock.patch.object(lint, "run", return_value=json.dumps(report)):
             issues = lint.advisories(self.tree, ["uv.lock"])
@@ -108,54 +119,67 @@ class AdvisoriesTests(unittest.TestCase):
         self.assertEqual(len(issues), 1)
         self.assertEqual(issues[0].line, 4)
         self.assertEqual(issues[0].text, '{ name = "urllib3" },')
-        self.assertEqual(issues[0].message, "urllib3 2.7.0: GHSA-aaaa chunked (fixed in 2.8.0)")
+        self.assertEqual(
+            issues[0].message, "urllib3 2.7.0: GHSA-aaaa chunked (fixed in 2.8.0)"
+        )
         self.assertEqual(issues[0].hint, "just lock-upgrade urllib3")
 
     def test_an_audit_that_fails_or_prints_no_json_is_a_failure(self):
         for effect in (repo.ToolError("uv audit exited 2: offline"), ["not json"]):
-            with self.subTest(effect=effect), \
-                    mock.patch.object(lint, "run", side_effect=effect), \
-                    self.assertRaisesRegex(repo.ToolError, "could not be audited"):
+            with (
+                self.subTest(effect=effect),
+                mock.patch.object(lint, "run", side_effect=effect),
+                self.assertRaisesRegex(repo.ToolError, "could not be audited"),
+            ):
                 lint.advisories(self.tree, ["uv.lock"])
 
 
 class ReportTests(unittest.TestCase):
-
     def issue(self, path, line, rule, message, hint=""):
         return repo.Issue(path, rule, f"text {line}", message, line, hint)
 
     def report(self, issues, new, show_all=False):
-        branch = SimpleNamespace(files=["a.py", "uv.lock"], deleted=[], base="0123456789ab",
-                                 ref="origin/master")
+        branch = SimpleNamespace(
+            files=["a.py", "uv.lock"],
+            deleted=[],
+            base="0123456789ab",
+            ref="origin/master",
+        )
         out = io.StringIO()
         with redirect_stdout(out):
             lint.report(branch, issues, new, show_all)
         return out.getvalue()
 
     def test_the_advisories_both_trees_have_are_listed_as_unsure(self):
-        old = self.issue("uv.lock", 4, "uv audit", "urllib3 2.7.0: GHSA-aaaa",
-                         "just lock-upgrade urllib3")
+        old = self.issue(
+            "uv.lock",
+            4,
+            "uv audit",
+            "urllib3 2.7.0: GHSA-aaaa",
+            "just lock-upgrade urllib3",
+        )
         older = self.issue("a.py", 2, "pyflakes F401", "'os' imported but unused")
         out = self.report([old, older], [])
 
         self.assertIn(" ?    4  uv audit", out)
         self.assertNotIn("'os' imported", out)
-        self.assertIn("1 issues there predate the branch: `just lint --all` lists them", out)
+        self.assertIn(
+            "1 issues there predate the branch: `just lint --all` lists them", out
+        )
         self.assertIn("1 advisories (? above)", out)
 
     def test_a_new_issue_fails_codacy_s_gate(self):
         new = self.issue("a.py", 2, "pyflakes F401", "'os' imported but unused")
         out = self.report([new], [new])
 
-        self.assertIn("1 new issues in 2 files changed since 0123456789 (origin/master)",
-                      out)
+        self.assertIn(
+            "1 new issues in 2 files changed since 0123456789 (origin/master)", out
+        )
         self.assertIn("Codacy fails a pull request on any new issue", out)
 
 
 class LintTestCase(RepositoryTestCase):
-    """
-    A repository of its own, and lint.py's ``main`` run in it.
-    """
+    """A repository of its own, and lint.py's ``main`` run in it."""
 
     def main(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -165,7 +189,6 @@ class LintTestCase(RepositoryTestCase):
 
 
 class CheckTests(LintTestCase):
-
     def test_a_moved_line_keeps_its_issue_old_and_a_new_one_is_reported(self):
         self.branch({"a.py": "import os\n\nx = 1\n"})
         self.write({"a.py": "x = 1\n\nimport os\n"})
@@ -184,7 +207,9 @@ class CheckTests(LintTestCase):
         self.branch({})
         self.write({"a.py": "x = 1\n"})
 
-        with mock.patch.object(lint, "pylint", side_effect=ValueError("Expecting value")):
+        with mock.patch.object(
+            lint, "pylint", side_effect=ValueError("Expecting value")
+        ):
             status, _, err = self.main("check")
 
         self.assertEqual(status, 2)
@@ -201,7 +226,6 @@ class CheckTests(LintTestCase):
 
 
 class FixTests(LintTestCase):
-
     def test_the_new_issue_is_fixed_and_the_old_one_of_the_same_name_is_left(self):
         old = "def a():\n    import os  # old\n    return 1\n"
         self.branch({"a.py": old})
@@ -209,8 +233,9 @@ class FixTests(LintTestCase):
 
         status, out, err = self.main("fix")
 
-        self.assertEqual((self.root / "a.py").read_text(),
-                         "def z():\n    return 2\n\n\n" + old)
+        self.assertEqual(
+            (self.root / "a.py").read_text(), "def z():\n    return 2\n\n\n" + old
+        )
         self.assertIn("Applied 1 fixes", out)
         self.assertEqual(status, 0, out + err)
 

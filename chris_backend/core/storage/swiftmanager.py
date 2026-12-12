@@ -1,6 +1,4 @@
-"""
-Swift storage manager module.
-"""
+"""Swift storage manager module."""
 
 import contextlib
 import logging
@@ -18,7 +16,6 @@ logger = logging.getLogger(__name__)
 
 
 class SwiftManager(ObjectStorageManager):
-
     #: Swift's default listing limit: the most objects a listing request may ask for
     PAGE_SIZE = 10000
 
@@ -30,25 +27,20 @@ class SwiftManager(ObjectStorageManager):
         self._conn = None
 
     def __get_connection(self):
-        """
-        The manager's connection to swift storage, made at the first call.
-        """
+        """The manager's connection to swift storage, made at the first call."""
         if self._conn is None:
             self._conn = self._new_connection()
         return self._conn
 
     def _new_connection(self, **params):
-        """
-        A new swiftclient ``Connection`` with the manager's parameters and ``params`` (a
+        """A new swiftclient ``Connection`` with the manager's parameters and ``params`` (a
         storage URL and a token to start with, say). Making it sends no request: it
         authenticates at its first one, where a failure surfaces.
         """
         return Connection(**self.conn_params, **params)
 
     def create_container(self):
-        """
-        Create the storage container.
-        """
+        """Create the storage container."""
         conn = self.__get_connection()
         try:
             conn.put_container(self.container_name)
@@ -56,14 +48,15 @@ class SwiftManager(ObjectStorageManager):
             logger.error(str(e))
             raise
 
-    def _objects(self, prefix: str, limit: Optional[int] = None) -> Iterator[StorageObject]:
+    def _objects(
+        self, prefix: str, limit: Optional[int] = None
+    ) -> Iterator[StorageObject]:
         for page in self._pages(prefix, limit):
             for obj in page:
-                yield StorageObject(obj['name'], obj['bytes'])
+                yield StorageObject(obj["name"], obj["bytes"])
 
     def _pages(self, prefix: str, limit: Optional[int] = None) -> Iterator[List[dict]]:
-        """
-        The objects whose names start with ``prefix`` (``name``, ``bytes``...), a page of
+        """The objects whose names start with ``prefix`` (``name``, ``bytes``...), a page of
         a listing request at a time, each after the last one's last name, ``limit``
         objects in all at most when given.
             - Without ``limit`` a request takes a page of Swift's own size (its listing
@@ -75,7 +68,7 @@ class SwiftManager(ObjectStorageManager):
         is listed twice.
         """
         conn = self.__get_connection()
-        marker, left = '', limit
+        marker, left = "", limit
 
         while left is None or left > 0:
             asked = self.PAGE_SIZE if left is None else min(left, self.PAGE_SIZE)
@@ -87,17 +80,16 @@ class SwiftManager(ObjectStorageManager):
                 if len(page) < asked:
                     return
                 left -= len(page)
-            marker = page[-1]['name']
+            marker = page[-1]["name"]
 
     def _list(self, conn, prefix: str, marker: str, limit: Optional[int]) -> List[dict]:
-        """
-        One page of a listing, the request made again on a failure, up to 5 tries.
-        """
+        """One page of a listing, the request made again on a failure, up to 5 tries."""
         attempt = 1
         while True:
             try:
-                return conn.get_container(self.container_name, prefix=prefix,
-                                          marker=marker, limit=limit)[1]
+                return conn.get_container(
+                    self.container_name, prefix=prefix, marker=marker, limit=limit
+                )[1]
             except ClientException as e:
                 logger.error(str(e))
                 if attempt == 5:
@@ -106,9 +98,7 @@ class SwiftManager(ObjectStorageManager):
                 time.sleep(0.4)
 
     def obj_exists(self, obj_path):
-        """
-        Return True/False if passed object exists in swift storage.
-        """
+        """Return True/False if passed object exists in swift storage."""
         conn = self.__get_connection()
         for i in range(5):
             try:
@@ -125,16 +115,16 @@ class SwiftManager(ObjectStorageManager):
                 return True
 
     def upload_obj(self, swift_path, contents, content_type=None):
-        """
-        Upload an object (a file contents) into swift storage.
-        """
+        """Upload an object (a file contents) into swift storage."""
         conn = self.__get_connection()
         for i in range(5):
             try:
-                conn.put_object(self.container_name,
-                                swift_path,
-                                contents=contents,
-                                content_type=content_type)
+                conn.put_object(
+                    self.container_name,
+                    swift_path,
+                    contents=contents,
+                    content_type=content_type,
+                )
             except ClientException as e:
                 logger.error(str(e))
                 if i == 4:
@@ -144,13 +134,13 @@ class SwiftManager(ObjectStorageManager):
                 break
 
     def download_obj(self, obj_path):
-        """
-        Download an object from swift storage.
-        """
+        """Download an object from swift storage."""
         conn = self.__get_connection()
         for i in range(5):
             try:
-                resp_headers, obj_contents = conn.get_object(self.container_name, obj_path)
+                resp_headers, obj_contents = conn.get_object(
+                    self.container_name, obj_path
+                )
             except ClientException as e:
                 logger.error(str(e))
                 if i == 4:
@@ -160,16 +150,14 @@ class SwiftManager(ObjectStorageManager):
                 return obj_contents
 
     def copy_obj(self, obj_path, dest_path):
-        """
-        Copy an object to a new destination in swift storage. One that is not there
+        """Copy an object to a new destination in swift storage. One that is not there
         (404) raises at once (``is_missing``): no request made again for it.
         """
         self._copy(self.__get_connection(), obj_path, dest_path)
 
     @contextlib.contextmanager
     def _copier(self) -> Iterator[Callable[[str, str], None]]:
-        """
-        Threads may not share a swiftclient ``Connection``: each thread of ``copy_objs``
+        """Threads may not share a swiftclient ``Connection``: each thread of ``copy_objs``
         makes its own at its first copy, and all are closed when the copies end. They
         start with the storage URL and the token of the manager's connection, so that
         the threads do not each ask Swift for one. A manager's connection with no token
@@ -199,10 +187,8 @@ class SwiftManager(ObjectStorageManager):
                 thread_conn.close()
 
     def _copy(self, conn, obj_path, dest_path):
-        """
-        ``copy_obj`` with the connection ``conn``.
-        """
-        dest = os.path.join('/' + self.container_name, dest_path.lstrip('/'))
+        """``copy_obj`` with the connection ``conn``."""
+        dest = os.path.join("/" + self.container_name, dest_path.lstrip("/"))
         for i in range(5):
             try:
                 conn.copy_object(self.container_name, obj_path, dest)
@@ -217,8 +203,7 @@ class SwiftManager(ObjectStorageManager):
                 break
 
     def delete_obj(self, obj_path):
-        """
-        Delete an object from swift storage: one that is not there (404) counts as
+        """Delete an object from swift storage: one that is not there (404) counts as
         deleted.
         """
         conn = self.__get_connection()

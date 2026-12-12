@@ -1,18 +1,23 @@
 from dataclasses import dataclass
 from typing import TypedDict, NewType, List, Any, Optional, Sequence, Tuple, Dict, Union
 
-from pipelines.models import PluginPiping, DefaultPipingStrParameter, DefaultPipingIntParameter, \
-    DefaultPipingFloatParameter, DefaultPipingBoolParameter
+from pipelines.models import (
+    PluginPiping,
+    DefaultPipingStrParameter,
+    DefaultPipingIntParameter,
+    DefaultPipingFloatParameter,
+    DefaultPipingBoolParameter,
+)
 from plugins.fields import CPUInt, MemoryInt
 from plugins.models import ComputeResource, PluginParameter
 
-PipingId = NewType('PipingId', int)
-ComputeResourceName = NewType('ComputeResourceName', str)
+PipingId = NewType("PipingId", int)
+ComputeResourceName = NewType("ComputeResourceName", str)
 DefaultPipingParameter = Union[
     DefaultPipingStrParameter,
     DefaultPipingIntParameter,
     DefaultPipingFloatParameter,
-    DefaultPipingBoolParameter
+    DefaultPipingBoolParameter,
 ]
 
 
@@ -22,10 +27,10 @@ class GivenWorkflowPluginParameterDefault(TypedDict):
 
 
 class GivenNodeInfo(TypedDict):
-    """
-    Values which client may submit when creating a workflow instance
+    """Values which client may submit when creating a workflow instance
     to customize how plugin instances are created from their respective piping.
     """
+
     piping_id: PipingId
     compute_resource_name: Optional[ComputeResourceName]
     title: str
@@ -38,9 +43,8 @@ class GivenNodeInfo(TypedDict):
 
 @dataclass(frozen=True)
 class WorkflowPluginInstanceTemplate:
-    """
-    Resolved data ready to be used to create a plugin instance.
-    """
+    """Resolved data ready to be used to create a plugin instance."""
+
     piping: PluginPiping
     compute_resource: ComputeResource
     title: str
@@ -53,32 +57,38 @@ class WorkflowPluginInstanceTemplate:
 
 @dataclass(frozen=True)
 class WorkflowPluginInstanceTemplateFactory:
-    """
-    Converter for :class:`GivenNodeInfo` to :class:`WorkflowPluginInstanceTemplate`
-    """
+    """Converter for :class:`GivenNodeInfo` to :class:`WorkflowPluginInstanceTemplate`"""
+
     tree: Dict[PipingId, Dict]
 
     def get_piping(self, piping_id: PipingId) -> PluginPiping:
-        return self.tree[piping_id]['piping']
+        return self.tree[piping_id]["piping"]
 
-    def get_compute_resource(self, piping: PluginPiping, name: Optional[ComputeResourceName]) -> ComputeResource:
+    def get_compute_resource(
+        self, piping: PluginPiping, name: Optional[ComputeResourceName]
+    ) -> ComputeResource:
         compute_resources = piping.plugin.compute_resources
         if name:
             compute_resources = compute_resources.filter(name=name)
         return compute_resources.first()
 
     def inflate(self, node_info: GivenNodeInfo) -> WorkflowPluginInstanceTemplate:
-        piping = self.get_piping(node_info['piping_id'])
+        piping = self.get_piping(node_info["piping_id"])
         return WorkflowPluginInstanceTemplate(
             piping=piping,
-            compute_resource=self.get_compute_resource(piping, node_info['compute_resource_name']),
-            title=node_info['title'],
-            params=self._reconcile_params(node_info['plugin_parameter_defaults'], piping),
-            cpu_limit=self._resolve_cpu(node_info.get('cpu_limit'), piping),
-            memory_limit=self._resolve_memory(node_info.get('memory_limit'), piping),
-            number_of_workers=self._resolve_int(node_info.get('number_of_workers'),
-                                                piping.number_of_workers),
-            gpu_limit=self._resolve_int(node_info.get('gpu_limit'), piping.gpu_limit),
+            compute_resource=self.get_compute_resource(
+                piping, node_info["compute_resource_name"]
+            ),
+            title=node_info["title"],
+            params=self._reconcile_params(
+                node_info["plugin_parameter_defaults"], piping
+            ),
+            cpu_limit=self._resolve_cpu(node_info.get("cpu_limit"), piping),
+            memory_limit=self._resolve_memory(node_info.get("memory_limit"), piping),
+            number_of_workers=self._resolve_int(
+                node_info.get("number_of_workers"), piping.number_of_workers
+            ),
+            gpu_limit=self._resolve_int(node_info.get("gpu_limit"), piping.gpu_limit),
         )
 
     @staticmethod
@@ -98,31 +108,36 @@ class WorkflowPluginInstanceTemplateFactory:
         return piping_value if value is None else value
 
     @classmethod
-    def _reconcile_params(cls,
-                          plugin_parameter_defaults: List[GivenWorkflowPluginParameterDefault],
-                          piping: PluginPiping
-                          ) -> Sequence[Tuple[PluginParameter, Any]]:
+    def _reconcile_params(
+        cls,
+        plugin_parameter_defaults: List[GivenWorkflowPluginParameterDefault],
+        piping: PluginPiping,
+    ) -> Sequence[Tuple[PluginParameter, Any]]:
         piping_default_params = []
         piping_default_params.extend(list(piping.string_param.all()))
         piping_default_params.extend(list(piping.integer_param.all()))
         piping_default_params.extend(list(piping.float_param.all()))
         piping_default_params.extend(list(piping.boolean_param.all()))
-        reconciled_params = (cls._reconcile_param(p, plugin_parameter_defaults) for p in piping_default_params)
+        reconciled_params = (
+            cls._reconcile_param(p, plugin_parameter_defaults)
+            for p in piping_default_params
+        )
         return [p for p in reconciled_params if p is not None]
 
     @staticmethod
-    def _reconcile_param(default_param: DefaultPipingParameter,
-                         plugin_parameter_defaults: List[GivenWorkflowPluginParameterDefault]
-                         ) -> Optional[Tuple[PluginParameter, Any]]:
+    def _reconcile_param(
+        default_param: DefaultPipingParameter,
+        plugin_parameter_defaults: List[GivenWorkflowPluginParameterDefault],
+    ) -> Optional[Tuple[PluginParameter, Any]]:
         plugin_param = default_param.plugin_param
-        l = [d for d in plugin_parameter_defaults if d.get('name') == plugin_param.name]
+        l = [d for d in plugin_parameter_defaults if d.get("name") == plugin_param.name]
 
         default_value = None
         if plugin_param.get_default() is not None:
             default_value = plugin_param.get_default().value
 
         if l:
-            param_default = l[0]['default']
+            param_default = l[0]["default"]
             return plugin_param, param_default
         elif default_param.value != default_value:
             # if default piping parameter value is different from the plugin's

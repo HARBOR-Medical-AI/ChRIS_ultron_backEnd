@@ -1,4 +1,3 @@
-
 import logging
 
 from celery import shared_task
@@ -14,14 +13,13 @@ def delete_folder(self, folder_id):
         folder = ChrisFolder.objects.get(id=folder_id)
 
         if not folder.is_pending_deletion():
-            return # idempotent safety
+            return  # idempotent safety
 
         folder.delete()
     except ChrisFolder.DoesNotExist:
         pass
     except Exception as e:
         ChrisFolder.objects.filter(id=folder_id).update(  # atomic update
-            deletion_status=ChrisFolder.DeletionStatus.FAILED,
-            deletion_error=str(e)
+            deletion_status=ChrisFolder.DeletionStatus.FAILED, deletion_error=str(e)
         )
         raise

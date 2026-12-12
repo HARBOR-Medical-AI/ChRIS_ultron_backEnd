@@ -1,5 +1,4 @@
-"""
-Signal receivers that maintain the denormalized counters on
+"""Signal receivers that maintain the denormalized counters on
 :class:`dicomweb.models.PACSStudy`.
 
 A study row carries ``NumberOfStudyRelatedSeries`` and
@@ -36,6 +35,7 @@ deleted first -- each firing ``post_delete`` while the series (and thus its
 The net effect drops both counters correctly. Updates that target a
 since-deleted study match zero rows and are harmless no-ops.
 """
+
 import logging
 
 from django.db.models import F
@@ -58,10 +58,11 @@ def _study_id_for_series(series_id):
     from inside a receiver. Both instance-counter receivers use it so the
     increment and decrement paths resolve the study identically.
     """
-    return (PACSSeries.objects
-            .filter(pk=series_id)
-            .values_list('study_id', flat=True)
-            .first())
+    return (
+        PACSSeries.objects.filter(pk=series_id)
+        .values_list("study_id", flat=True)
+        .first()
+    )
 
 
 @receiver(post_save, sender=PACSSeries)
@@ -69,7 +70,8 @@ def increment_study_series_count(sender, instance, created, **kwargs):
     """Bump ``NumberOfStudyRelatedSeries`` when a new series joins a study."""
     if created and instance.study_id:
         PACSStudy.objects.filter(pk=instance.study_id).update(
-            NumberOfStudyRelatedSeries=F('NumberOfStudyRelatedSeries') + 1)
+            NumberOfStudyRelatedSeries=F("NumberOfStudyRelatedSeries") + 1
+        )
 
 
 @receiver(post_delete, sender=PACSSeries)
@@ -77,7 +79,8 @@ def decrement_study_series_count(sender, instance, **kwargs):
     """Drop ``NumberOfStudyRelatedSeries`` when a series leaves a study."""
     if instance.study_id:
         PACSStudy.objects.filter(pk=instance.study_id).update(
-            NumberOfStudyRelatedSeries=F('NumberOfStudyRelatedSeries') - 1)
+            NumberOfStudyRelatedSeries=F("NumberOfStudyRelatedSeries") - 1
+        )
 
 
 @receiver(post_save, sender=PACSInstance)
@@ -87,7 +90,8 @@ def increment_study_instance_count(sender, instance, created, **kwargs):
         study_id = _study_id_for_series(instance.series_id)
         if study_id:
             PACSStudy.objects.filter(pk=study_id).update(
-                NumberOfStudyRelatedInstances=F('NumberOfStudyRelatedInstances') + 1)
+                NumberOfStudyRelatedInstances=F("NumberOfStudyRelatedInstances") + 1
+            )
 
 
 @receiver(post_delete, sender=PACSInstance)
@@ -96,4 +100,5 @@ def decrement_study_instance_count(sender, instance, **kwargs):
     study_id = _study_id_for_series(instance.series_id)
     if study_id:
         PACSStudy.objects.filter(pk=study_id).update(
-            NumberOfStudyRelatedInstances=F('NumberOfStudyRelatedInstances') - 1)
+            NumberOfStudyRelatedInstances=F("NumberOfStudyRelatedInstances") - 1
+        )
