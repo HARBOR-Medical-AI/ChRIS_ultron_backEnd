@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Local settings
+"""Local settings.
 
 - Run in Debug mode
 - Use console backend for emails
@@ -179,8 +179,7 @@ DATABASES["default"]["PORT"] = "5432"
 DATABASES["default"]["OPTIONS"] = {
     "pool": {"min_size": 1, "max_size": 2, "timeout": 10}
 }
-# Apply the QIDO-RS fuzzy-matching similarity threshold GUC (see common.py),
-# whether or not the connection pool branch above ran.
+# Apply the QIDO-RS fuzzy-matching threshold GUC (see common.py).
 apply_dicomweb_fuzzy_threshold(DATABASES["default"])
 
 # Mail settings

@@ -1,13 +1,14 @@
 """DRF renderers for the DICOMweb surface.
 
 ``DicomJsonRenderer`` encodes the native-model representation built by
-:mod:`dicomweb.dicomnative` (a dataset ``list[DicomAttribute]`` or a list of such
-datasets) into a DICOM JSON Model response (PS3.18 §F, ``application/dicom+json``).
-It subclasses DRF's ``JSONRenderer`` so it plugs into content negotiation and
-reuses DRF's JSON machinery.
+:mod:`dicomweb.dicomnative` into a DICOM JSON Model response (PS3.18 §F,
+``application/dicom+json``). That representation is a dataset
+(``list[DicomAttribute]``) or a list of such datasets. ``DicomJsonRenderer``
+subclasses DRF's ``JSONRenderer``, so it plugs into content negotiation and reuses
+DRF's JSON machinery.
 
-The DICOM JSON Model encoding rules that belong to the JSON Model (rather than
-the native model) live here, and ``_render_dataset`` is their single owner —
+The DICOM JSON Model encoding rules that belong to the JSON Model, rather than the
+native model, live here. ``_render_dataset`` is their single owner, and
 ``DicomJsonEncoder`` only supplies the temporal wire forms:
 
   * binary/bulk VRs (OB, OW, …) and attributes carrying bulk data rejected —
@@ -50,13 +51,13 @@ _TEMPORAL_VRS = frozenset({"DA", "DT", "TM"})
 
 
 class DicomJsonEncoder(JSONEncoder):
-    """JSON encoder that serializes temporal stdlib types to their DICOM wire
-    forms (DA ``YYYYMMDD``, TM ``HHMMSS[.FFFFFF]``,
-    DT ``YYYYMMDDHHMMSS[.FFFFFF][&ZZXX]``) rather than ISO-8601. Everything
-    else defers to DRF's encoder, which cannot serialize a
-    :class:`DicomAttribute`: attributes are encoded by ``_render_dataset``
-    only, so one that escapes it fails loudly instead of being emitted
-    without the JSON Model value rules.
+    """JSON encoder that writes temporal stdlib types in their DICOM wire forms.
+
+    The forms are DA ``YYYYMMDD``, TM ``HHMMSS[.FFFFFF]`` and
+    DT ``YYYYMMDDHHMMSS[.FFFFFF][&ZZXX]``, rather than ISO-8601. Everything else
+    defers to DRF's encoder, which cannot serialize a :class:`DicomAttribute`.
+    Attributes are encoded by ``_render_dataset`` only, so one that escapes it fails
+    loudly instead of being emitted without the JSON Model value rules.
     """
 
     @override
@@ -102,8 +103,9 @@ class DicomJsonRenderer(JSONRenderer):
 
 
 class ApplicationJsonDicomRenderer(DicomJsonRenderer):
-    """The same DICOM JSON Model bytes advertised as ``application/json``. QIDO-RS
-    requires ``Accept: application/json`` be treated as equivalent to
+    """The same DICOM JSON Model bytes, advertised as ``application/json``.
+
+    QIDO-RS requires ``Accept: application/json`` be treated as equivalent to
     ``application/dicom+json`` (PS3.18 §10.6.2), and it is handy for curl.
 
     NOTE: DRF's built-in JSONRenderer also claims ``application/json`` and
@@ -116,11 +118,12 @@ class ApplicationJsonDicomRenderer(DicomJsonRenderer):
 
 
 class DicomWebRendererMixin:
-    """Renderers for the DICOMweb surface. Assigns (never appends to)
-    ``renderer_classes``: DRF's built-in JSONRenderer cannot serialize a
-    DicomAttribute payload, so it must not be inherited from
-    DEFAULT_RENDERER_CLASSES on any dicomweb view. DicomJsonRenderer comes
-    first so ``Accept: */*`` and a missing Accept header negotiate to
+    """Renderers for the DICOMweb surface.
+
+    Assigns (never appends to) ``renderer_classes``. DRF's built-in JSONRenderer
+    cannot serialize a DicomAttribute payload, so it must not be inherited from
+    DEFAULT_RENDERER_CLASSES on any dicomweb view. DicomJsonRenderer comes first so
+    ``Accept: */*`` and a missing Accept header negotiate to
     ``application/dicom+json``.
     """
 
@@ -128,14 +131,14 @@ class DicomWebRendererMixin:
 
 
 def _is_dataset(data):
-    """A DICOM Data Set is a list of DicomAttribute (§F.2.2)."""
+    """Tell whether a payload is a DICOM Data Set: a list of DicomAttribute (§F.2.2)."""
     return isinstance(data, list) and all(
         isinstance(elem, DicomAttribute) for elem in data
     )
 
 
 def _is_list_of_datasets(data):
-    """A multi-result payload: a non-empty list whose every element is a dataset."""
+    """Tell whether a payload is a result list: a non-empty list of datasets only."""
     return (
         isinstance(data, list)
         and bool(data)
@@ -144,24 +147,22 @@ def _is_list_of_datasets(data):
 
 
 def _to_json_model(data):
-    """Convert a response payload into its DICOM JSON Model form.
-
-    A top-level dataset (or bare attribute) becomes the response's top-level
-    array holding its one DICOM JSON object (§F.2.1). Every other payload — a
-    list of datasets, a DRF error value, a paginated dict — takes the form
-    ``_to_json_model_object`` gives it.
-    """
+    """Convert a response payload into its DICOM JSON Model form."""
     rendered = _to_json_model_object(data)
+    # A top-level dataset or bare attribute becomes the top-level array of its one
+    # DICOM JSON object (§F.2.1). Any other payload keeps its object form: a list of
+    # datasets, a DRF error value or a paginated dict.
     if isinstance(data, DicomAttribute) or (data and _is_dataset(data)):
         return [rendered]
     return rendered
 
 
 def _to_json_model_object(data):
-    """The JSON Model object form of an embedded value: a dataset or bare
-    attribute becomes its tag→attribute object (§F.2.2), a list of datasets
-    an array of such objects, containers are walked, and anything without
-    DICOM content passes through unchanged.
+    """Return the JSON Model object form of an embedded value.
+
+    A dataset or bare attribute becomes its tag→attribute object (§F.2.2). A list of
+    datasets becomes an array of such objects. Containers are walked, and anything
+    without DICOM content passes through unchanged.
     """
     if isinstance(data, DicomAttribute):
         return _render_dataset([data])
@@ -177,9 +178,7 @@ def _to_json_model_object(data):
 
 
 def _render_dataset(attributes):
-    """Render a dataset (``list[DicomAttribute]``) as its DICOM JSON object: a
-    map of canonical tag to attribute object.
-    """
+    """Render a dataset as its DICOM JSON object: canonical tag to attribute object."""
     result = {normalize_tag(attr.tag): _render_attribute(attr) for attr in attributes}
     # §F.2.2 "shall": attribute objects ordered by property name ascending.
     # Tags are canonical 8-char uppercase hex, so lexicographic order
@@ -188,8 +187,10 @@ def _render_dataset(attributes):
 
 
 def _render_attribute(attr):
-    """Render one attribute as its DICOM JSON attribute object (§F.2.2): its
-    ``"vr"`` plus a ``"Value"`` array, omitted for an empty attribute (§F.2.5).
+    """Render one attribute as its DICOM JSON attribute object (§F.2.2).
+
+    The object holds its ``"vr"`` plus a ``"Value"`` array, omitted for an empty
+    attribute (§F.2.5).
     """
     if (
         attr.VR in _BINARY_VRS
@@ -211,8 +212,14 @@ def _render_attribute(attr):
 
 
 def _coerce(vr, value):
-    """Coerce a native value into its DICOM JSON Model form, or ``None`` when the
-    attribute is empty (the caller then omits ``"Value"``).
+    """Coerce a native value into its DICOM JSON Model form.
+
+    Return ``None`` when the attribute is empty: the caller then omits ``"Value"``.
+
+    Empty elements of a multi-valued attribute are kept as JSON null (§F.2.5). They are
+    never dropped and never "", which preserves value multiplicity and position. One
+    exception comes from the binary encoding the list stands for. A lone empty element
+    is VM=1 with Value Length 0: an empty attribute, rendered with no "Value" key.
     """
     if value is None or value == "" or value == []:
         return None
@@ -222,11 +229,7 @@ def _coerce(vr, value):
         # Render each item recursively (an empty item becomes {}, §F.2.5).
         return [_render_dataset(item) for item in value]
     if isinstance(value, (list, tuple)):
-        # §F.2.5: empty elements of a multi-valued attribute are kept as JSON
-        # null (never dropped, never ""), preserving value multiplicity and
-        # position. One exception, per the binary encoding the list models:
-        # a single empty element is VM=1 with Value Length 0 — an empty
-        # attribute, rendered with no "Value" key.
+        # Empty elements stay as JSON null, except a lone one (§F.2.5).
         coerced = [_coerce_scalar(vr, v) for v in value]
         if all(c is None for c in coerced) and len(coerced) == 1:
             return None
@@ -244,13 +247,9 @@ def _coerce_scalar(vr, value):
         # DICOM JSON encodes it as an 8-char uppercase hex string, not a number.
         return normalize_tag(value)
     if vr in _TEMPORAL_VRS:
-        # Kept as the stdlib datetime type the caller supplies; DicomJsonEncoder
-        # renders the wire form. An already-formatted string passes through and
-        # is emitted verbatim.
-        # A datetime in a DA or TM slot is narrowed to its date or time: the
-        # full DT wire form is not a valid DA or TM value. A date in a DT slot
-        # is left as is and renders as YYYYMMDD, a valid DT whose trailing null
-        # components mark it as precise to the day (PS3.5 §6.2).
+        # DicomJsonEncoder renders the stdlib types. A formatted string goes out as is.
+        # A datetime is narrowed for DA or TM, whose values cannot take the DT form.
+        # A date stays a date for DT: YYYYMMDD is a valid DT precise to the day.
         if isinstance(value, datetime):
             if vr == "DA":
                 return value.date()

@@ -77,9 +77,7 @@ class TaggingSerializerTests(SerializerTests):
         Tagging.objects.get_or_create(tag=tag, feed=feed)
 
     def test_create(self):
-        """Test whether overriden 'create' method raises a ValidationError when a new
-        tagging already exists in the DB.
-        """
+        """Test that create raises a ValidationError for a tagging already in the DB."""
         feed = Feed.objects.get(name=self.feedname)
         tag = Tag.objects.get(name="Tag1")
         data = {"tag": tag, "feed": feed}
@@ -88,9 +86,7 @@ class TaggingSerializerTests(SerializerTests):
             tagging_serializer.create(data)
 
     def test_validate_tag(self):
-        """Test whether custom validate_tag method returns a tag instance or
-        raises a serializers.ValidationError.
-        """
+        """Test that validate_tag returns the tag, or raises a ValidationError."""
         feed = Feed.objects.get(name=self.feedname)
         tag = Tag.objects.get(name="Tag1")
         data = {"tag": tag, "feed": feed}
@@ -108,9 +104,7 @@ class TaggingSerializerTests(SerializerTests):
             tagging_serializer.validate_tag(tag.id + 1)  # error if tag not found in DB
 
     def test_validate_feed(self):
-        """Test whether custom validate_feed method returns a feed instance or
-        raises a serializers.ValidationError.
-        """
+        """Test that validate_feed returns the feed, or raises a ValidationError."""
         feed = Feed.objects.get(name=self.feedname)
         tag = Tag.objects.get(name="Tag1")
         data = {"tag": tag, "feed": feed}
@@ -142,10 +136,9 @@ class FeedSerializerTests(SerializerTests):
         self.feed_serializer = FeedSerializer(feed)
 
     def test_update_saves_only_the_fields_the_request_changes(self):
-        """Test whether overriden update method leaves alone what the request did not
-        change: a deletion requested since it read the feed.
-        """
+        """Test that update leaves alone the fields the request did not change."""
         feed = self.feed_serializer.instance
+        # A deletion requested since the request read the feed.
         Feed.objects.filter(pk=feed.pk).update(deletion_status="pending")
 
         self.feed_serializer.update(feed, {"name": "renamed"})
@@ -164,32 +157,24 @@ class FeedSerializerTests(SerializerTests):
         self.assertEqual(list(feed.shared_users.all()), [other])
 
     def test_get_started_jobs(self):
-        """Test whether overriden get_created_jobs method returns the correct number of
-        associated plugin instances in 'created' status.
-        """
+        """Test that get_created_jobs counts plugin instances in 'created' status."""
         count = self.feed_serializer.get_created_jobs(self.feed_serializer.instance)
         self.assertEqual(count, 1)
 
     def test_get_finished_jobs(self):
-        """Test whether overriden get_finished_jobs method returns the correct number of
-        associated plugin instances in 'finishedSuccessfully' status.
-        """
+        """Test that get_finished_jobs counts the finishedSuccessfully instances."""
         count = self.feed_serializer.get_finished_jobs(self.feed_serializer.instance)
         self.assertEqual(count, 0)
 
     def test_get_errored_jobs(self):
-        """Test whether overriden get_errored_jobs method returns the correct number of
-        associated plugin instances in 'finishedWithError' status.
-        """
+        """Test that get_errored_jobs counts the finishedWithError instances."""
         started_jobs = self.feed_serializer.get_errored_jobs(
             self.feed_serializer.instance
         )
         self.assertEqual(started_jobs, 0)
 
     def test_get_cancelled_jobs(self):
-        """Test whether overriden get_cancelled_jobs method returns the correct number of
-        associated plugin instances in 'cancelled' status.
-        """
+        """Test that get_cancelled_jobs counts the cancelled plugin instances."""
         started_jobs = self.feed_serializer.get_cancelled_jobs(
             self.feed_serializer.instance
         )

@@ -4,9 +4,7 @@ from rest_framework import permissions
 
 
 class IsChrisOrIsPACSUserReadOnly(permissions.BasePermission):
-    """Custom permission to only allow superuser 'chris' to create it.
-    Read only is allowed to other users in the pacs_users group.
-    """
+    """Let only chris write; pacs_users members may read."""
 
     @override
     def has_permission(self, request, view):
@@ -22,9 +20,7 @@ class IsChrisOrIsPACSUserReadOnly(permissions.BasePermission):
 
 
 class IsChrisOrIsPACSUserOrReadOnly(permissions.BasePermission):
-    """Custom permission to only allow superuser 'chris' and other users in the pacs_users
-    group to create objects. Read only is allowed to all other users.
-    """
+    """Let only chris and pacs_users members create objects; anyone may read."""
 
     @override
     def has_permission(self, request, view):
@@ -39,8 +35,9 @@ class IsChrisOrIsPACSUserOrReadOnly(permissions.BasePermission):
 
 
 class IsChrisOrOwnerOrIsPACSUserReadOnly(permissions.BasePermission):
-    """Custom permission to only allow superuser 'chris' to create it.
-    Read only is allowed to other users in the pacs_users group.
+    """Custom permission to allow superuser 'chris' and the owner any action.
+
+    Other users in the pacs_users group may only read.
     """
 
     @override

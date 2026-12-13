@@ -128,8 +128,8 @@ DATABASES: dict[str, dict[str, Any]] = {
 }
 
 # Celery
-# The environment-specific settings set CELERY_BROKER_URL; core/celery.py sets the queues,
-# the tasks' time limits and the broker's visibility timeout.
+# The environment-specific settings set CELERY_BROKER_URL. core/celery.py sets the
+# queues, the tasks' time limits and the broker's visibility timeout.
 
 #: Only add pickle to this list if your broker is secured
 #: from unwanted access (see Celery's userguide/security.html)
@@ -140,19 +140,19 @@ CELERY_TASK_SERIALIZER = "json"
 # take none (--disable-prefetch, see docker-compose.yml)
 CELERY_WORKER_PREFETCH_MULTIPLIER = 2
 
-# a worker that loses the broker lets its running registrations finish: their claim makes
-# a second run given out meanwhile harmless, where cancelling them would leave each to
-# wait for the visibility timeout (an hour) whenever the broker is still down as the
-# worker closes its channel. Celery's default, which its 6.0 makes True: set here so
-# that it stays.
+# A worker that loses the broker lets its registrations finish: their claim makes a
+# rerun harmless. Cancelling them would leave each to wait out the hour-long visibility
+# timeout if the broker is still down as the worker closes its channel.
+
+# False is Celery's default until 6.0: set here so that it stays.
 CELERY_WORKER_CANCEL_LONG_RUNNING_TASKS_ON_CONNECTION_LOSS = False
 
 # Cache
 # https://docs.djangoproject.com/en/6.0/topics/cache/
-# Django's RedisCache on a Redis-protocol server of its own (chris-cache in the compose
-# stacks, a Dragonfly), apart from the Celery broker's; the environment-specific settings
-# set LOCATION and run the start-up check. core/cache.py
-# has the coordination helpers built on it.
+
+# Django's RedisCache on a Redis-protocol server of its own, apart from the broker's:
+# chris-cache (a Dragonfly) in the compose stacks. The environment-specific settings set
+# LOCATION and run the start-up check. core/cache.py builds coordination helpers on it.
 
 CACHES = {
     "default": {
@@ -161,12 +161,11 @@ CACHES = {
         "OPTIONS": {
             # redis-py waits forever by default (without a timeout) so a hung server
             # would hang every cache call.
-            # Automatic Redis-command retries are disabled. If a lock request
-            # succeeds but its reply is lost, a retry would find the lock it already
-            # created and appear to fail. The connection pool automatically opens a new
-            # connection when Redis closes the old one.
             "socket_connect_timeout": 0.5,
             "socket_timeout": 0.5,
+            # Automatic Redis-command retries are disabled. A retry of a lock request
+            # whose reply is lost would find the lock it created and appear to fail.
+            # The connection pool opens a new connection when Redis closes the old one.
             "retry": Retry(NoBackoff(), 0),
         },
     }
@@ -176,19 +175,17 @@ CACHES = {
 # counters (core.utils.start_db_pool_stats_logger, started by config/asgi.py); 0 is off.
 DB_POOL_STATS_INTERVAL: float = 0
 
-# QIDO-RS fuzzy Person-Name matching (PS3.18 §8.3.4.2 / PS3.4 §C.2.2.2.1.1).
-# Backed by pg_trgm's '%' similarity operator; this value is applied as the
-# session GUC pg_trgm.similarity_threshold per DB connection (see the DATABASES
-# OPTIONS in the environment-specific settings). Valid range 0.0–1.0 (higher =
+# The similarity threshold of QIDO-RS fuzzy Person-Name matching, with pg_trgm's '%'
+# operator (PS3.18 §8.3.4.2 / PS3.4 §C.2.2.2.1.1). Valid range 0.0–1.0 (higher =
 # stricter); Postgres' pg_trgm default is 0.3.
 DICOMWEB_FUZZY_THRESHOLD = env.float("DICOMWEB_FUZZY_THRESHOLD", 0.3)
 
 
 def apply_dicomweb_fuzzy_threshold(database, threshold=DICOMWEB_FUZZY_THRESHOLD):
-    """Merge the QIDO-RS fuzzy-matching similarity threshold into a database's
-    connection ``OPTIONS`` as a per-connection GUC, preserving any ``pool`` (or
-    other) config already present.
-    """
+    """Set the QIDO-RS fuzzy-matching threshold in a database's connection options."""
+    # The environment-specific settings call it on their DATABASES. The threshold is
+    # each connection's session GUC pg_trgm.similarity_threshold. An "options" key is
+    # replaced, and other keys such as pool are kept.
     options = database.setdefault("OPTIONS", {})
     options["options"] = f"-c pg_trgm.similarity_threshold={threshold}"
 

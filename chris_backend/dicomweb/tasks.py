@@ -15,8 +15,8 @@ from .models import PACSInstance, PACSStudy
 
 logger = logging.getLogger(__name__)
 
-# Maximum depth to walk up the folder tree when looking for a PACSSeries.
-# oxidicom nests files at most a few levels deep; 16 guards against corrupt state.
+# Maximum depth to walk up the folder tree when looking for a PACSSeries. The oxidicom
+# service nests files at most a few levels deep; 16 guards against corrupt state.
 _MAX_FOLDER_WALK = 16
 
 
@@ -81,10 +81,9 @@ def _trunc(n):
     return lambda v: str(v)[:n] if v else None
 
 
-# Descriptor table for _backfill_series_tags.
-# Each entry: (series_attr, is_empty_fn, ds_attr, transform_fn)
-# is_empty_fn  — True when the series field should be filled.
-# transform_fn — converts the raw DICOM value; return None to skip the field.
+# Each entry is `(series_attr, is_empty_fn, ds_attr, transform_fn)`. The is_empty_fn
+# tells whether the series field needs filling. The transform_fn converts the raw DICOM
+# value, or returns None to skip the field.
 _BACKFILL_FIELDS = [
     ("StudyTime", lambda v: not v, "StudyTime", _parse_dicom_time),
     ("SeriesNumber", lambda v: v is None, "SeriesNumber", _as_int),
@@ -106,9 +105,10 @@ _BACKFILL_FIELDS = [
 
 
 def _backfill_series_tags(series: PACSSeries, ds: pydicom.Dataset) -> None:
-    """Populate QIDO-RS tags on PACSSeries that the original ingest path didn't
-    capture. Only writes empty/null columns; never overwrites existing values
-    (the ingest path is authoritative for what it sets).
+    """Populate the QIDO-RS tags on PACSSeries that the original ingest path missed.
+
+    Only writes empty/null columns; never overwrites existing values (the ingest path
+    is authoritative for what it sets).
     """
     updates = {}
     for attr, is_empty, ds_attr, transform in _BACKFILL_FIELDS:
@@ -120,20 +120,23 @@ def _backfill_series_tags(series: PACSSeries, ds: pydicom.Dataset) -> None:
         PACSSeries.objects.filter(pk=series.pk).update(**updates)
 
 
-# Descriptor table for _backfill_study_tags — study-level tags PACSStudy caches
-# that the ingest path can miss. Same shape as _BACKFILL_FIELDS. StudyTime is the
-# notable case: it rides only on the DICOM header, so neither register_pacs_series
-# nor PACSSeriesSerializer._ensure_study sets it at ingest, and it must be mirrored
-# onto the study to keep it in agreement with its series.
+# Descriptor table for _backfill_study_tags: study-level tags PACSStudy caches that the
+# ingest path can miss. Same shape as _BACKFILL_FIELDS.
 _STUDY_BACKFILL_FIELDS = [
     ("StudyTime", lambda v: not v, "StudyTime", _parse_dicom_time),
 ]
 
 
 def _backfill_study_tags(study: PACSStudy, ds: pydicom.Dataset) -> None:
-    """Populate study-level tags on the linked PACSStudy that the ingest path didn't
-    capture, mirroring _backfill_series_tags. Only empty/null columns are written,
-    so a value chosen at ingest (e.g. the DEC-3 PatientName) is never overwritten.
+    """Populate the study-level tags on the linked PACSStudy that ingest missed.
+
+    It mirrors _backfill_series_tags. Only empty/null columns are written, so a value
+    chosen at ingest (e.g. the DEC-3 PatientName) is never overwritten.
+
+    StudyTime is the notable case. Neither register_pacs_series nor
+    PACSSeriesSerializer._ensure_study sets it at ingest, because it rides only on the
+    DICOM header. It must be mirrored onto the study to keep it in agreement with its
+    series.
     """
     updates = {}
     for attr, is_empty, ds_attr, transform in _STUDY_BACKFILL_FIELDS:
@@ -147,8 +150,9 @@ def _backfill_study_tags(study: PACSStudy, ds: pydicom.Dataset) -> None:
 
 @shared_task(bind=True, max_retries=3, default_retry_delay=30)
 def index_pacs_instance(self, pacs_file_id):
-    """Read the DICOM header for pacs_file_id, upsert PACSInstance, and backfill
-    any QIDO-relevant tags on PACSSeries that weren't set at ingest time.
+    """Read the DICOM header for pacs_file_id and upsert its PACSInstance.
+
+    It also backfills the QIDO tags that ingest left empty on the series and its study.
     Idempotent: safe to retry and safe to re-run against already-indexed files.
     """
     try:
@@ -186,10 +190,8 @@ def index_pacs_instance(self, pacs_file_id):
         logger.warning("index_pacs_instance: missing SOPInstanceUID in %s", fname)
         return
 
-    # update_or_create is idempotent but two concurrent retries for the same file
-    # can both miss the SELECT and race to INSERT, raising IntegrityError on the
-    # (series, SOPInstanceUID) unique constraint. The loser is caught by
-    # max_retries=3 and succeeds on the next attempt via the UPDATE path.
+    # update_or_create absorbs a concurrent INSERT of this row: Django catches the
+    # IntegrityError, reads the row again and updates it.
     with transaction.atomic():
         PACSInstance.objects.update_or_create(
             series=series,

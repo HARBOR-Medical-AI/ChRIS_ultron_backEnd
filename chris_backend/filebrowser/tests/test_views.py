@@ -224,7 +224,6 @@ class FileBrowserFolderListViewTests(FileBrowserViewTests):
         self.client.login(username=self.username, password=self.password)
         response = self.client.get(self.create_read_url)
         self.assertContains(response, "path")
-        # import pdb; pdb.set_trace()
         self.assertEqual(response.data["results"][0]["path"], "")
 
     def test_filebrowserfolder_list_success_unauthenticated(self):

@@ -4,7 +4,7 @@ from core.models import ChrisFolder, user_can_access_obj
 
 
 def get_folder_queryset(pk_dict, user=None):
-    """Convenience function to get a single folder queryset."""
+    """Return a queryset of the single folder the user may see."""
     qs = ChrisFolder.objects.filter(**pk_dict)
     folder = qs.first()
 
@@ -19,7 +19,7 @@ def get_folder_queryset(pk_dict, user=None):
 
 
 def get_folder_children_queryset(folder, user=None):
-    """Convenience function to get the queryset of the immediate subfolders under a folder."""
+    """Return the immediate subfolders of a folder that the user may see."""
     if user is None:
         return folder.children.filter(public=True)
 
@@ -36,7 +36,7 @@ def get_folder_children_queryset(folder, user=None):
 
 
 def get_folder_files_queryset(folder, user=None):
-    """Convenience function to get the queryset of the immediate files under a folder."""
+    """Return the immediate files of a folder that the user may see."""
     if user is None:
         return folder.chris_files.filter(public=True)
 
@@ -53,7 +53,7 @@ def get_folder_files_queryset(folder, user=None):
 
 
 def get_folder_link_files_queryset(folder, user=None):
-    """Convenience function to get the queryset of the immediate link files under a folder."""
+    """Return the immediate link files of a folder that the user may see."""
     if user is None:
         return folder.chris_link_files.filter(public=True)
 

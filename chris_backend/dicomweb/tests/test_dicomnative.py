@@ -30,8 +30,9 @@ class NormalizeTagTest(SimpleTestCase):
 
 
 class DicomAttributeTest(SimpleTestCase):
-    """The native-model builder normalizes the tag, resolves the VR, and stores
-    the value in its multi-value shape (coercion is the renderer's job).
+    """The native-model builder normalizes the tag and resolves the VR.
+
+    It stores the value in its multi-value shape: coercion is the renderer's job.
     """
 
     def test_vr_derived_from_data_dictionary(self):
@@ -118,14 +119,14 @@ class DicomAttributeTest(SimpleTestCase):
             dicom_attribute("00100010", 42)
 
     def test_delimiter_only_pn_groups_kept_verbatim(self):
-        # "^^^^" is a present Alphabetic group whose five components are all
-        # empty — a non-empty group string, kept verbatim (§F.2.2 keeps the
-        # Data Element representation; matches pydicom). "==" has only
-        # absent groups, so it encodes as an empty object.
+        # "^^^^" is a present Alphabetic group whose five components are all empty. A
+        # non-empty group string is kept verbatim: PS3.18 §F.2.2 keeps the Data Element
+        # representation, and so does pydicom.
         self.assertEqual(
             dicom_attribute("00100010", "^^^^").person_name,
             [{"Alphabetic": "^^^^"}],
         )
+        # "==" has only absent groups, so it encodes as an empty object.
         self.assertEqual(dicom_attribute("00100010", "==").person_name, [{}])
 
     def test_pn_extra_component_groups_dropped_with_warning(self):
@@ -182,7 +183,7 @@ class DicomAttributeTest(SimpleTestCase):
         self.assertIsNone(attr.item)
 
     def test_multiple_value_fields_rejected(self):
-        # At most one of [value, item, person_name, bulk_data, inline_binary].
+        # At most one of `[value, item, person_name, bulk_data, inline_binary]`.
         with self.assertRaises(ValueError):
             DicomAttribute(
                 "00100010", "PN", value=["x"], person_name=[{"Alphabetic": "x"}]
@@ -209,9 +210,9 @@ class DicomAttributeTest(SimpleTestCase):
             dicom_attribute("00280106", 0, vr="US or SS")
 
     def test_non_standard_vr_raises(self):
-        # VRs are validated against pydicom's PS3.5-derived VR set, not just
-        # by length: a two-character string that is not a VR (the dataset()
-        # (tag, vr, value) misbinding trap) and non-string VRs both raise.
+        # VRs are checked against pydicom's PS3.5-derived VR set, not just by length.
+        # Both raise: a two-character string that is not a VR, and a non-string VR. The
+        # first is the dataset() `(tag, vr, value)` misbinding trap.
         with self.assertRaises(ValueError):
             dicom_attribute("00080060", "MR", vr="CT")
         with self.assertRaises(ValueError):

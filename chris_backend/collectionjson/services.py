@@ -6,8 +6,9 @@ from rest_framework.response import Response
 
 
 def get_list_response(list_view_instance, queryset):
-    """Convenience function to get an HTTP response with a list of objects
-    from a list view instance and a queryset
+    """Return a response listing a queryset through a list view's serializer.
+
+    The list is paginated when the view pages.
     """
     page = list_view_instance.paginate_queryset(queryset)
     if page is not None:
@@ -19,7 +20,7 @@ def get_list_response(list_view_instance, queryset):
 
 
 def append_collection_links(response, link_dict):
-    """Convenience function to append document-level links to a response object."""
+    """Append document-level links to a response object."""
     data = response.data
     if not "collection_links" in data:
         data["collection_links"] = {}
@@ -30,7 +31,7 @@ def append_collection_links(response, link_dict):
 
 
 def append_collection_template(response, template_data):
-    """Convenience function to append to a response a collection+json template."""
+    """Append a Collection+JSON template to a response."""
     data = []
     for k, v in template_data.items():
         data.append({"name": k, "value": v})
@@ -39,7 +40,7 @@ def append_collection_template(response, template_data):
 
 
 def append_collection_querylist(response, query_url_list):
-    """Convenience function to append to a response a collection+json queries template."""
+    """Append a Collection+JSON queries template to a response."""
     queries = []
     for query_url in query_url_list:
         relative_url = urlparse(query_url).path

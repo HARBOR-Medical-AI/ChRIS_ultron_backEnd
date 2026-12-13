@@ -57,22 +57,23 @@ class Feed(AsyncDeletableModel):
 
     @override
     def save(self, *args, **kwargs):
-        """Overriden to save a new note to the DB the first time the feed is saved."""
+        """Save the feed, and create its note if it has none yet."""
         super(Feed, self).save(*args, **kwargs)
         if not hasattr(self, "note"):
             self._save_note()
 
     def _save_note(self):
-        """Custom method to create and save a new note to the DB."""
+        """Create a new note for the feed and save it to the DB."""
         note = Note()
         note.feed = self
         note.save()
 
     @staticmethod
     def add_jobs_status_count(feed_qs):
-        """Custom static method to add the number of associated plugin instances per
-        execution status to each element of a Feed queryset. The owner, folder and
-        note the serializer reads for every feed are fetched in the same query.
+        """Count each feed's plugin instances per execution status in a Feed queryset.
+
+        The owner, folder and note the serializer reads for every feed are fetched in
+        the same query.
         """
         return (
             feed_qs.select_related("owner", "folder", "note")
@@ -142,9 +143,7 @@ class Feed(AsyncDeletableModel):
         )
 
     def get_jobs_status_count(self):
-        """Custom method to get the number of associated plugin instances per
-        execution status.
-        """
+        """Return the number of the feed's plugin instances per execution status."""
         return self.plugin_instances.aggregate(
             created_jobs=Count(
                 Case(When(status="created", then=1), output_field=IntegerField())
@@ -187,28 +186,20 @@ class Feed(AsyncDeletableModel):
         )
 
     def has_group_permission(self, group):
-        """Custom method to determine whether a group has been granted permission to access
-        the feed.
-        """
+        """Tell whether a group has been granted permission to access the feed."""
         return FeedGroupPermission.objects.filter(feed=self, group=group).exists()
 
     def has_user_permission(self, user):
-        """Custom method to determine whether a user has been granted permission to access
-        the feed (perhaps through one of its groups).
-        """
+        """Tell whether the feed is shared with a user or one of the user's groups."""
         lookup = models.Q(shared_feeds=self) | models.Q(groups__shared_feeds=self)
         return User.objects.filter(username=user.username).filter(lookup).exists()
 
     def grant_group_permission(self, group):
-        """Custom method to grant a group permission to access the feed and all its
-        folder's descendant folders, link files and files.
-        """
+        """Grant a group access to the feed and to everything under its folder."""
         FeedGroupPermission.objects.get_or_create(feed=self, group=group)
 
     def remove_group_permission(self, group):
-        """Custom method to remove a group's permission to access the feed and all its
-        folder's descendant folders, link files and files.
-        """
+        """Remove a group's access to the feed and to everything under its folder."""
         try:
             perm = FeedGroupPermission.objects.get(feed=self, group=group)
         except FeedGroupPermission.DoesNotExist:
@@ -217,15 +208,11 @@ class Feed(AsyncDeletableModel):
             perm.delete()
 
     def grant_user_permission(self, user):
-        """Custom method to grant a user permission to access the feed and all its
-        folder's descendant folders, link files and files.
-        """
+        """Grant a user access to the feed and to everything under its folder."""
         FeedUserPermission.objects.get_or_create(feed=self, user=user)
 
     def remove_user_permission(self, user):
-        """Custom method to remove a user's permission to access the feed and all its
-        folder's descendant folders, link files and files.
-        """
+        """Remove a user's access to the feed and to everything under its folder."""
         try:
             perm = FeedUserPermission.objects.get(feed=self, user=user)
         except FeedUserPermission.DoesNotExist:
@@ -234,9 +221,7 @@ class Feed(AsyncDeletableModel):
             perm.delete()
 
     def grant_public_access(self):
-        """Custom method to grant public access to the feed and all its folder's descendant
-        folders, link files and files.
-        """
+        """Grant public access to the feed and to everything under its folder."""
         self.public = True
         folder = self.get_folder()
         folder.grant_public_access()
@@ -244,9 +229,7 @@ class Feed(AsyncDeletableModel):
         self.save()
 
     def remove_public_access(self):
-        """Custom method to remove public access to the feed and all its folder's descendant
-        folders, link files and files.
-        """
+        """Remove public access to the feed and to everything under its folder."""
         self.public = False
         folder = self.get_folder()
         folder.remove_public_link()
@@ -293,9 +276,10 @@ class FeedFilter(FilterSet):
         ]
 
     def filter_by_fname_icontains(self, queryset, name, value):
-        """Custom method to return the feeds that have files containing all the substrings
-        from the queried string (which in turn represents a white-space-separated list of
-        query strings) case insensitive anywhere in their fname.
+        """Return the feeds with files whose fname holds every substring of the query.
+
+        The queried string is a white-space-separated list of query strings. Each must
+        be found anywhere in the fname, case insensitive.
         """
         # assume value is a string representing a white-space-separated list
         # of query strings
@@ -336,10 +320,10 @@ class FeedGroupPermission(models.Model):
 
     @override
     def save(self, *args, **kwargs):
-        """Overriden to grant the group write permission to all the folders, files and link
-        files within the feed's folder. In addition, the same permission is applied to
-        all objects pointed by the linked files under the feed's folder if they are owned
-        by the feed's owner.
+        """Save the permission, and grant the group write access in the feed's folder.
+
+        Every folder, file and link file there gets it. The objects that those link
+        files point to get it too, if the feed's owner owns them.
         """
         super(FeedGroupPermission, self).save(*args, **kwargs)
 
@@ -405,10 +389,10 @@ class FeedGroupPermission(models.Model):
 
     @override
     def delete(self, *args, **kwargs):
-        """Overriden to remove the group's write permission to all the folders, files and
-        link files within the feed's folder. In addition, the same permission is removed
-        for all objects pointed by the linked files under the feed's folder if they are
-        owned by the feed's owner.
+        """Delete the permission and the group's write access in the feed's folder.
+
+        Every folder, file and link file there loses it. The objects that those link
+        files point to lose it too, if the feed's owner owns them.
         """
         super(FeedGroupPermission, self).delete(*args, **kwargs)
 
@@ -494,10 +478,10 @@ class FeedUserPermission(models.Model):
 
     @override
     def save(self, *args, **kwargs):
-        """Overriden to grant the user write permission to all the folders, files and link
-        files within the feed's folder. In addition, the same permission is applied to
-        all objects pointed by the linked files under the feed's folder if they are owned
-        by the feed's owner.
+        """Save the permission, and grant the user write access in the feed's folder.
+
+        Every folder, file and link file there gets it. The objects that those link
+        files point to get it too, if the feed's owner owns them.
         """
         super(FeedUserPermission, self).save(*args, **kwargs)
 
@@ -561,10 +545,10 @@ class FeedUserPermission(models.Model):
 
     @override
     def delete(self, *args, **kwargs):
-        """Overriden to remove the user's write permission to all the folders, files and
-        link files within the feed's folder. In addition, the same permission is removed
-        for all objects pointed by the linked files under the feed's folder if they are
-        owned by the feed's owner.
+        """Delete the permission and the user's write access in the feed's folder.
+
+        Every folder, file and link file there loses it. The objects that those link
+        files point to lose it too, if the feed's owner owns them.
         """
         super(FeedUserPermission, self).delete(*args, **kwargs)
 

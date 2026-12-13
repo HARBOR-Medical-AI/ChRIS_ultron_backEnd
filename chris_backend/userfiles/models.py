@@ -15,9 +15,7 @@ class UserFile(ChrisFile):
     @classmethod
     @override
     def get_base_queryset(cls):
-        """Custom method to return a queryset that is only comprised by the files
-        in the user space tree.
-        """
+        """Return the files in the user space tree."""
         return cls.objects.filter(fname__startswith="home/")
 
 
@@ -55,18 +53,13 @@ class UserFileFilter(FilterSet):
         ]
 
     def filter_by_n_slashes(self, queryset, name, value):
-        """Custom method to return the files that have the queried number of slashes in
-        their fname property. If the queried number ends in 'u' or 'U' then only one
-        file per each last "folder" in the path is returned (useful to efficiently get
-        the list of immediate folders under the path).
-        """
+        """Return the files with the queried number of slashes in their fname."""
+        # A number ending in 'u' or 'U' returns one file per last "folder" in the path.
+        # That efficiently gets the list of immediate folders under the path.
         return filter_files_by_n_slashes(queryset, value)
 
     def filter_by_icontains_multiple(self, queryset, name, value):
-        """Custom method to return the files containing all the substrings from the queried
-        string (which in turn represents a white-space-separated list of query strings)
-        case-insensitive anywhere in their fname.
-        """
+        """Return the files whose fname holds every queried substring, ignoring case."""
         # assume value is a string representing a white-space-separated list
         # of query strings
         value_l = value.split()

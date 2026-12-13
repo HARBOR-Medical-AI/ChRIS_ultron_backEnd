@@ -14,7 +14,6 @@ from . import views
 
 
 def create_models():
-    # import pdb; pdb.set_trace()
     bob = Employee.objects.create(name="Bob LawLaw")
     dummy = Dummy.objects.create(name="Yolo McSwaggerson", employee=bob)
     dummy.persons.add(Person.objects.create(name="Peter"))

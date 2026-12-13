@@ -15,7 +15,7 @@ class UserProxyAdmin(admin.ModelAdmin):
 
     @override
     def save_model(self, request, obj, form, change):
-        """Overriden to take care of the password hashing and setup groups and home folder."""
+        """Hash a changed password; a new user also gets groups and a home folder."""
         if "password" in form.changed_data:
             obj.password = make_password(obj.password)
 

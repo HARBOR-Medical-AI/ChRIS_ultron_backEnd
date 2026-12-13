@@ -6,9 +6,9 @@ from rest_framework import permissions
 class IsChrisOrFeedOwnerOrHasFeedPermissionOrPublicFeedReadOnly(
     permissions.BasePermission
 ):
-    """Custom permission to only allow superuser 'chris', the owner of a feed associated
-    to an object and users that have been granted the feed permission to modify/edit the
-    object (eg. a note). Read-only access is allowed to any user if the feed is public.
+    """Let chris, the feed's owner and users it is shared with change a feed's object.
+
+    The object is a note, for instance. Anyone may read it when the feed is public.
     """
 
     @override
@@ -25,8 +25,9 @@ class IsChrisOrFeedOwnerOrHasFeedPermissionOrPublicFeedReadOnly(
 
 
 class IsOwnerOrChrisOrReadOnly(permissions.BasePermission):
-    """Custom permission to only allow owners of an object or superuser 'chris' to
-    modify/edit it. Read-only is allowed to other users.
+    """Custom permission to let only the owner or superuser 'chris' modify an object.
+
+    Read-only is allowed to other users.
     """
 
     @override
@@ -39,9 +40,9 @@ class IsOwnerOrChrisOrReadOnly(permissions.BasePermission):
 
 
 class IsOwnerOrChrisOrHasPermissionOrPublicReadOnly(permissions.BasePermission):
-    """Custom permission to only allow superuser 'chris', the owner of a feed and
-    users that have been granted the feed permission to modify/edit the feed.
-    Read-only access is allowed to any user if the feed is public.
+    """Let chris, the feed's owner and users it is shared with change a feed.
+
+    Anyone may read the feed when it is public.
     """
 
     @override
@@ -58,9 +59,9 @@ class IsOwnerOrChrisOrHasPermissionOrPublicReadOnly(permissions.BasePermission):
 
 
 class IsOwnerOrChrisOrHasPermissionReadOnly(permissions.BasePermission):
-    """Custom permission to only allow superuser 'chris' and the owner of a feed to
-    modify/edit the feed. Read-only access is allowed to other users that have been
-    granted the feed permission.
+    """Let only chris and the feed's owner change a feed.
+
+    Users the feed is shared with may read it.
     """
 
     @override
@@ -75,9 +76,9 @@ class IsOwnerOrChrisOrHasPermissionReadOnly(permissions.BasePermission):
 
 
 class IsChrisOrFeedOwnerOrHasFeedPermissionReadOnly(permissions.BasePermission):
-    """Custom permission to only allow superuser 'chris' and the owner of a feed associated
-    to an object to modify/edit the object. Read-only access is allowed to other users
-    that have been granted the feed permission.
+    """Let only chris and the feed's owner change a feed's object.
+
+    Users the feed is shared with may read it.
     """
 
     @override
@@ -95,10 +96,10 @@ class IsChrisOrFeedOwnerOrHasFeedPermissionReadOnly(permissions.BasePermission):
 class IsOwnerOrChrisOrFeedOwnerOrHasFeedPermissionReadOnlyOrPublicFeedReadOnly(
     permissions.BasePermission
 ):
-    """Custom permission to only allow superuser 'chris', the owner of an object and the
-    owner of the object's associated feed to modify/edit the object (eg. a comment).
-    Read-only access is allowed to users that have been granted the associated feed
-    access permission or to any user if the feed is public.
+    """Let only chris, the object's owner and the feed's owner change a feed's object.
+
+    The object is a comment, for instance. Users the feed is shared with may read it,
+    and so may anyone when the feed is public.
     """
 
     @override

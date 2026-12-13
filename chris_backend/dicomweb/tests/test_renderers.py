@@ -1,5 +1,7 @@
-"""Unit tests for dicomweb.renderers: DICOM JSON Model encoding (PS3.18 §F) and
-the DRF renderer wiring for dicomweb views.
+"""Unit tests for dicomweb.renderers.
+
+They cover the DICOM JSON Model encoding (PS3.18 §F) and the DRF renderer wiring
+for dicomweb views.
 """
 
 import json
@@ -62,10 +64,9 @@ class DicomJsonEncoderTest(SimpleTestCase):
         self.assertEqual(self._encode({"X"}), ["X"])
 
     def test_dicom_attribute_not_serializable(self):
-        # The encoder does not render attributes: _render_dataset is the
-        # single owner of the JSON Model rules, so an attribute reaching the
-        # encoder directly fails instead of being emitted without them
-        # (e.g. IS '42' as a string).
+        # The encoder does not render attributes: _render_dataset alone owns the JSON
+        # Model rules. One reaching the encoder fails rather than being emitted
+        # without them, such as IS '42' as a string.
         with self.assertRaises(TypeError):
             self._encode(DicomAttribute("00200013", "IS", value=["42"]))
 
@@ -130,15 +131,15 @@ class DicomJsonRendererTest(SimpleTestCase):
         )
 
     def test_delimiter_only_pn_rendered(self):
-        # "^^^^": a present all-empty-components group → its raw string,
-        # per §F.2.2 (aligned with the Data Element representation, as
-        # pydicom). "==": all component groups absent → an empty object
-        # element — Value Length ≠ 0, so the element is kept rather than
-        # the attribute omitted (§F.2.5 reserves omission for length 0).
+        # "^^^^" is a present group of empty components: it renders as its raw string.
+        # PS3.18 §F.2.2 keeps the Data Element representation, and so does pydicom.
         self.assertEqual(
             self._element("00100010", "PN", "^^^^"),
             {"vr": "PN", "Value": [{"Alphabetic": "^^^^"}]},
         )
+        # "==" has all component groups absent: an empty object element. Its Value
+        # Length is not 0, so the element is kept rather than the attribute
+        # omitted. §F.2.5 reserves omission for length 0.
         self.assertEqual(
             self._element("00100010", "PN", "=="),
             {"vr": "PN", "Value": [{}]},
@@ -163,9 +164,9 @@ class DicomJsonRendererTest(SimpleTestCase):
             self.assertIsInstance(value[0], int)
 
     def test_float_vrs_encoded_as_float(self):
-        # DS/FL/FD → JSON float. §F.2.3 lists DS/IS/SV/UV as "Number or String";
-        # per the atlas QIDO reference we follow pydicom and emit numbers, so a
-        # DS decimal string is coerced to float (precision not preserved).
+        # DS/FL/FD → JSON float. §F.2.3 lists DS/IS/SV/UV as "Number or String". Per
+        # the atlas QIDO reference, we follow pydicom and emit numbers: a DS decimal
+        # string is coerced to float (precision not preserved).
         self.assertEqual(self._element("00189306", "FD", "2.5")["Value"], [2.5])
         value = self._element("00181164", "DS", "3.140000")["Value"]
         self.assertEqual(value, [3.14])
@@ -191,9 +192,9 @@ class DicomJsonRendererTest(SimpleTestCase):
             self._render(dataset([("7FE00010", "OW", None)]))
 
     def test_bulk_data_rejected_for_any_vr(self):
-        # BulkDataURI / InlineBinary are not emitted until WADO-RS (§F.2.6,
-        # §F.2.7): an attribute carrying either raises, even on a string VR,
-        # rather than silently losing its value.
+        # BulkDataURI and InlineBinary are not emitted until WADO-RS (§F.2.6 and
+        # §F.2.7). An attribute carrying either raises, even on a string VR, rather
+        # than silently losing its value.
         with self.assertRaises(ValueError):
             self._render([DicomAttribute("00081196", "UT", bulk_data="http://x/bulk")])
         with self.assertRaises(ValueError):
@@ -285,8 +286,8 @@ class DicomJsonRendererTest(SimpleTestCase):
 
     def test_attributes_sorted_lexicographically(self):
         # §F.2.2 "shall": attribute objects ordered by property name ascending,
-        # regardless of construction order. json.loads preserves document
-        # order, so asserting on the key sequence really checks the wire form.
+        # whatever the construction order. The key sequence checks the wire form,
+        # since json.loads preserves document order.
         (parsed,) = self._render(
             dataset(
                 [
@@ -344,11 +345,9 @@ class DicomJsonRendererTest(SimpleTestCase):
         )
 
     def test_date_in_dt_keeps_day_precision(self):
-        # A date supplied for a DT attribute renders as YYYYMMDD. PS3.5 §6.2:
-        # "Trailing null components of Date Time indicate that the Value is
-        # not precise to the precision of those components" — a valid DT
-        # precise to the day (as pydicom emits it). Widening to midnight
-        # would claim a precision the value does not have.
+        # A date for a DT attribute renders as YYYYMMDD, as pydicom emits it. Its
+        # trailing null components say the value is precise to the day only (PS3.5
+        # §6.2). Widening to midnight would claim a false precision.
         self.assertEqual(
             self._element("0008002A", "DT", date(2023, 1, 2))["Value"],
             ["20230102"],
@@ -368,9 +367,9 @@ class DicomJsonRendererTest(SimpleTestCase):
         )
 
     def test_all_empty_multivalue_preserves_multiplicity_as_nulls(self):
-        # §F.2.5: a multi-valued attribute with one or more empty values keeps
-        # them as null array elements — VM and position preserved even when
-        # every element is empty (Value Length > 0 in the binary encoding).
+        # §F.2.5: a multi-valued attribute keeps its empty values as null elements.
+        # VM and position hold even when every element is empty. Value Length is
+        # then > 0 in the binary encoding.
         self.assertEqual(
             self._element("00080060", "CS", ["", None])["Value"],
             [None, None],
@@ -426,11 +425,9 @@ class DicomJsonRendererTest(SimpleTestCase):
         )
 
     def test_dataset_nested_in_dict_payload_rendered_as_single_object(self):
-        # The paginated shape: DRF wraps the datasets in a dict. Each
-        # embedded dataset renders as a single tag→attribute object (§F.2.2)
-        # — never a list of encoded attributes. Multi-attribute on purpose:
-        # a merged object is distinguishable from a list of attribute
-        # objects only with two or more attributes.
+        # The paginated shape: DRF wraps the datasets in a dict. Each renders as one
+        # tag→attribute object (§F.2.2), never a list of encoded attributes. It takes
+        # two attributes to tell a merged object from a list of attribute objects.
         ds = dataset([("00080060", "CS", "CT"), ("00200013", "IS", "42")])
         parsed = self._render({"count": 1, "next": None, "results": [ds]})
         self.assertEqual(parsed["count"], 1)
@@ -493,10 +490,9 @@ class DicomJsonRendererTest(SimpleTestCase):
         )
 
     def test_attribute_in_unwalked_container_fails_loudly(self):
-        # Only lists, tuples and dicts are walked. An attribute inside any
-        # other iterable reaches the encoder, which refuses it rather than
-        # emitting it without the JSON Model rules (an IS '42' as a string,
-        # a binary VR as InlineBinary).
+        # Only lists, tuples and dicts are walked: the encoder refuses an attribute in
+        # any other iterable. Emitting it without the JSON Model rules would give an IS
+        # '42' as a string, or a binary VR as InlineBinary.
         attr = DicomAttribute("00200013", "IS", value=["42"])
         with self.assertRaises(TypeError):
             self._render({"results": (a for a in [attr])})
@@ -518,12 +514,12 @@ class ApplicationJsonDicomRendererTest(SimpleTestCase):
 
 
 class DicomWebRendererMixinTest(SimpleTestCase):
-    """A view with the mixin gets the full QIDO Accept matrix with no
-    configuration: renderer_classes are assigned (never appended to
-    DEFAULT_RENDERER_CLASSES), so DRF's built-in JSONRenderer — which
-    cannot serialize a DicomAttribute payload — is absent, and
-    application/json (via Accept, ?format=json or a .json format-suffix
-    route) is served by the alias (§10.6.2).
+    """A view with the mixin gets the full QIDO Accept matrix with no configuration.
+
+    The renderer_classes are assigned, never appended to DEFAULT_RENDERER_CLASSES.
+    So DRF's built-in JSONRenderer is absent: it cannot serialize a DicomAttribute
+    payload. The alias serves application/json (§10.6.2), whether through Accept,
+    ?format=json or a .json format-suffix route.
     """
 
     expected_body = [

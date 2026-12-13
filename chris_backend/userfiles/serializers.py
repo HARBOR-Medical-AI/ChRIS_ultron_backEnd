@@ -50,12 +50,12 @@ class UserFileSerializer(ChrisFileSerializer):
 
     @override
     def create(self, validated_data):
-        """Overriden to set the file's saving path and parent folder. It also creates
-        non-existent ancestor folders and sets their permissions to be the same as the
-        first existing ancestor folder.
+        """Create the file at its upload path, with any missing folders above it.
+
+        The new objects get the permissions of the first existing ancestor folder. The
+        owner of that ancestor also gets write access to them.
         """
-        # user file will be stored at: SWIFT_CONTAINER_NAME/<upload_path>
-        # where <upload_path> must start with home/<username>/
+        # The upload path, under home/, is the file's storage key.
         upload_path = validated_data.pop("upload_path")
         folder_path = os.path.dirname(upload_path)
         owner = validated_data["owner"]
@@ -101,9 +101,7 @@ class UserFileSerializer(ChrisFileSerializer):
 
     @override
     def update(self, instance, validated_data):
-        """Overriden to grant or remove public access to the file and/or move it to a new
-        path.
-        """
+        """Grant or remove public access to the file and/or move it to a new path."""
         public = instance.public
 
         if public and "public" in validated_data and not validated_data["public"]:
@@ -125,8 +123,11 @@ class UserFileSerializer(ChrisFileSerializer):
         return instance
 
     def validate_upload_path(self, upload_path):
-        """Overriden to check whether the provided path does not contain commas and is
-        under a home/'s subdirectory for which the user has write permission.
+        """Check the upload path, and return it stripped.
+
+        It must be plain, contain no commas and not end in '.chrislink'. It must be
+        under a subdirectory of home/ that the user may write to. It must name no
+        existing folder and not be in use (``validate_path_not_in_use``).
         """
         if "," in upload_path:
             raise serializers.ValidationError(["Invalid path. Cannot contain commas."])
@@ -167,9 +168,10 @@ class UserFileSerializer(ChrisFileSerializer):
 
     @override
     def validate(self, data):
-        """Overriden to validate that at least one of two fields are in data when
-        updating a file. Also to validate that required fields are in data on create
-        and remove the 'public' field if passed.
+        """Check that the data holds the fields it needs.
+
+        On update, the data must hold 'public', 'upload_path' or both. On create, the
+        required fields must be there, and the 'public' field is removed if passed.
         """
         if self.instance:  # on update
             if "public" not in data and "upload_path" not in data:

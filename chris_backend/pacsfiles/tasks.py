@@ -32,7 +32,6 @@ def delete_pacs_series(self, pacs_series_id):
 @shared_task
 def send_pacs_query(pacs_query_id):
     """Send PACS query."""
-    # from celery.contrib import rdb;rdb.set_trace()
     try:
         pacs_query = PACSQuery.objects.get(pk=pacs_query_id)
     except PACSQuery.DoesNotExist:
@@ -92,5 +91,5 @@ def register_pacs_series(
 
 
 def _filter_some_values(x: dict[str, Any]) -> dict[str, Any]:
-    """Remove entries where the value is ``None``.`"""
+    """Return the dict without its entries whose value is None."""
     return {k: v for k, v in x.items() if v is not None}

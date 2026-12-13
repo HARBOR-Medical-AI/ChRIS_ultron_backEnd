@@ -23,7 +23,7 @@ class UserCreate(generics.ListCreateAPIView):
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to append a collection+json write template."""
+        """Return an empty list, with a write template if accounts may be created."""
         response = services.get_list_response(self, [])
 
         if settings.DISABLE_USER_ACCOUNT_CREATION:
@@ -43,7 +43,8 @@ class UserGroupList(generics.ListAPIView):
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the groups for the queried user.
+        """Return the groups of the queried user.
+
         Document-level link relations are also added to the response.
         """
         queryset = self.get_groups_queryset()
@@ -55,7 +56,7 @@ class UserGroupList(generics.ListAPIView):
         return services.append_collection_links(response, links)
 
     def get_groups_queryset(self):
-        """Custom method to get the actual groups queryset for the user."""
+        """Return the groups of the user."""
         user = self.get_object()
         return user.groups.all()
 
@@ -68,7 +69,7 @@ class UserDetail(generics.RetrieveUpdateAPIView):
 
     @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template."""
+        """Return the user with a Collection+JSON template."""
         instance = self.get_object()
         serializer = self.get_serializer(instance)
         response = Response(serializer.data)
@@ -77,7 +78,7 @@ class UserDetail(generics.RetrieveUpdateAPIView):
 
     @override
     def perform_update(self, serializer):
-        """Overriden to update user's password and email when requested by a PUT request."""
+        """Save the email and password that the PUT request sends."""
         serializer.save(email=serializer.validated_data.get("email"))
         user = self.get_object()
         password = serializer.validated_data.get("password")
@@ -86,8 +87,10 @@ class UserDetail(generics.RetrieveUpdateAPIView):
 
 
 class GroupList(generics.ListCreateAPIView):
-    """A view for the collection of groups that can be used by ChRIS admins to add a new
-    group through a REST API (alternative to the HTML-based admin site).
+    """A view for the collection of groups.
+
+    ChRIS admins can use it to add a new group through a REST API, an alternative to
+    the HTML-based admin site.
     """
 
     http_method_names = ["get", "post"]
@@ -97,7 +100,7 @@ class GroupList(generics.ListCreateAPIView):
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template to the response."""
+        """Append a query list and a Collection+JSON template to the response."""
         response = super(GroupList, self).list(request, *args, **kwargs)
 
         # append query list
@@ -120,9 +123,7 @@ class GroupListQuerySearch(generics.ListAPIView):
 
 
 class GroupDetail(generics.RetrieveDestroyAPIView):
-    """A view for a group that can be used by ChRIS admins to delete the
-    group through a REST API.
-    """
+    """A view for one group, which ChRIS admins can delete through the REST API."""
 
     http_method_names = ["get", "delete"]
     serializer_class = GroupSerializer
@@ -140,7 +141,7 @@ class GroupUserList(generics.ListCreateAPIView):
 
     @override
     def perform_create(self, serializer):
-        """Overriden to provide a user and group before first saving to the DB."""
+        """Save the group membership, refusing a user who is already in the group."""
         user = serializer.validated_data.pop("username")
         group = self.get_object()
         if group.user_set.filter(username=user.username).exists():
@@ -155,9 +156,10 @@ class GroupUserList(generics.ListCreateAPIView):
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the group users for the queried group.
-        A query list, document-level link relations and a collection+json template
-        are also added to the response.
+        """Return the group users of the queried group.
+
+        A query list, document-level link relations and a Collection+JSON template are
+        also added to the response.
         """
         queryset = self.get_users_queryset()
         response = services.get_list_response(self, queryset)
@@ -179,15 +181,13 @@ class GroupUserList(generics.ListCreateAPIView):
         return services.append_collection_template(response, template_data)
 
     def get_users_queryset(self):
-        """Custom method to get the actual group users queryset for the group."""
+        """Return the group users of the group."""
         group = self.get_object()
         return User.groups.through.objects.filter(group=group)
 
 
 class GroupUserListQuerySearch(generics.ListAPIView):
-    """A view for the collection of group users resulting from a query
-    search.
-    """
+    """A view for the collection of group users resulting from a query search."""
 
     http_method_names = ["get"]
     serializer_class = GroupUserSerializer
@@ -196,9 +196,7 @@ class GroupUserListQuerySearch(generics.ListAPIView):
 
     @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is comprised by the group-specific
-        group users.
-        """
+        """Return the group users of the queried group."""
         if getattr(self, "swagger_fake_view", False):
             return User.groups.through.objects.none()
         group = get_object_or_404(Group, pk=self.kwargs["pk"])
@@ -206,8 +204,9 @@ class GroupUserListQuerySearch(generics.ListAPIView):
 
 
 class GroupUserDetail(generics.RetrieveDestroyAPIView):
-    """A view for a group-user relationship that can be used by ChRIS admins to delete
-    a user from a group through a REST API.
+    """A view for a group-user relationship.
+
+    ChRIS admins can use it to delete a user from a group through a REST API.
     """
 
     http_method_names = ["get", "delete"]

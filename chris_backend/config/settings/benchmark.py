@@ -1,15 +1,22 @@
-"""Benchmark settings: the development stack with a production-like, *recorded* envelope.
+"""Benchmark settings: the dev stack with a production-like, *recorded* envelope.
 
-Identical to ``local`` except that the artificially tiny dev DB connection pool is made an
-explicit, env-driven knob, ``DEBUG`` is off unless ``CUBE_DEBUG`` asks for it, as in
-production (which also drops the debug toolbar and serves static files without the
-collectstatic manifest), and ``CUBE_DB_POOL_STATS_INTERVAL`` can make the API workers log
-their pool counters. The benchmark measures CUBE's architecture capacity, so the pool,
-``DEBUG``, the number of uvicorn workers (set on the ``chris`` service's command), and
-Postgres ``max_connections`` (set on the ``db`` service's command) are all pinned in
-``docker-compose.benchmark.yml`` and recorded in every report.
+Identical to ``local`` except for four changes:
 
-Normal development is unaffected — only the benchmark compose profile selects this module.
+- the artificially tiny dev DB connection pool is made an explicit, env-driven knob;
+- ``DEBUG`` is off unless ``CUBE_DEBUG`` asks for it, as in production. That also
+  drops the debug toolbar and serves static files without the collectstatic manifest;
+- ``CUBE_DB_POOL_STATS_INTERVAL`` can make the API workers log their pool counters;
+- the apps log at INFO, to the console only, as in production.
+
+The benchmark measures CUBE's architecture capacity, so these are pinned in
+``docker-compose.benchmark.yml`` and recorded in every report:
+
+- the pool and ``DEBUG``;
+- the number of uvicorn workers, set on the ``chris`` service's command;
+- Postgres ``max_connections``, set on the ``db`` service's command.
+
+Normal development is unaffected: only ``docker-compose.benchmark.yml`` selects this
+module.
 """
 
 import os
@@ -24,9 +31,9 @@ options["pool"] = {
     "timeout": int(os.getenv("CUBE_DB_POOL_TIMEOUT", "10")),
 }
 
-# DEBUG wraps every SQL statement in a recorder, runs the debug toolbar's middleware on
-# every request and renders a 500 page that re-runs the QuerySets in each stack frame: none
-# of that is CUBE's production behaviour.
+# DEBUG wraps every SQL statement in a recorder and runs the debug toolbar's middleware
+# on every request. Its 500 page re-runs the QuerySets in each stack frame. None of
+# that is CUBE's production behaviour.
 DEBUG = os.getenv("CUBE_DEBUG", "false").lower() in ("1", "true", "yes")
 if not DEBUG:
     INSTALLED_APPS = [app for app in INSTALLED_APPS if app != "debug_toolbar"]  # noqa: F405
@@ -44,9 +51,9 @@ if not DEBUG:
 # log each API worker's connection pool counters (see core.utils.db_pool_stats)
 DB_POOL_STATS_INTERVAL = float(os.getenv("CUBE_DB_POOL_STATS_INTERVAL", "0"))
 
-# The dev settings log the apps at DEBUG to the console and to /tmp/debug.log, a file that
-# nothing rotates (916 MB inside worker-mains in one diamond · layers = 8 scenario): the
-# benchmark logs them at INFO, to the console only, as production does.
+# The dev settings log the apps at DEBUG to the console and to /tmp/debug.log. Nothing
+# rotates it: 916 MB inside worker-mains in one diamond · layers = 8 scenario. Like
+# production, the benchmark logs them at INFO, to the console only.
 LOGGING["handlers"].pop("file", None)  # noqa: F405
 for _name, _logger in LOGGING["loggers"].items():  # noqa: F405
     if _name:  # the apps', not the root logger

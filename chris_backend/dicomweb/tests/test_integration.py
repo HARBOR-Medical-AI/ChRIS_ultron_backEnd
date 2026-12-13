@@ -1,10 +1,10 @@
 """Integration tests for the dicomweb ingest → index pipeline.
 
-These tests address the gap identified in the architectural review (Jorge, 2026-06-13,
-§5.1 and §7): the existing test suite proved the read/serve path but no test registered
-a series the way oxidicom's ``register_pacs_series`` task does — through
-``PACSSeriesSerializer.create`` + ``PACSFile.objects.bulk_create`` — and asserted that
-``PACSInstance`` rows appeared without a manual backfill step.
+These tests address the gap found in the architectural review (Jorge, 2026-06-13,
+§5.1 and §7). The existing test suite proved the read/serve path. But no test
+registered a series the way oxidicom's ``register_pacs_series`` task does, through
+``PACSSeriesSerializer.create`` + ``PACSFile.objects.bulk_create``. And none asserted
+that ``PACSInstance`` rows appeared without a manual backfill step.
 
 Three tests cover the mechanism end-to-end:
 
@@ -12,19 +12,18 @@ Three tests cover the mechanism end-to-end:
      on PostgreSQL.  If PKs are None, the on_commit lambda dispatches nothing.
 
   2. ``test_on_commit_fan_out_dispatches_task`` — ``transaction.on_commit`` fires after
-     the serializer calls ``bulk_create`` and dispatches ``index_pacs_instance.delay()``
-     with the correct PACSFile PKs.  This is the §5.1 hook: if the implementation
-     relied on a ``post_save`` signal instead, this test would still pass (signals
-     fire on single-row saves, which is why the L2 prototype's signal appeared to work
-     on STOW paths but silently skips the oxidicom/bulk_create path).
+     the serializer calls ``bulk_create`` and dispatches ``index_pacs_instance`` tasks.
+     This is the §5.1 hook. Had the implementation relied on a ``post_save`` signal
+     instead, this test would fail: ``bulk_create`` emits no ``post_save``. That is why
+     the L2 prototype's signal seemed to work on STOW paths but skips the oxidicom path.
 
-  3. ``test_task_creates_pacs_instance_after_series_registered`` — ``index_pacs_instance``
-     creates a ``PACSInstance`` row when called with the PACSFile PK that was produced by
-     the bulk_create path.  In production the Celery broker delivers this task
-     asynchronously, after ``super().create()`` has committed the PACSSeries row.  In
-     tests we call ``apply()`` directly after ``register_pacs_series`` returns (same
-     ordering guarantee) to avoid the test-specific race where eager task execution would
-     run before PACSSeries is committed.
+  3. ``test_task_creates_pacs_instance_after_series_registered`` —
+     ``index_pacs_instance`` creates a ``PACSInstance`` row when called with the
+     PACSFile PK that the bulk_create path produced.  In production the Celery broker
+     delivers this task asynchronously, after ``super().create()`` has committed the
+     PACSSeries row.  In tests we call ``apply()`` right after ``register_pacs_series``
+     returns, with the same ordering guarantee. That avoids the test-specific race
+     where eager task execution would run before PACSSeries is committed.
 
 Run with:
     just test dicomweb --tag integration
@@ -136,9 +135,10 @@ class SerializerBulkCreateIndexIntegrationTest(TransactionTestCase):
         )
 
     def test_bulk_create_returns_pks(self):
-        """PACSFile.objects.bulk_create() populates PKs on PostgreSQL (Django 4.0+).
-        If PKs are None the on_commit fan-out lambda dispatches nothing, so this
-        is the precondition for the indexing path to work at all.
+        """Test that PACSFile.objects.bulk_create() populates PKs on PostgreSQL.
+
+        Django 4.0+ does so. If PKs are None the on_commit fan-out lambda dispatches
+        nothing, so this is the precondition for the indexing path to work at all.
         """
         from core.models import ChrisFolder
         from pacsfiles.models import PACS, PACSFile
@@ -165,15 +165,15 @@ class SerializerBulkCreateIndexIntegrationTest(TransactionTestCase):
         )
 
     def test_on_commit_fan_out_dispatches_task(self):
-        """transaction.on_commit fires after bulk_create inside
-        PACSSeriesSerializer.create and calls index_pacs_instance.delay() with
-        the correct PACSFile PKs.
+        """Test that the on_commit fan-out dispatches index_pacs_instance.
 
-        This is the §5.1 hook: had the implementation used a post_save signal
-        instead, on_commit would still fire (signals on individual .save() calls
-        do fire), but it would NOT have fired on the real oxidicom path where
-        oxidicom drives bulk_create — because Django does not emit post_save for
-        bulk_create.  The serializer fan-out is the correct mechanism.
+        transaction.on_commit fires after bulk_create inside
+        PACSSeriesSerializer.create and calls index_pacs_instance.delay().
+
+        This is the §5.1 hook. A post_save signal would dispatch nothing here, and this
+        test would fail: the oxidicom path goes through bulk_create, which emits no
+        post_save. A signal fires only on single-row saves, so the serializer fan-out is
+        the correct mechanism.
         """
         from unittest.mock import patch
 
@@ -192,12 +192,12 @@ class SerializerBulkCreateIndexIntegrationTest(TransactionTestCase):
         )
 
     def test_task_creates_pacs_instance_after_series_registered(self):
-        """index_pacs_instance creates a PACSInstance row when given the PACSFile PK
-        produced by the bulk_create path.
+        """Test that index_pacs_instance creates a PACSInstance row.
 
-        Called via apply() after register_pacs_series returns so that PACSSeries
-        is committed before the task runs — matching production's async ordering
-        (the broker delivers the task after register_pacs_series completes).
+        It is given the PACSFile PK produced by the bulk_create path. The test calls
+        apply() after register_pacs_series returns, so that PACSSeries is committed
+        before the task runs. That matches production's async ordering: the broker
+        delivers the task after register_pacs_series completes.
         """
         from pacsfiles.models import PACSFile
         from dicomweb.tasks import index_pacs_instance
@@ -220,8 +220,9 @@ class SerializerBulkCreateIndexIntegrationTest(TransactionTestCase):
         )
 
     def test_series_tags_backfilled_after_ingest(self):
-        """The indexing task backfills QIDO-required tags onto PACSSeries that the
-        original ingest path didn't capture (SeriesNumber, Manufacturer, etc.).
+        """Test that the indexing task backfills QIDO-required tags onto PACSSeries.
+
+        The original ingest path didn't capture them (SeriesNumber, Manufacturer, etc.).
         """
         from pacsfiles.models import PACSFile, PACSSeries
         from dicomweb.tasks import index_pacs_instance
@@ -239,11 +240,12 @@ class SerializerBulkCreateIndexIntegrationTest(TransactionTestCase):
         self.assertEqual(series.Modality, "CT")
 
     def test_study_tags_agree_with_series(self):
-        """Every Patient/Study tag denormalized onto PACSStudy must equal the value
-        on the linked PACSSeries after ingest + indexing. PACSStudy is a
-        study-level cache of these tags, so any disagreement is a data-integrity
-        bug (e.g. the indexing task backfills StudyTime onto the series but not
-        the study).
+        """Test that PACSStudy's tags agree with its series after indexing.
+
+        Every Patient/Study tag denormalized onto PACSStudy must equal the value on the
+        linked PACSSeries after ingest + indexing. PACSStudy is a study-level cache of
+        these tags. So any disagreement is a data-integrity bug, e.g. the indexing task
+        backfills StudyTime onto the series but not the study.
         """
         from pacsfiles.models import PACSFile, PACSSeries
         from dicomweb.tasks import index_pacs_instance

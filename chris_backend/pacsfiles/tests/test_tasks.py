@@ -31,7 +31,7 @@ class DeletePacSSeriesTaskTests(TestCase):
 
         with patch("pacsfiles.tasks.PACSSeries.objects.get", return_value=mock_series):
             result = delete_pacs_series.apply(args=(1,))
-            # synchronous apply returns an EagerResult; .get() returns the task return value
+            # synchronous apply returns an EagerResult; .get() gives the task's result
             self.assertIsNone(result.get())
             mock_series.delete.assert_not_called()
 

@@ -40,7 +40,7 @@ class UserProxyAdminTests(TestCase):
         self.assertIn("username", self.readonly_fields(change))
 
     def test_a_page_leaves_what_the_other_page_shows_alone(self):
-        """Test that each page leaves the registered admin's fields as they were."""
+        """Test that rendering one page does not change the other's read-only fields."""
         user_admin = admin.site.get_model_admin(UserProxy)
         change = reverse("admin:users_userproxy_change", args=[self.chris.id])
         add = reverse("admin:users_userproxy_add")

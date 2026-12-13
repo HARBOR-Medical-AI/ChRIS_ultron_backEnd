@@ -84,9 +84,7 @@ class PACSQuerySerializer(serializers.HyperlinkedModelSerializer):
 
     @override
     def create(self, validated_data):
-        """Overriden to rise a serializer error when attempting to create a PACSQuery
-        object that results in a DB conflict.
-        """
+        """Create the PACS query, raising a serializer error on a DB conflict."""
         title = validated_data["title"]
         pacs_name = validated_data["pacs"].identifier
 
@@ -101,9 +99,7 @@ class PACSQuerySerializer(serializers.HyperlinkedModelSerializer):
 
     @override
     def update(self, instance, validated_data):
-        """Overriden to rise a serializer error when attempting to update a PACSQuery
-        object that results in a DB conflict.
-        """
+        """Update the PACS query, raising a serializer error on a DB conflict."""
         pacs = instance.pacs
         title = validated_data.get("title")
 
@@ -119,7 +115,7 @@ class PACSQuerySerializer(serializers.HyperlinkedModelSerializer):
             raise serializers.ValidationError([error_msg])
 
     def validate_execute(self, execute):
-        """Overriden to validate a change of execute status."""
+        """Refuse a change of execute from true to false."""
         instance = self.instance
         if instance and instance.execute and not execute:
             msg = "Can not change field execute from true to false."
@@ -128,7 +124,7 @@ class PACSQuerySerializer(serializers.HyperlinkedModelSerializer):
 
     @override
     def validate(self, data):
-        """Overriden to validate that required fields are in data when creating a new query."""
+        """Check that the required fields are in the data when creating a new query."""
         if not self.instance:  # on create
             if "title" not in data:
                 raise serializers.ValidationError(
@@ -225,12 +221,13 @@ class PACSSeriesSerializer(serializers.HyperlinkedModelSerializer):
 
     @override
     def create(self, validated_data):
-        """Overriden to create a PACS object and its folder if they don't already exist.
-        Also to register pacs files and their parent folder in bulk.
-        Handles special cases:
-            - Files with names that only contain commas and white spaces are deleted.
-            - Folders with names that only contain commas and white spaces are removed
-            after moving their contents to the parent folder.
+        """Create the series, with the PACS and its folder if they don't exist yet.
+
+        Also registers the PACS files and their parent folder in bulk. Special cases:
+
+        - Files with names that only contain commas and white spaces are deleted.
+        - Folders with names that only contain commas and white spaces are removed
+          after moving their contents to the parent folder.
         """
         owner = validated_data.pop("owner")
         pacs_name = validated_data.pop("pacs_name")
@@ -290,8 +287,8 @@ class PACSSeriesSerializer(serializers.HyperlinkedModelSerializer):
 
                 created = PACSFile.objects.bulk_create(files)
 
-                # grant the group permission from the highest folder ancestor without it
-                # core/apps.py grants it on SERVICES/PACS, so the walk goes no higher
+                # Grant the permission just below the nearest ancestor that has it.
+                # core/apps.py grants it on SERVICES/PACS, so the walk goes no higher.
                 current = series_folder
                 while (parent := current.parent) is not None and not (
                     parent.has_group_permission(pacs_grp)
@@ -303,15 +300,13 @@ class PACSSeriesSerializer(serializers.HyperlinkedModelSerializer):
                     )
                 current.grant_group_permission(pacs_grp, "r")
 
-                # PACSSeries must exist in the DB before the indexing tasks run so
-                # that _find_series_for_file() can locate it. Create it inside the
-                # atomic block and register the on_commit fan-out afterwards — the
-                # callback is deferred until the block commits, which guarantees the
-                # series row is visible to any worker that picks up the task.
                 # Import here to avoid circular import at module load (dicomweb.tasks
                 # imports pacsfiles.models).
                 from dicomweb.tasks import index_pacs_instance
 
+                # Create the series inside the block, before the fan-out: the indexing
+                # tasks find it with _find_series_for_file(). The callback that sends
+                # them runs on commit, once the series row is visible to them.
                 result = super(PACSSeriesSerializer, self).create(validated_data)
                 created_ids = [
                     pf.pk
@@ -370,8 +365,9 @@ class PACSSeriesSerializer(serializers.HyperlinkedModelSerializer):
         return study
 
     def validate_path(self, path):
-        """Overriden to check whether the provided path does not contain commas, is plain
-        (``validate_plain_path``) and is under SERVICES/PACS/ path.
+        """Check that the path has no commas, is plain and is under SERVICES/PACS/.
+
+        A plain path passes ``validate_plain_path``.
         """
         if "," in path:
             raise serializers.ValidationError(
@@ -387,9 +383,7 @@ class PACSSeriesSerializer(serializers.HyperlinkedModelSerializer):
         return path
 
     def validate_pacs_name(self, pacs_name):
-        """Overriden to check whether the provided PACS name does not contain commas
-        or forward slashes.
-        """
+        """Check that the PACS name has no commas or forward slashes."""
         if "/" in pacs_name or "," in pacs_name:
             raise serializers.ValidationError(
                 [f"Invalid PACS name '{pacs_name}'. Cannot contain commas or slashes."]
@@ -397,7 +391,7 @@ class PACSSeriesSerializer(serializers.HyperlinkedModelSerializer):
         return pacs_name
 
     def validate_ndicom(self, ndicom):
-        """Overriden to check whether the provided ndicom value is a positive integer."""
+        """Check that the ndicom value is a positive integer."""
         if ndicom < 1:
             raise serializers.ValidationError(
                 [f"This field must be a postive integer. Got {ndicom}."]
@@ -406,9 +400,10 @@ class PACSSeriesSerializer(serializers.HyperlinkedModelSerializer):
 
     @override
     def validate(self, data):
-        """Overriden to validate whether the provided path starts with
-        'SERVICES/PACS/<pacs_name>' and whether all expected DICOM files are already
-        in storage.
+        """Check the path and the DICOM files in storage.
+
+        The path must start with 'SERVICES/PACS/<pacs_name>', and all expected DICOM
+        files must already be in storage.
         """
         pacs_name = data.get("pacs_name")
         path = data.get("path")

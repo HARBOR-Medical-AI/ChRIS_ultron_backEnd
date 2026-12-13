@@ -104,7 +104,10 @@ class PACSFileProgressTests(TransactionTestCase):
 
     @tag("integration")
     async def test_unsubscribe(self):
-        """https://chrisproject.org/docs/oxidicom/lonk-ws#unsubscribe"""
+        """Test that an unsubscribed client gets no progress of the series it left.
+
+        See https://chrisproject.org/docs/oxidicom/lonk-ws#unsubscribe
+        """
         communicator, oxidicom = await self.connect()
 
         series1 = {
@@ -170,7 +173,9 @@ class PACSFileProgressTests(TransactionTestCase):
 
     @database_sync_to_async
     def _get_download_token(self) -> FileDownloadToken:
-        """Copy-pasted from
+        """Return a download token for the user.
+
+        Copy-pasted from
         https://github.com/HARBOR-Medical-AI/ChRIS_ultron_backEnd/blob/7bcccc2031386955875ef4e9758025577f5ee067/chris_backend/userfiles/tests/test_views.py#L210-L213
         """
         dt = timezone.now() + timezone.timedelta(minutes=10)

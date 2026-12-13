@@ -193,7 +193,7 @@ class PACSFileProgressSSE(View):
 
 
 class PACSFileProgress(AsyncJsonWebsocketConsumer):
-    """A WebSockets endpoint which relays progress messages from NATS sent by *oxidicom* to a client."""
+    """A WebSockets endpoint that relays oxidicom's progress from NATS to a client."""
 
     permission_classes = (
         permissions.IsAuthenticated,

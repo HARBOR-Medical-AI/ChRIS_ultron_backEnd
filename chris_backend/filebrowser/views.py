@@ -63,8 +63,9 @@ logger = logging.getLogger(__name__)
 
 
 class FileBrowserFolderList(generics.ListCreateAPIView):
-    """A view for the initial page of the collection of file browser folders. The returned
-    collection only has a single element.
+    """A view for the initial page of the collection of file browser folders.
+
+    The returned collection only has a single element.
     """
 
     http_method_names = ["get", "post"]
@@ -73,12 +74,12 @@ class FileBrowserFolderList(generics.ListCreateAPIView):
 
     @override
     def perform_create(self, serializer):
-        """Overriden to associate an owner with the folder before first saving to the DB."""
+        """Associate an owner with the folder before first saving it to the DB."""
         serializer.save(owner=self.request.user)
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to append a query list and a collection+json template to the response."""
+        """Append a query list and a Collection+JSON template to the response."""
         response = super(FileBrowserFolderList, self).list(request, *args, **kwargs)
         # append query list
         query_url = reverse("chrisfolder-list-query-search", request=request)
@@ -92,9 +93,7 @@ class FileBrowserFolderList(generics.ListCreateAPIView):
 
     @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is only comprised by the root
-        folder (empty path).
-        """
+        """Return a queryset of only the root folder (empty path)."""
         if getattr(self, "swagger_fake_view", False):
             return ChrisFolder.objects.none()
         user = self.request.user
@@ -112,7 +111,8 @@ class FileBrowserFolderList(generics.ListCreateAPIView):
 
 class FileBrowserFolderListQuerySearch(generics.ListAPIView):
     """A view for the collection of file browser folders resulting from a query search.
-    The returned collection only has at most one element.
+
+    The returned collection has at most one element.
     """
 
     http_method_names = ["get"]
@@ -120,7 +120,7 @@ class FileBrowserFolderListQuerySearch(generics.ListAPIView):
 
     @override
     def get_queryset(self):
-        """Overriden to return a custom queryset of at most one element."""
+        """Return the folder named by the id or path query, if the user may see it."""
         if getattr(self, "swagger_fake_view", False):
             return ChrisFolder.objects.none()
 
@@ -151,7 +151,7 @@ class FileBrowserFolderDetail(generics.RetrieveUpdateDestroyAPIView):
 
     @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to retrieve a file browser folder and append a collection+json template."""
+        """Retrieve a file browser folder and append a Collection+JSON template."""
         response = super(FileBrowserFolderDetail, self).retrieve(
             request, *args, **kwargs
         )
@@ -160,8 +160,9 @@ class FileBrowserFolderDetail(generics.RetrieveUpdateDestroyAPIView):
 
     @override
     def destroy(self, request, *args, **kwargs):
-        """Overriden to verify that the user's home or feeds folder is not being deleted
-        then asyncronously delete the folder and its folder/files from storage.
+        """Delete the folder's tree asynchronously, unless it is a home or feeds folder.
+
+        Only chris may delete a user's home folder or its feeds folder.
         """
         username = request.user.username
         folder = self.get_object()
@@ -199,9 +200,7 @@ class FileBrowserFolderChildList(generics.ListAPIView):
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the children folders and append document-level
-        link relations.
-        """
+        """Return the children folders and append document-level link relations."""
         user = request.user
         folder = self.get_object()
 
@@ -233,15 +232,16 @@ class FileBrowserFolderGroupPermissionList(generics.ListCreateAPIView):
 
     @override
     def perform_create(self, serializer):
-        """Overriden to provide a group and folder before first saving to the DB."""
+        """Save the permission with its group and folder."""
         group = serializer.validated_data.pop("grp_name")
         folder = self.get_object()
         serializer.save(group=group, folder=folder)
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the group permissions for the queried folder.
-        A query list, document-level link relations and a collection+json template are
+        """Return a list of the group permissions for the queried folder.
+
+        A query list, document-level link relations and a Collection+JSON template are
         also added to the response.
         """
         queryset = self.get_group_permissions_queryset()
@@ -268,15 +268,13 @@ class FileBrowserFolderGroupPermissionList(generics.ListCreateAPIView):
         return services.append_collection_template(response, template_data)
 
     def get_group_permissions_queryset(self):
-        """Custom method to get the actual group permissions queryset for the folder."""
+        """Return the queryset of the folder's group permissions."""
         folder = self.get_object()
         return FolderGroupPermission.objects.filter(folder=folder)
 
 
 class FileBrowserFolderGroupPermissionListQuerySearch(generics.ListAPIView):
-    """A view for the collection of folder-specific group permissions resulting from a query
-    search.
-    """
+    """A view for the folder-specific group permissions found by a query search."""
 
     http_method_names = ["get"]
     serializer_class = FileBrowserFolderGroupPermissionSerializer
@@ -288,9 +286,7 @@ class FileBrowserFolderGroupPermissionListQuerySearch(generics.ListAPIView):
 
     @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is comprised by the folder-specific
-        group permissions.
-        """
+        """Return a queryset of the folder-specific group permissions."""
         if getattr(self, "swagger_fake_view", False):
             return FolderGroupPermission.objects.none()
         folder = get_object_or_404(ChrisFolder, pk=self.kwargs["pk"])
@@ -310,7 +306,7 @@ class FileBrowserFolderGroupPermissionDetail(generics.RetrieveUpdateDestroyAPIVi
 
     @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template."""
+        """Append a Collection+JSON template to the response."""
         response = super(FileBrowserFolderGroupPermissionDetail, self).retrieve(
             request, *args, **kwargs
         )
@@ -319,9 +315,9 @@ class FileBrowserFolderGroupPermissionDetail(generics.RetrieveUpdateDestroyAPIVi
 
     @override
     def perform_destroy(self, instance):
-        """Overriden to remove the group permission for the link file in the SHARED folder
-        pointing to the folder. The link file itself is removed if all its permissions
-        have been removed.
+        """Delete the permission and the group's access to the folder's SHARED link.
+
+        The SHARED link goes too once no user or group has a permission on it.
         """
         folder = instance.folder
         group = instance.group
@@ -351,15 +347,16 @@ class FileBrowserFolderUserPermissionList(generics.ListCreateAPIView):
 
     @override
     def perform_create(self, serializer):
-        """Overriden to provide a user and folder before first saving to the DB."""
+        """Save the permission with its user and folder."""
         user = serializer.validated_data.pop("username")
         folder = self.get_object()
         serializer.save(user=user, folder=folder)
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the user permissions for the queried folder.
-        A query list, document-level link relations and a collection+json template are
+        """Return a list of the user permissions for the queried folder.
+
+        A query list, document-level link relations and a Collection+JSON template are
         also added to the response.
         """
         queryset = self.get_user_permissions_queryset()
@@ -386,15 +383,13 @@ class FileBrowserFolderUserPermissionList(generics.ListCreateAPIView):
         return services.append_collection_template(response, template_data)
 
     def get_user_permissions_queryset(self):
-        """Custom method to get the actual user permissions queryset for the folder."""
+        """Return the queryset of the folder's user permissions."""
         folder = self.get_object()
         return FolderUserPermission.objects.filter(folder=folder)
 
 
 class FileBrowserFolderUserPermissionListQuerySearch(generics.ListAPIView):
-    """A view for the collection of folder-specific user permissions resulting from a query
-    search.
-    """
+    """A view for the folder-specific user permissions found by a query search."""
 
     http_method_names = ["get"]
     serializer_class = FileBrowserFolderUserPermissionSerializer
@@ -406,9 +401,7 @@ class FileBrowserFolderUserPermissionListQuerySearch(generics.ListAPIView):
 
     @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is comprised by the folder-specific
-        user permissions.
-        """
+        """Return a queryset of the folder-specific user permissions."""
         if getattr(self, "swagger_fake_view", False):
             return FolderUserPermission.objects.none()
         folder = get_object_or_404(ChrisFolder, pk=self.kwargs["pk"])
@@ -428,7 +421,7 @@ class FileBrowserFolderUserPermissionDetail(generics.RetrieveUpdateDestroyAPIVie
 
     @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template."""
+        """Append a Collection+JSON template to the response."""
         response = super(FileBrowserFolderUserPermissionDetail, self).retrieve(
             request, *args, **kwargs
         )
@@ -437,9 +430,9 @@ class FileBrowserFolderUserPermissionDetail(generics.RetrieveUpdateDestroyAPIVie
 
     @override
     def perform_destroy(self, instance):
-        """Overriden to remove the user permission for the link file in the SHARED folder
-        pointing to the folder. The link file itself is removed if all its permissions
-        have been removed.
+        """Delete the permission and the user's access to the folder's SHARED link.
+
+        The SHARED link goes too once no user or group has a permission on it.
         """
         folder = instance.folder
         user = instance.user
@@ -457,7 +450,7 @@ class FileBrowserFolderUserPermissionDetail(generics.RetrieveUpdateDestroyAPIVie
 
 
 class FileBrowserFolderFileList(generics.ListAPIView):
-    """A view for the collection of all the files directly under this folder."""
+    """A view for the collection of the files directly under this folder."""
 
     http_method_names = ["get"]
     queryset = ChrisFolder.objects.all()
@@ -469,8 +462,9 @@ class FileBrowserFolderFileList(generics.ListAPIView):
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the files directly under this folder and
-        append document-level link relations.
+        """Return the files directly under this folder.
+
+        Also append document-level link relations to the response.
         """
         user = request.user
         folder = self.get_object()
@@ -503,7 +497,7 @@ class FileBrowserFileDetail(generics.RetrieveUpdateDestroyAPIView):
 
     @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to retrieve a file and append a collection+json template."""
+        """Retrieve the file and append a Collection+JSON template."""
         response = super(FileBrowserFileDetail, self).retrieve(request, *args, **kwargs)
         template_data = {"public": "", "new_file_path": ""}
         return services.append_collection_template(response, template_data)
@@ -527,7 +521,7 @@ class FileBrowserFileResource(generics.GenericAPIView):
 
     @extend_schema(responses=OpenApiResponse(OpenApiTypes.BINARY))
     def get(self, request, *args, **kwargs):
-        """Overriden to be able to make a GET request to an actual file resource."""
+        """Download the file's contents as an attachment."""
         chris_file = self.get_object()
         f = chris_file.fname
         resp = FileResponse(f)
@@ -548,15 +542,16 @@ class FileBrowserFileGroupPermissionList(generics.ListCreateAPIView):
 
     @override
     def perform_create(self, serializer):
-        """Overriden to provide a group and file before first saving to the DB."""
+        """Save the permission with its group and file."""
         group = serializer.validated_data.pop("grp_name")
         f = self.get_object()
         serializer.save(group=group, file=f)
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the group permissions for the queried file.
-        A query list, document-level link relations and a collection+json template are
+        """Return a list of the group permissions for the queried file.
+
+        A query list, document-level link relations and a Collection+JSON template are
         also added to the response.
         """
         queryset = self.get_group_permissions_queryset()
@@ -581,15 +576,13 @@ class FileBrowserFileGroupPermissionList(generics.ListCreateAPIView):
         return services.append_collection_template(response, template_data)
 
     def get_group_permissions_queryset(self):
-        """Custom method to get the actual group permissions queryset for the file."""
+        """Return the queryset of the file's group permissions."""
         f = self.get_object()
         return FileGroupPermission.objects.filter(file=f)
 
 
 class FileBrowserFileGroupPermissionListQuerySearch(generics.ListAPIView):
-    """A view for the collection of file-specific group permissions resulting from a query
-    search.
-    """
+    """A view for the file-specific group permissions found by a query search."""
 
     http_method_names = ["get"]
     serializer_class = FileBrowserFileGroupPermissionSerializer
@@ -601,9 +594,7 @@ class FileBrowserFileGroupPermissionListQuerySearch(generics.ListAPIView):
 
     @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is comprised by the file-specific
-        group permissions.
-        """
+        """Return a queryset of the file-specific group permissions."""
         if getattr(self, "swagger_fake_view", False):
             return FileGroupPermission.objects.none()
         f = get_object_or_404(ChrisFile, pk=self.kwargs["pk"])
@@ -623,7 +614,7 @@ class FileBrowserFileGroupPermissionDetail(generics.RetrieveUpdateDestroyAPIView
 
     @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template."""
+        """Append a Collection+JSON template to the response."""
         response = super(FileBrowserFileGroupPermissionDetail, self).retrieve(
             request, *args, **kwargs
         )
@@ -632,9 +623,9 @@ class FileBrowserFileGroupPermissionDetail(generics.RetrieveUpdateDestroyAPIView
 
     @override
     def perform_destroy(self, instance):
-        """Overriden to remove the group permission for the link file in the SHARED folder
-        pointing to the file. The link file itself is removed if all its permissions
-        have been removed.
+        """Delete the permission and the group's access to the file's SHARED link.
+
+        The SHARED link goes too once no user or group has a permission on it.
         """
         f = instance.file
         group = instance.group
@@ -664,15 +655,16 @@ class FileBrowserFileUserPermissionList(generics.ListCreateAPIView):
 
     @override
     def perform_create(self, serializer):
-        """Overriden to provide a user and file before first saving to the DB."""
+        """Save the permission with its user and file."""
         user = serializer.validated_data.pop("username")
         f = self.get_object()
         serializer.save(user=user, file=f)
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the user permissions for the queried file.
-        A query list, document-level link relations and a collection+json template are
+        """Return a list of the user permissions for the queried file.
+
+        A query list, document-level link relations and a Collection+JSON template are
         also added to the response.
         """
         queryset = self.get_user_permissions_queryset()
@@ -697,15 +689,13 @@ class FileBrowserFileUserPermissionList(generics.ListCreateAPIView):
         return services.append_collection_template(response, template_data)
 
     def get_user_permissions_queryset(self):
-        """Custom method to get the actual user permissions queryset for the file."""
+        """Return the queryset of the file's user permissions."""
         f = self.get_object()
         return FileUserPermission.objects.filter(file=f)
 
 
 class FileBrowserFileUserPermissionListQuerySearch(generics.ListAPIView):
-    """A view for the collection of file-specific user permissions resulting from a query
-    search.
-    """
+    """A view for the file-specific user permissions found by a query search."""
 
     http_method_names = ["get"]
     serializer_class = FileBrowserFileUserPermissionSerializer
@@ -717,9 +707,7 @@ class FileBrowserFileUserPermissionListQuerySearch(generics.ListAPIView):
 
     @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is comprised by the file-specific
-        user permissions.
-        """
+        """Return a queryset of the file-specific user permissions."""
         if getattr(self, "swagger_fake_view", False):
             return FileUserPermission.objects.none()
         f = get_object_or_404(ChrisFile, pk=self.kwargs["pk"])
@@ -739,7 +727,7 @@ class FileBrowserFileUserPermissionDetail(generics.RetrieveUpdateDestroyAPIView)
 
     @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template."""
+        """Append a Collection+JSON template to the response."""
         response = super(FileBrowserFileUserPermissionDetail, self).retrieve(
             request, *args, **kwargs
         )
@@ -748,9 +736,9 @@ class FileBrowserFileUserPermissionDetail(generics.RetrieveUpdateDestroyAPIView)
 
     @override
     def perform_destroy(self, instance):
-        """Overriden to remove the user permission for the link file in the SHARED folder
-        pointing to the file. The link file itself is removed if all its permissions
-        have been removed.
+        """Delete the permission and the user's access to the file's SHARED link.
+
+        The SHARED link goes too once no user or group has a permission on it.
         """
         f = instance.file
         user = instance.user
@@ -768,7 +756,7 @@ class FileBrowserFileUserPermissionDetail(generics.RetrieveUpdateDestroyAPIView)
 
 
 class FileBrowserFolderLinkFileList(generics.ListAPIView):
-    """A view for the collection of all the ChRIS link files directly under this folder."""
+    """A view for the collection of the ChRIS link files directly under this folder."""
 
     http_method_names = ["get"]
     queryset = ChrisFolder.objects.all()
@@ -780,8 +768,9 @@ class FileBrowserFolderLinkFileList(generics.ListAPIView):
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the files directly under this folder and
-        append document-level link relations.
+        """Return the link files directly under this folder.
+
+        Also append document-level link relations to the response.
         """
         user = request.user
         folder = self.get_object()
@@ -814,7 +803,7 @@ class FileBrowserLinkFileDetail(generics.RetrieveUpdateDestroyAPIView):
 
     @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to retrieve a link file and append a collection+json template."""
+        """Retrieve the link file and append a Collection+JSON template."""
         response = super(FileBrowserLinkFileDetail, self).retrieve(
             request, *args, **kwargs
         )
@@ -823,8 +812,9 @@ class FileBrowserLinkFileDetail(generics.RetrieveUpdateDestroyAPIView):
 
     @override
     def destroy(self, request, *args, **kwargs):
-        """Overriden to verify that the user's home's system-predefined link files are not
-        being deleted.
+        """Delete the link file, unless it is a home's public or shared link file.
+
+        Only chris may delete those.
         """
         username = request.user.username
         lf = self.get_object()
@@ -865,7 +855,7 @@ class FileBrowserLinkFileResource(generics.GenericAPIView):
 
     @extend_schema(responses=OpenApiResponse(OpenApiTypes.BINARY))
     def get(self, request, *args, **kwargs):
-        """Overriden to be able to make a GET request to an actual file resource."""
+        """Download the link file's contents as an attachment."""
         chris_link_file = self.get_object()
         f = chris_link_file.fname
         resp = FileResponse(f)
@@ -886,15 +876,16 @@ class FileBrowserLinkFileGroupPermissionList(generics.ListCreateAPIView):
 
     @override
     def perform_create(self, serializer):
-        """Overriden to provide a group and link file before first saving to the DB."""
+        """Save the permission with its group and link file."""
         group = serializer.validated_data.pop("grp_name")
         lf = self.get_object()
         serializer.save(group=group, link_file=lf)
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the group permissions for the queried link file.
-        A query list, document-level link relations and a collection+json template are
+        """Return a list of the group permissions for the queried link file.
+
+        A query list, document-level link relations and a Collection+JSON template are
         also added to the response.
         """
         queryset = self.get_group_permissions_queryset()
@@ -921,15 +912,13 @@ class FileBrowserLinkFileGroupPermissionList(generics.ListCreateAPIView):
         return services.append_collection_template(response, template_data)
 
     def get_group_permissions_queryset(self):
-        """Custom method to get the actual group permissions queryset for the link file."""
+        """Return the queryset of the link file's group permissions."""
         lf = self.get_object()
         return LinkFileGroupPermission.objects.filter(link_file=lf)
 
 
 class FileBrowserLinkFileGroupPermissionListQuerySearch(generics.ListAPIView):
-    """A view for the collection of link file-specific group permissions resulting from a
-    query search.
-    """
+    """A view for the link file-specific group permissions found by a query search."""
 
     http_method_names = ["get"]
     serializer_class = FileBrowserLinkFileGroupPermissionSerializer
@@ -941,9 +930,7 @@ class FileBrowserLinkFileGroupPermissionListQuerySearch(generics.ListAPIView):
 
     @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is comprised by the link file-specific
-        group permissions.
-        """
+        """Return a queryset of the link file-specific group permissions."""
         if getattr(self, "swagger_fake_view", False):
             return LinkFileGroupPermission.objects.none()
         lf = get_object_or_404(ChrisLinkFile, pk=self.kwargs["pk"])
@@ -963,7 +950,7 @@ class FileBrowserLinkFileGroupPermissionDetail(generics.RetrieveUpdateDestroyAPI
 
     @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template."""
+        """Append a Collection+JSON template to the response."""
         response = super(FileBrowserLinkFileGroupPermissionDetail, self).retrieve(
             request, *args, **kwargs
         )
@@ -972,9 +959,9 @@ class FileBrowserLinkFileGroupPermissionDetail(generics.RetrieveUpdateDestroyAPI
 
     @override
     def perform_destroy(self, instance):
-        """Overriden to remove the group permission for the link file in the SHARED folder
-        pointing to this link file. The link file itself is removed if all its
-        permissions have been removed.
+        """Delete the permission and the group's access to the link file's SHARED link.
+
+        The SHARED link goes too once no user or group has a permission on it.
         """
         link_file = instance.link_file
         group = instance.group
@@ -1004,15 +991,16 @@ class FileBrowserLinkFileUserPermissionList(generics.ListCreateAPIView):
 
     @override
     def perform_create(self, serializer):
-        """Overriden to provide a user and link file before first saving to the DB."""
+        """Save the permission with its user and link file."""
         user = serializer.validated_data.pop("username")
         lf = self.get_object()
         serializer.save(user=user, link_file=lf)
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the user permissions for the queried link file.
-        A query list, document-level link relations and a collection+json template are
+        """Return a list of the user permissions for the queried link file.
+
+        A query list, document-level link relations and a Collection+JSON template are
         also added to the response.
         """
         queryset = self.get_user_permissions_queryset()
@@ -1039,15 +1027,13 @@ class FileBrowserLinkFileUserPermissionList(generics.ListCreateAPIView):
         return services.append_collection_template(response, template_data)
 
     def get_user_permissions_queryset(self):
-        """Custom method to get the actual user permissions queryset for the link file."""
+        """Return the queryset of the link file's user permissions."""
         lf = self.get_object()
         return LinkFileUserPermission.objects.filter(link_file=lf)
 
 
 class FileBrowserLinkFileUserPermissionListQuerySearch(generics.ListAPIView):
-    """A view for the collection of link file-specific user permissions resulting from a
-    query search.
-    """
+    """A view for the link file-specific user permissions found by a query search."""
 
     http_method_names = ["get"]
     serializer_class = FileBrowserLinkFileUserPermissionSerializer
@@ -1059,9 +1045,7 @@ class FileBrowserLinkFileUserPermissionListQuerySearch(generics.ListAPIView):
 
     @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is comprised by the link file-specific
-        user permissions.
-        """
+        """Return a queryset of the link file-specific user permissions."""
         if getattr(self, "swagger_fake_view", False):
             return LinkFileUserPermission.objects.none()
         lf = get_object_or_404(ChrisLinkFile, pk=self.kwargs["pk"])
@@ -1081,7 +1065,7 @@ class FileBrowserLinkFileUserPermissionDetail(generics.RetrieveUpdateDestroyAPIV
 
     @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template."""
+        """Append a Collection+JSON template to the response."""
         response = super(FileBrowserLinkFileUserPermissionDetail, self).retrieve(
             request, *args, **kwargs
         )
@@ -1090,9 +1074,9 @@ class FileBrowserLinkFileUserPermissionDetail(generics.RetrieveUpdateDestroyAPIV
 
     @override
     def perform_destroy(self, instance):
-        """Overriden to remove the user permission for the link file in the SHARED folder
-        pointing to this link file. The link file itself is removed if all its
-        permissions have been removed.
+        """Delete the permission and the user's access to the link file's SHARED link.
+
+        The SHARED link goes too once no user or group has a permission on it.
         """
         link_file = instance.link_file
         user = instance.user

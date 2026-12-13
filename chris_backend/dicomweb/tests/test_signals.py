@@ -7,8 +7,9 @@ from dicomweb.models import PACSStudy, PACSInstance
 
 
 class StudyCounterSignalTests(TestCase):
-    """The denormalized PACSStudy counters must always equal the actual number of
-    related rows (the whole point of the denormalization is to avoid joins).
+    """Test that the denormalized PACSStudy counters equal the related row counts.
+
+    They must always do so: the whole point of the denormalization is to avoid joins.
     """
 
     def setUp(self):

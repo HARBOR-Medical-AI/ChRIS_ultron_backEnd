@@ -35,7 +35,7 @@ class UserSerializerTests(SerializerTests):
     """User serializer tests."""
 
     def test_create(self):
-        """Test whether overriden create method takes care of the password hashing."""
+        """Test that create saves the user with a hashed password."""
         user_serializer = UserSerializer()
         validated_data = {
             "username": self.username,
@@ -51,10 +51,7 @@ class UserSerializerTests(SerializerTests):
             self.assertTrue(user.check_password(self.password))
 
     def test_validate_username(self):
-        """Test whether overriden validate_username method raises a
-        serializers.ValidationError when the username contains commas or
-        forward slashes.
-        """
+        """Test that validate_username refuses a username with commas or slashes."""
         user_serializer = UserSerializer()
 
         with self.assertRaises(serializers.ValidationError):
@@ -70,9 +67,7 @@ class GroupSerializerTests(SerializerTests):
     """Group serializer tests."""
 
     def test_validate_name(self):
-        """Test whether overriden validate_name method raises a
-        serializers.ValidationError when the group name contains forward slashes.
-        """
+        """Test that validate_name refuses a group name with forward slashes."""
         group_serializer = GroupSerializer()
 
         with self.assertRaises(serializers.ValidationError):
@@ -86,9 +81,7 @@ class GroupUserSerializerTests(SerializerTests):
     """Group user serializer tests."""
 
     def test_validate_name(self):
-        """Test whether overriden validate_username method raises a
-        serializers.ValidationError when the passed username doesn't exist in the DB.
-        """
+        """Test that validate_username refuses a username that isn't in the DB."""
         group_user_serializer = GroupUserSerializer()
 
         with self.assertRaises(serializers.ValidationError):

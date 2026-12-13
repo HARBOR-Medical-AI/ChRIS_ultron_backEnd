@@ -49,7 +49,7 @@ class SerializerTests(TestCase):
 
 class PACSQuerySerializerTests(SerializerTests):
     def test_create_success(self):
-        """Test whether overriden 'create' method successfully creates a new PACS query."""
+        """Test that create makes a new PACS query in 'created' status."""
         user = User.objects.get(username=self.username)
         pacs = PACS.objects.get(identifier=self.pacs_name)
         query = {"SeriesInstanceUID": "2.3.15.2.1057"}
@@ -60,8 +60,9 @@ class PACSQuerySerializerTests(SerializerTests):
         self.assertEqual(pacs_query.status, "created")
 
     def test_create_failure_pacs_user_title_combination_already_exists(self):
-        """Test whether overriden 'create' method raises a ValidationError when a user has
-        already registered a PACS query with the same title and pacs.
+        """Test that create raises a ValidationError for a duplicate PACS query.
+
+        The user already registered a PACS query with the same title and PACS.
         """
         user = User.objects.get(username=self.username)
         pacs = PACS.objects.get(identifier=self.pacs_name)
@@ -77,7 +78,7 @@ class PACSQuerySerializerTests(SerializerTests):
             pacs_query_serializer.create(data)
 
     def test_update_success(self):
-        """Test whether overriden 'update' method successfully updates an existing PACS query."""
+        """Test that update changes the title of an existing PACS query."""
         user = User.objects.get(username=self.username)
         pacs = PACS.objects.get(identifier=self.pacs_name)
         query = {"SeriesInstanceUID": "2.3.15.2.1057"}
@@ -92,8 +93,9 @@ class PACSQuerySerializerTests(SerializerTests):
         self.assertEqual(pacs_query.title, "query4")
 
     def test_update_failure_pacs_user_title_combination_already_exists(self):
-        """Test whether overriden 'update' method raises a ValidationError when a user has
-        already registered a PACS query with the same title and pacs.
+        """Test that update raises a ValidationError for a duplicate PACS query.
+
+        The user already registered a PACS query with the same title and PACS.
         """
         user = User.objects.get(username=self.username)
         pacs = PACS.objects.get(identifier=self.pacs_name)
@@ -112,9 +114,7 @@ class PACSQuerySerializerTests(SerializerTests):
             pacs_query_serializer.update(pacs_query, data)
 
     def test_validate_execute(self):
-        """Test whether overriden validate_execute method raises a serializers.ValidationError
-        when the execute field changes from true to false.
-        """
+        """Test that validate_execute refuses to change execute from true to false."""
         user = User.objects.get(username=self.username)
         pacs = PACS.objects.get(identifier=self.pacs_name)
         query = {"SeriesInstanceUID": "1.3.12.2.1107"}
@@ -128,9 +128,7 @@ class PACSQuerySerializerTests(SerializerTests):
             pacs_query_serializer.validate_execute(False)
 
     def test_validate_validates_required_query_field_on_create(self):
-        """Test whether overriden validate method validates that the query field must
-        be provided when creating a new PACS query.
-        """
+        """Test that validate requires the query field when creating a PACS query."""
         user = User.objects.get(username=self.username)
         pacs = PACS.objects.get(identifier=self.pacs_name)
 
@@ -143,9 +141,10 @@ class PACSQuerySerializerTests(SerializerTests):
 
 class PACSSeriesSerializerTests(SerializerTests):
     def test_ensure_study_creates_and_reuses_one_row_per_study(self):
-        """_ensure_study creates exactly one PACSStudy per (pacs, StudyInstanceUID),
-        denormalizes the study tags from the first series, and reuses the row for
-        subsequent series of the same study.
+        """Test that _ensure_study creates one PACSStudy per study and reuses it.
+
+        There is exactly one row per (pacs, StudyInstanceUID). It denormalizes the study
+        tags from the first series. Later series of the same study reuse the row.
         """
         pacs = PACS.objects.get(identifier=self.pacs_name)
         data = {
@@ -171,8 +170,10 @@ class PACSSeriesSerializerTests(SerializerTests):
         self.assertEqual(PACSStudy.objects.filter(pacs=pacs).count(), 1)
 
     def test_ensure_study_warns_and_keeps_name_on_patient_name_drift(self):
-        """A later series reporting a different, non-empty PatientName logs a
-        WARNING and the stored value is kept (never overwritten).
+        """Test that a later series with another PatientName keeps the stored one.
+
+        The new name is not empty. A WARNING is logged, and the stored value is never
+        overwritten.
         """
         pacs = PACS.objects.get(identifier=self.pacs_name)
         base = {
@@ -193,8 +194,10 @@ class PACSSeriesSerializerTests(SerializerTests):
 
     @tag("integration")
     def test_create_links_study_and_increments_counter(self):
-        """End-to-end: ingest finds-or-creates the study, links the series to it, and
-        the series counter reflects the new row.
+        """Test ingest end to end, from the study to the series counter.
+
+        Ingest finds or creates the study and links the series to it. The series counter
+        reflects the new row.
         """
         chris_user = User.objects.get(username=self.chris_username)
         path = f"SERVICES/PACS/{self.pacs_name}/777-jane/brain_study"
@@ -268,7 +271,7 @@ class PACSSeriesSerializerTests(SerializerTests):
 
     @tag("integration")
     def test_create_success(self):
-        """Test whether overriden 'create' method successfully creates a new PACS series."""
+        """Test that create registers a new PACS series and its files."""
         data = self.series_data()
         path = data["path"]
         pacs_series_serializer = PACSSeriesSerializer(data=data)
@@ -293,7 +296,7 @@ class PACSSeriesSerializerTests(SerializerTests):
 
     @tag("integration")
     def test_create_fails_when_no_folder_grants_pacs_users_access(self):
-        """Test that create refuses a series no folder above gives pacs_users."""
+        """Test that create raises ValueError when no folder above grants pacs_users."""
         FolderGroupPermission.objects.filter(group__name="pacs_users").delete()
         data = self.series_data()
         path = data["path"]  # create pops it
@@ -309,9 +312,7 @@ class PACSSeriesSerializerTests(SerializerTests):
         self.assertFalse(PACSSeries.objects.filter(SeriesInstanceUID=uid).exists())
 
     def test_validate_pacs_name_failure_contains_commas_or_slashes(self):
-        """Test whether overriden validate_pacs_name method validates that the provided
-        PACS name does not contain commas or forward slashes.
-        """
+        """Test that validate_pacs_name refuses commas and forward slashes."""
         pacs_series_serializer = PACSSeriesSerializer()
 
         with self.assertRaises(serializers.ValidationError):
@@ -320,22 +321,18 @@ class PACSSeriesSerializerTests(SerializerTests):
             pacs_series_serializer.validate_pacs_name("My,pacs")
 
     def test_validate_ndicom_failure_not_positive(self):
-        """Test whether overriden validate_ndicom method validates submitted ndicom must
-        be a positive integer.
-        """
+        """Test that validate_ndicom requires a positive integer."""
         pacs_series_serializer = PACSSeriesSerializer()
         with self.assertRaises(serializers.ValidationError):
             pacs_series_serializer.validate_ndicom(0)
 
     def test_validate_ndicom_success(self):
-        """Test whether overriden validate_ndicom method properly validates submitted ndicom."""
+        """Test that validate_ndicom accepts a valid ndicom."""
         pacs_series_serializer = PACSSeriesSerializer()
         self.assertEqual(pacs_series_serializer.validate_ndicom(1), 1)
 
     def test_validate_path_failure_contains_commas(self):
-        """Test whether overriden validate_path method validates that the provided
-        path does not contain commas or forward slashes.
-        """
+        """Test that validate_path refuses a path with commas."""
         pacs_series_serializer = PACSSeriesSerializer()
 
         with self.assertRaises(serializers.ValidationError):
@@ -343,9 +340,7 @@ class PACSSeriesSerializerTests(SerializerTests):
             pacs_series_serializer.validate_path(path)
 
     def test_validate_path_failure_does_not_start_with_SERVICES_PACS(self):
-        """Test whether overriden validate_path method validates submitted path must start
-        with the 'SERVICES/PACS/' string.
-        """
+        """Test that validate_path requires a path starting with 'SERVICES/PACS/'."""
         pacs_series_serializer = PACSSeriesSerializer()
         path = "cube/123456-Jorge/brain/brain_mri"
         with self.assertRaises(serializers.ValidationError):
@@ -355,9 +350,7 @@ class PACSSeriesSerializerTests(SerializerTests):
             pacs_series_serializer.validate_path(path)
 
     def test_validate_path_failure_path_not_plain(self):
-        """Test whether overriden validate_path method validates that no name in the
-        submitted path is empty, '.' or '..'.
-        """
+        """Test that validate_path refuses an empty, '.' or '..' name in the path."""
         pacs_series_serializer = PACSSeriesSerializer()
 
         for path in (
@@ -372,15 +365,13 @@ class PACSSeriesSerializerTests(SerializerTests):
                 pacs_series_serializer.validate_path(path)
 
     def test_validate_path_success(self):
-        """Test whether overriden validate_path method validates submitted path."""
+        """Test that validate_path returns a valid path unchanged."""
         pacs_series_serializer = PACSSeriesSerializer()
         path = "SERVICES/PACS/MyPACS/123456-crazy/brain_crazy_study/SAG_T1_MPRAGE"
         self.assertEqual(pacs_series_serializer.validate_path(path), path)
 
     def test_validate_failure_path_does_not_start_with_SERVICES_PACS_pacs_name(self):
-        """Test whether overriden validate method validates that submitted path must start
-        with the 'SERVICES/PACS/pacs_name' string.
-        """
+        """Test that validate refuses a path outside 'SERVICES/PACS/<pacs_name>'."""
         path = "SERVICES/PACS/MyPACS/123456-crazy/brain_crazy_study/SAG_T1_MPRAGE"
         data = {
             "PatientID": "123456",
@@ -400,9 +391,7 @@ class PACSSeriesSerializerTests(SerializerTests):
             pacs_series_serializer.validate(data)
 
     def test_validate_failure_ndicom_in_storage_different_from_request_data(self):
-        """Test whether overriden validate method validates that submitted path must start
-        with the 'SERVICES/PACS/pacs_name' string.
-        """
+        """Test that validate refuses an ndicom unlike the file count in storage."""
         path = "SERVICES/PACS/MyPACS/123456-crazy/brain_crazy_study/SAG_T1_MPRAGE"
         data = {
             "PatientID": "123456",
@@ -430,7 +419,7 @@ class PACSSeriesSerializerTests(SerializerTests):
                 pacs_series_serializer.validate(data)
 
     def test_validate_success(self):
-        """Test whether overriden validate method correctly validates data."""
+        """Test that validate accepts a series whose ndicom files are in storage."""
         path = "SERVICES/PACS/MyPACS/123456-crazy/brain_crazy_study/SAG_T1_MPRAGE"
         data = {
             "PatientID": "123456",

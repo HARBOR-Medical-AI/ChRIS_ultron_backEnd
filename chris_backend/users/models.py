@@ -44,9 +44,7 @@ class UserProxy(User):
 
     @override
     def save(self, *args, **kwargs):
-        """Overriden to assign the user's default groups and setup its home folder the
-        first time it's saved to the DB.
-        """
+        """Save the user, and set up their groups and home folder on the first save."""
         first_save = False if self.pk else True
         super(UserProxy, self).save(*args, **kwargs)
 

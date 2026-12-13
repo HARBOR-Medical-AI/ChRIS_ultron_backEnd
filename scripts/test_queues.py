@@ -1,9 +1,16 @@
-"""The Celery queues are named in several places that must agree, which no Django test sees
-(the compose files are outside the image): chris_backend/core/celery.py (QUEUES and the
-routing table), the worker services of the compose stacks, which must consume every queue
-and never the tests' own, oxidicom's queue, and the queues the benchmark harness samples
-(benchmarks/broker.py). A queue renamed in one place alone strands its tasks silently.
-Run in the dev image by ``just scripts-test``.
+"""Check that the places naming the Celery queues agree.
+
+No Django test sees them all, since the compose files are outside the image. The
+queues are named in:
+
+- chris_backend/core/celery.py, in QUEUES and the routing table;
+- the worker services of the compose stacks, which must consume every queue and never
+  the tests' own;
+- oxidicom's queue, OXIDICOM_QUEUE_NAME on the compose oxidicom service;
+- the queues the benchmark harness samples (benchmarks/broker.py).
+
+A queue renamed in one place alone strands its tasks silently. Run in the dev image by
+``just scripts-test``.
 """
 
 import ast
@@ -23,8 +30,10 @@ QUEUES_OPTION = re.compile(r"(?:-Q|--queues)[ =]([\w,]+)")
 
 
 def module_values(path):
-    """The string constants and the tuples and dicts of them (or of names bound to them)
-    that the Python module at ``path`` assigns at its top level, by name.
+    """Return what the Python module at ``path`` assigns at its top level, by name.
+
+    The values are string constants, and tuples and dicts of them or of names bound
+    to them.
     """
     values = {}
 
@@ -52,8 +61,9 @@ def module_values(path):
 
 
 def worker_queues(services):
-    """The queues each Celery worker service of ``services`` (a compose file's) consumes,
-    by service.
+    """Return the queues each Celery worker service consumes, by service.
+
+    ``services`` are a compose file's services.
     """
     workers = {}
 
@@ -69,8 +79,10 @@ def worker_queues(services):
 
 
 def compose_services(*files):
-    """The services of the compose files ``files`` merged as compose merges them, as far as
-    their commands and environments go: a later file's replace an earlier one's.
+    """Return the services of compose files, merged as compose merges them.
+
+    The merge covers only their commands and environments: a later file's replace an
+    earlier one's.
     """
     services = {}
 

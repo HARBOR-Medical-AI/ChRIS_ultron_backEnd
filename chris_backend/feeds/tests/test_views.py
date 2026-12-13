@@ -100,8 +100,10 @@ class ViewTests(QueryCountAssertionsMixin, TestCase):
         logging.disable(logging.NOTSET)
 
     def create_feeds(self, count, public=False):
-        """Custom method to create count feeds owned by the user, each by creating a "fs"
-        plugin instance, and return them. Their names contain self.feedname.
+        """Create count feeds owned by the user and return them.
+
+        Each feed comes from creating a "fs" plugin instance. Their names contain
+        self.feedname.
         """
         plugin = Plugin.objects.get(meta__name="pacspull")
         user = User.objects.get(username=self.username)
@@ -129,10 +131,9 @@ class TasksViewTests(TransactionTestCase):
         logging.getLogger("plugininstances.tasks").setLevel(logging.CRITICAL)
         warnings.filterwarnings("ignore", "No directory at", UserWarning)
         super().setUpClass()
-        # the test runner routes every task to the default 'celery' queue that only
-        # the tests use (core/testrunner.py)
-        # purge any stale messages from the default queue before starting
-        # the worker, so leftover tasks from previous runs don't produce noise
+        # The test runner routes every task to the default 'celery' queue, the tests'
+        # own (core/testrunner.py). Purge stale messages there before starting the
+        # worker, so leftover tasks from previous runs don't produce noise.
         try:
             with celery_app.connection_for_write() as conn:
                 conn.default_channel.queue_purge("celery")
@@ -151,9 +152,9 @@ class TasksViewTests(TransactionTestCase):
         logging.disable(logging.NOTSET)
 
     def tearDown(self):
-        # purge any unstarted Celery tasks then wait for in-flight tasks to finish
-        # before the TransactionTestCase DB truncation to prevent spurious errors
-        # from stale cleanup tasks finding missing DB records
+        # Purge unstarted Celery tasks, then wait for in-flight ones to finish before
+        # the TransactionTestCase DB truncation. Otherwise stale cleanup tasks find
+        # missing DB records and raise spurious errors.
         try:
             celery_app.control.purge()
         except Exception:
@@ -720,7 +721,6 @@ class FeedGroupPermissionDetailViewTests(ViewTests):
         grp = Group.objects.get(name=self.grp_name)
         feed = Feed.objects.get(name=self.feedname)
         feed.remove_group_permission(grp)
-        # feed.folder.remove_shared_link()
 
         super(FeedGroupPermissionDetailViewTests, self).tearDown()
 

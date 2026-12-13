@@ -1,4 +1,4 @@
-"""Implementation of the "Light Oxidicom NotifiKations Encoding"
+"""Implementation of the "Light Oxidicom NotifiKations Encoding".
 
 See https://chrisproject.org/docs/oxidicom/lonk
 """
@@ -57,7 +57,7 @@ def validate_unsubscription(data: Any) -> TypeGuard[UnsubscriptionRequest]:
 
 @final
 class LonkProgress(TypedDict):
-    """LONK "done" message.
+    """LONK "progress" message.
 
     https://chrisproject.org/docs/oxidicom/lonk#lonk-message-encoding
     """
@@ -115,7 +115,8 @@ class Lonk(TypedDict):
 
 
 class LonkClient:
-    """ "Light Oxidicom NotifiKations Encoding" client:
+    """Client of the "Light Oxidicom NotifiKations Encoding".
+
     A client for the messages sent by *oxidicom* over NATS.
 
     https://chrisproject.org/docs/oxidicom/lonk
@@ -153,10 +154,8 @@ class LonkClient:
 
 
 def subject_of(pacs_name: str, series_instance_uid: str) -> str:
-    """Get the NATS subject for a series.
-
-    Equivalent to https://github.com/HARBOR-Medical-AI/oxidicom/blob/33838f22a5431a349b3b83a313035b8e22d16bb1/src/lonk.rs#L36-L48
-    """
+    """Return the NATS subject for a series."""
+    # Equivalent to https://github.com/HARBOR-Medical-AI/oxidicom/blob/33838f22a5431a349b3b83a313035b8e22d16bb1/src/lonk.rs#L36-L48
     return f"oxidicom.{_sanitize_topic_part(pacs_name)}.{_sanitize_topic_part(series_instance_uid)}"
 
 

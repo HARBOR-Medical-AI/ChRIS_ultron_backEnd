@@ -30,7 +30,7 @@ class UserFileSerializerTests(TestCase):
         self.username = "test"
         self.password = "testpass"  # nosemgrep - a test password
 
-        # create user and its home folder
+        # create the user and their home folder
         user = User.objects.create_user(username=self.username, password=self.password)
         ChrisFolder.objects.get_or_create(path=f"home/{self.username}", owner=user)
 
@@ -39,8 +39,9 @@ class UserFileSerializerTests(TestCase):
         logging.disable(logging.NOTSET)
 
     def test_create(self):
-        """Test whether overriden 'create' method successfully creates a new UserFile with
-        the correct path, parent folder and permissions.
+        """Test that create makes a new UserFile at its upload path.
+
+        The file gets the correct path, parent folder and permissions.
         """
         chris_user = User.objects.get(username=self.chris_username)
         user = User.objects.get(username=self.username)
@@ -73,9 +74,7 @@ class UserFileSerializerTests(TestCase):
         user_file.delete()
 
     def test_update(self):
-        """Test whether overriden 'update' method successfully moves a UserFile to the
-        correct path.
-        """
+        """Test that update moves a UserFile to the correct path."""
         owner = User.objects.get(username=self.username)
         upload_path = f"home/{self.username}/uploads/file1.txt"
         folder_path = os.path.dirname(upload_path)
@@ -94,9 +93,7 @@ class UserFileSerializerTests(TestCase):
         user_file.move.assert_called_with(f"home/{self.username}/tests/file1.txt")
 
     def test_validate_upload_path_failure_contains_commas(self):
-        """Test whether overriden validate_upload_path method validates submitted path
-        does not contain commas.
-        """
+        """Test that validate_upload_path refuses a path with commas."""
         userfiles_serializer = UserFileSerializer()
         request = mock.Mock()
         request.user = User.objects.get(username=self.username)
@@ -109,9 +106,7 @@ class UserFileSerializerTests(TestCase):
                 userfiles_serializer.validate_upload_path(upload_path)
 
     def test_validate_upload_path_failure_uploading_link_file(self):
-        """Test whether overriden validate_upload_path method validates submitted path
-        does not end with the .chrislink string.
-        """
+        """Test that validate_upload_path refuses a path ending with .chrislink."""
         userfiles_serializer = UserFileSerializer()
         request = mock.Mock()
         request.user = User.objects.get(username=self.username)
@@ -123,9 +118,7 @@ class UserFileSerializerTests(TestCase):
                 userfiles_serializer.validate_upload_path(upload_path)
 
     def test_validate_upload_path_failure_does_not_start_with_home(self):
-        """Test whether overriden validate_upload_path method validates submitted path
-        must start with the 'home/' string.
-        """
+        """Test that validate_upload_path requires a path starting with 'home/'."""
         userfiles_serializer = UserFileSerializer()
         request = mock.Mock()
         request.user = User.objects.get(username=self.username)
@@ -138,9 +131,7 @@ class UserFileSerializerTests(TestCase):
                 userfiles_serializer.validate_upload_path("random/file1.txt")
 
     def test_validate_upload_path_failure_does_not_have_write_permission(self):
-        """Test whether overriden validate_upload_path method validates submitted path
-        must start with the 'home/<username>/' string.
-        """
+        """Test that validate_upload_path refuses a folder the user may not write to."""
         other = User.objects.create_user(username="other", password="pass")
         ChrisFolder.objects.get_or_create(path="home/other", owner=other)
         userfiles_serializer = UserFileSerializer()
@@ -155,9 +146,7 @@ class UserFileSerializerTests(TestCase):
                 userfiles_serializer.validate_upload_path("home/other/file1.txt")
 
     def test_validate_upload_path_failure_path_not_plain(self):
-        """Test whether overriden validate_upload_path method refuses a path with an empty,
-        '.' or '..' name in it.
-        """
+        """Test that validate_upload_path refuses empty, '.' and '..' path names."""
         userfiles_serializer = UserFileSerializer()
         request = mock.Mock()
         request.user = User.objects.get(username=self.username)
@@ -176,8 +165,9 @@ class UserFileSerializerTests(TestCase):
                     userfiles_serializer.validate_upload_path(path)
 
     def test_validate_upload_path_failure_path_in_use(self):
-        """Test whether overriden validate_upload_path method refuses a path that a file
-        already has, but for that file itself.
+        """Test that validate_upload_path refuses a path that a file already has.
+
+        The file itself may keep its path.
         """
         user = User.objects.get(username=self.username)
         (folder, _) = ChrisFolder.objects.get_or_create(
@@ -209,9 +199,10 @@ class UserFileSerializerTests(TestCase):
                     )
 
     def test_validate_upload_path_failure_through_a_symbolic_link(self):
-        """Test whether overriden validate_upload_path method refuses a path at or under a
-        symbolic link in storage (one a running plugin wrote in its output), where the
-        upload would land in the folder the link points to.
+        """Test that validate_upload_path refuses a path through a symbolic link.
+
+        The path is at or under a symbolic link in storage, one a running plugin wrote
+        in its output. The upload would land in the folder the link points to.
         """
         user = User.objects.get(username=self.username)
         ChrisFolder.objects.get_or_create(path=f"home/{self.username}/out", owner=user)
@@ -240,7 +231,7 @@ class UserFileSerializerTests(TestCase):
                     serializer.validate_upload_path(f"home/{self.username}/out/{path}")
 
     def test_validate_upload_path_success(self):
-        """Test whether overriden validate_upload_path method validates submitted path."""
+        """Test that validate_upload_path accepts a valid path."""
         userfiles_serializer = UserFileSerializer()
         request = mock.Mock()
         request.user = User.objects.get(username=self.username)
@@ -254,9 +245,7 @@ class UserFileSerializerTests(TestCase):
             )
 
     def test_validate_failure_missing_required_fields_on_create(self):
-        """Test whether overriden validate method validates that required fields are in the
-        passed data on create.
-        """
+        """Test that validate requires the required fields in the data on create."""
         userfiles_serializer = UserFileSerializer()
 
         data = {"upload_path": f"home/{self.username}/uploads/file1.txt"}
@@ -270,9 +259,7 @@ class UserFileSerializerTests(TestCase):
             userfiles_serializer.validate(data)
 
     def test_validate_removes_public_field_on_create(self):
-        """Test whether overriden validate method removes the 'public' field from the
-        passed data on create.
-        """
+        """Test that validate removes the 'public' field from the data on create."""
         userfiles_serializer = UserFileSerializer()
 
         f = ContentFile("Test file".encode())
