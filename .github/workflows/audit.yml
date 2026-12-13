@@ -1,0 +1,30 @@
+name: Audit
+
+# The advisories of the locked packages, as `just audit` lists them. Their database grows
+# every day, so this runs daily and on lockfile changes. No ruleset requires it.
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+  pull_request:
+    branches: [ master ]
+    paths:
+      - 'uv.lock'
+      - 'benchmarks/uv.lock'
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Advisories
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      # pinned by SHA: Opengrep flags a third-party action pinned by tag
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just
+      - uses: actions/checkout@v6
+      - run: just prefer docker
+      - run: just audit

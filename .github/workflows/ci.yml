@@ -24,6 +24,36 @@ jobs:
       - run: uv lock --check
       - run: uv lock --check --directory benchmarks
 
+  checks:
+    name: Checks
+    if: github.ref_type == 'branch' || github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    # it runs third-party code (an action, the tools): it only reads the repository
+    permissions:
+      contents: read
+    steps:
+      # pinned by SHA: Opengrep flags a third-party action pinned by tag
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just
+      - uses: actions/checkout@v6
+      - run: just prefer docker
+      - id: build
+        run: just build
+      # each check runs even when one before it failed, as `just check` does
+      - name: Format
+        run: just format-check
+      - name: Lint
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: just lint
+      - name: Types
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: just typecheck
+      - name: Scripts' tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: just scripts-test
+
   test:
     if: github.ref_type == 'branch' || github.ref_name == 'pull_request'
     # 26.04 ships Podman 5.7, a version the README supports (5.4 or above, see

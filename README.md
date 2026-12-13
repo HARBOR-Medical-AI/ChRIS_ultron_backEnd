@@ -14,6 +14,7 @@ With [Docker Compose](https://docs.docker.com/compose/) and [just](https://just.
 ```shell
 git clone https://github.com/HARBOR-Medical-AI/ChRIS_ultron_backEnd.git
 cd ChRIS_ultron_backEnd
+just code-setup
 just
 ```
 
@@ -175,36 +176,40 @@ because `docker-compose.benchmark.yml` builds it with `context: ./benchmarks`.
 
 #### Check your changes before pushing
 
-No CI job runs the recipes below. Codacy checks each pull request on its own servers:
-`just lint` finds most of what it reports on your machine, and `just lint-fix` fixes some
-of that. No check of a pull request covers what the others do.
-
-[Codacy](https://app.codacy.com/gh/HARBOR-Medical-AI/ChRIS_ultron_backEnd/dashboard) fails a
-pull request on any issue its merge-base (`git merge-base HEAD origin/master`) does not have.
-`just lint` runs the same Python checks in the dev image (Bandit, pyflakes, dodgy and Pylint
-with Codacy's rules, and `uv audit` for the lockfiles) on the files changed since the merge-base
-with `origin/master` and lists only the new issues:
+CI's `Checks` job runs four checks on every pull request against master. Format and lint
+read every Python file git lists, and typecheck the folders of `[tool.mypy]`. Run them
+before you push:
 
 ```shell
-just lint                 # new issues on this branch, uncommitted changes included
-just lint --all           # every issue in the changed files
-just lint-fix             # let Ruff fix new unused imports and f-strings without placeholders
-just lint-fix --unsafe    # ... and unused variables
-just format               # Ruff's default style on the lines this branch changed, new files whole
-just format-check         # what `just format` would change, as a diff
-just typecheck            # mypy errors this branch adds
-just typecheck --strict   # ... in strict mode: advisory, but exits 1 on new errors too
+just check                # the four below; each runs even when one before it failed
+just format-check         # Ruff's default style; `just format` applies it
+just lint                 # Bandit, pyflakes, dodgy and Pylint as Codacy runs them, and the
+                          #   docstring and comment rules; `just lint-fix` fixes some
+just typecheck            # mypy, with the settings of [tool.mypy] in pyproject.toml
 just scripts-test         # scripts/test_*.py: the scripts' tests and the queue-name check
 ```
 
-An image built before these tools were added says so and needs `just build` first. `just lint`
-finds nearly all of Codacy's issues but not those of Opengrep (unpinned GitHub
-Actions, a Dockerfile without `USER`), ESLint, ShellCheck, Hadolint, markdownlint, PMD,
-Agentlinter (which reads `CLAUDE.md`), Jackson Linter or Lizard. An advisory of a changed
-lockfile that the merge-base has too is listed with a `?`: Codacy compares with its stored
-analysis of master, which can predate the advisory, so it may still call it new; upgrading the
-package clears it. Silence a false positive as the code does, e.g.
-`# nosec B105 - a label, not a password`.
+If a check says a tool is missing, `just build` makes a new dev image.
+
+`just code-setup`, run once per clone, turns on a pre-push hook (`.githooks/pre-push`), and
+git then ignores this clone's `.git/hooks`. The hook runs `just check`, and
+`just bench-test` too when the push changes `benchmarks/`; `git push --no-verify` skips
+it. The checks read the checked-out tree, not the commits a push sends. So push what is
+checked out, and commit or stash (`git stash -u`) other changes first.
+
+`just audit` lists the known advisories of both lockfiles. CI runs it daily and on
+lockfile changes, without blocking a merge.
+
+A new Ruff, mypy or Pylint can fail every pull request. Bump one alone with
+`just lock-upgrade <tool>`, in a pull request that fixes what it reports. mypy is in the
+harness's lockfile too: `just uv lock --upgrade-package mypy --directory benchmarks`
+bumps it there.
+
+[Codacy](https://app.codacy.com/gh/HARBOR-Medical-AI/ChRIS_ultron_backEnd/dashboard) also
+checks each pull request, with tools the checks lack: Opengrep, ShellCheck, Hadolint,
+markdownlint and others. Its own Bandit, Prospector and Pylint (on Python 3.14) can still
+report what `just lint` misses. Silence a false positive as the code does, e.g.
+`# nosec B105 - a label, not a password` for Bandit or `nosemgrep` for Opengrep.
 
 #### Trying HTTP requests from the CLI
 
