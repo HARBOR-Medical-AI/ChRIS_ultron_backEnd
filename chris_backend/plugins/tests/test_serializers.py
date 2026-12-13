@@ -103,9 +103,7 @@ class SerializerTests(TestCase):
 
 class ComputeResourceSerializerTests(SerializerTests):
     def test_validate_fetches_config_info(self):
-        """Test whether overriden validate method just uses an auth token if passed
-        and fetches the configuration info from the remote compute environment.
-        """
+        """Test that validate uses a passed auth token and fetches the config info."""
         cr_serializer = ComputeResourceSerializer(self.compute_resource)
 
         compute_url = "http://pfcon.com/api/v1/"
@@ -135,8 +133,9 @@ class ComputeResourceSerializerTests(SerializerTests):
             get_server_info_mock.assert_called()
 
     def test_validate_fetches_compute_auth_token_if_not_passed(self):
-        """Test whether overriden validate method fetches an auth token if not passed
-        as well a configuration info from the remote compute environment.
+        """Test that validate fetches an auth token when none is passed.
+
+        It fetches the configuration info too.
         """
         cr_serializer = ComputeResourceSerializer(self.compute_resource)
 
@@ -174,9 +173,7 @@ class ComputeResourceSerializerTests(SerializerTests):
                 get_server_info_mock.assert_called()
 
     def test_validate_raises_validation_error_if_fails_to_fetch_auth_token(self):
-        """Test whether overriden validate method raises validation error if it fails
-        to fetch an auth token from the remote compute environment.
-        """
+        """Test that validate raises a validation error when it cannot fetch a token."""
         cr_serializer = ComputeResourceSerializer(self.compute_resource)
 
         compute_url = "http://pfcon.com/api/v1/"
@@ -194,9 +191,7 @@ class ComputeResourceSerializerTests(SerializerTests):
                 cr_serializer.validate(data)
 
     def test_validate_raises_validation_error_if_fails_to_fetch_config_info(self):
-        """Test whether overriden validate method raises validation error if it fails
-        to fetch the configuration info from the remote compute environment.
-        """
+        """Test that validate raises a validation error when the config fetch fails."""
         cr_serializer = ComputeResourceSerializer(self.compute_resource)
 
         compute_url = "http://pfcon.com/api/v1/"
@@ -219,9 +214,7 @@ class ComputeResourceSerializerTests(SerializerTests):
                     cr_serializer.validate(data)
 
     def test_validate_raises_validation_error_if_configuration_mismatch(self):
-        """Test whether overriden validate method raises validation error if there is
-        a configuration mismatch with the server info from the remote compute environment.
-        """
+        """Test that validate refuses an in-network pfcon of another storage_env."""
         cr_serializer = ComputeResourceSerializer(self.compute_resource)
 
         compute_url = "http://pfcon.com/api/v1/"
@@ -249,8 +242,10 @@ class ComputeResourceSerializerTests(SerializerTests):
                     cr_serializer.validate(data)
 
     def test_to_representation_anonymous_hides_sensitive_urls(self):
-        """Test whether overriden to_representation removes compute_url and
-        compute_auth_url when the request user is anonymous (not authenticated).
+        """Test that to_representation hides the compute URLs from an anonymous user.
+
+        The method removes compute_url and compute_auth_url when the request user is
+        not authenticated.
         """
         factory = APIRequestFactory()
         request = factory.get("/")
@@ -265,9 +260,7 @@ class ComputeResourceSerializerTests(SerializerTests):
         self.assertNotIn("compute_auth_url", representation)
 
     def test_to_representation_authenticated_shows_sensitive_urls(self):
-        """Test whether overriden to_representation keeps compute_url and
-        compute_auth_url when the request user is authenticated.
-        """
+        """Test that to_representation shows authenticated users the compute URLs."""
         # create and use an authenticated user on the request
         user = User.objects.create_user(username="ser_test_user", password="pw")
         factory = APIRequestFactory()
@@ -285,7 +278,7 @@ class ComputeResourceSerializerTests(SerializerTests):
 
 class PluginMetaSerializerTests(SerializerTests):
     def test_update(self):
-        """Test whether overriden update method changes modification date."""
+        """Test that update moves the meta's modification date forward."""
         meta = PluginMeta.objects.get(name=self.plugin_name)
         initial_mod_date = meta.modification_date
         data = {"name": self.plugin_name, "public_repo": "http://github.com/plugin"}
@@ -297,9 +290,7 @@ class PluginMetaSerializerTests(SerializerTests):
 
 class PluginSerializerTests(SerializerTests):
     def test_validate_version(self):
-        """Test whether overriden validate_version method raises a ValidationError when
-        wrong version type or format has been submitted.
-        """
+        """Test that a version of the wrong type or format raises a ValidationError."""
         plg_serializer = PluginSerializer()
         with self.assertRaises(serializers.ValidationError):
             plg_serializer.validate_version(1.2)
@@ -307,8 +298,10 @@ class PluginSerializerTests(SerializerTests):
             plg_serializer.validate_version("v1.2")
 
     def test_validate_app_workers_descriptor(self):
-        """Test whether custom validate_app_workers_descriptor method raises a ValidationError
-        when the app worker descriptor cannot be converted to a positive integer.
+        """Test that validate_app_workers_descriptor refuses a bad workers descriptor.
+
+        The method raises a ValidationError when the descriptor cannot be converted
+        to a positive integer.
         """
         with self.assertRaises(serializers.ValidationError):
             descriptor_dict = {"name": "min_number_of_workers", "value": "one"}
@@ -333,8 +326,10 @@ class PluginSerializerTests(SerializerTests):
             validate({"name": "min_memory_limit", "value": "100me"})
 
     def test_validate_app_gpu_descriptor(self):
-        """Test whether custom validate_app_gpu_descriptor method raises a ValidationError
-        when the gpu descriptor cannot be converted to a non-negative integer.
+        """Test that validate_app_gpu_descriptor refuses a bad GPU descriptor.
+
+        The method raises a ValidationError when the descriptor cannot be converted
+        to a non-negative integer.
         """
         with self.assertRaises(serializers.ValidationError):
             descriptor_dict = {"name": "min_gpu_limit", "value": "one"}
@@ -344,8 +339,10 @@ class PluginSerializerTests(SerializerTests):
             PluginSerializer.validate_app_gpu_descriptor(descriptor_dict)
 
     def test_validate_app_int_descriptor(self):
-        """Test whether custom validate_app_int_descriptor method raises a ValidationError
-        when the descriptor cannot be converted to a non-negative integer.
+        """Test that validate_app_int_descriptor refuses a bad integer descriptor.
+
+        The method raises a ValidationError when the descriptor cannot be converted
+        to a non-negative integer.
         """
         error_msg = "This field must be a non-negative integer."
         with self.assertRaises(serializers.ValidationError):
@@ -356,9 +353,7 @@ class PluginSerializerTests(SerializerTests):
             PluginSerializer.validate_app_int_descriptor(descriptor_dict, error_msg)
 
     def test_validate_app_descriptor_limits(self):
-        """Test whether custom validate_app_descriptor_limit method raises a ValidationError
-        when the max limit is smaller than the min limit.
-        """
+        """Test that validate_app_descriptor_limits refuses a max below the min."""
         self.plugin_repr["min_cpu_limit"] = 200
         self.plugin_repr["max_cpu_limit"] = 100
         with self.assertRaises(serializers.ValidationError):
@@ -367,9 +362,7 @@ class PluginSerializerTests(SerializerTests):
             )
 
     def test_validate_workers_limits(self):
-        """Test whether custom validate method raises a ValidationError when the
-        'max_number_of_workers' is smaller than the 'min_number_of_workers'.
-        """
+        """Test that validate refuses fewer max workers than min workers."""
         plugin = Plugin.objects.get(meta__name=self.plugin_name)
         plg_serializer = PluginSerializer(plugin)
         self.plugin_repr["min_number_of_workers"] = 2
@@ -380,9 +373,7 @@ class PluginSerializerTests(SerializerTests):
             plg_serializer.validate(data)
 
     def test_validate_cpu_limits(self):
-        """Test whether custom validate method raises a ValidationError when the
-        'max_cpu_limit' is smaller than the 'min_cpu_limit'.
-        """
+        """Test that validate refuses a 'max_cpu_limit' below the 'min_cpu_limit'."""
         plugin = Plugin.objects.get(meta__name=self.plugin_name)
         plg_serializer = PluginSerializer(plugin)
         self.plugin_repr["min_cpu_limit"] = 200
@@ -393,9 +384,7 @@ class PluginSerializerTests(SerializerTests):
             plg_serializer.validate(data)
 
     def test_validate_memory_limits(self):
-        """Test whether custom validate method raises a ValidationError when the
-        'max_memory_limit' is smaller than the 'min_memory_limit'.
-        """
+        """Test that validate refuses a 'max_memory_limit' below 'min_memory_limit'."""
         plugin = Plugin.objects.get(meta__name=self.plugin_name)
         plg_serializer = PluginSerializer(plugin)
         self.plugin_repr["min_memory_limit"] = 100000
@@ -406,9 +395,7 @@ class PluginSerializerTests(SerializerTests):
             plg_serializer.validate(data)
 
     def test_validate_gpu_limits(self):
-        """Test whether custom validate method raises a ValidationError when the
-        'max_gpu_limit' is smaller than the 'max_gpu_limit'.
-        """
+        """Test that validate refuses a 'max_gpu_limit' below the 'min_gpu_limit'."""
         plugin = Plugin.objects.get(meta__name=self.plugin_name)
         plg_serializer = PluginSerializer(plugin)
         self.plugin_repr["min_gpu_limit"] = 2
@@ -419,9 +406,7 @@ class PluginSerializerTests(SerializerTests):
             plg_serializer.validate(data)
 
     def test_validate_validates_min_number_of_workers(self):
-        """Test whether custom validate method validates the 'min_number_of_workers'
-        descriptor.
-        """
+        """Test that validate checks 'min_number_of_workers'."""
         plugin = Plugin.objects.get(meta__name=self.plugin_name)
         plg_serializer = PluginSerializer(plugin)
         data = self.plugin_repr.copy()
@@ -434,9 +419,7 @@ class PluginSerializerTests(SerializerTests):
         )
 
     def test_validate_validates_max_number_of_workers(self):
-        """Test whether custom validate method validates the 'max_number_of_workers'
-        descriptor.
-        """
+        """Test that validate checks 'max_number_of_workers'."""
         plugin = Plugin.objects.get(meta__name=self.plugin_name)
         plg_serializer = PluginSerializer(plugin)
         data = self.plugin_repr.copy()
@@ -449,9 +432,7 @@ class PluginSerializerTests(SerializerTests):
         )
 
     def test_validate_validates_min_gpu_limit(self):
-        """Test whether custom validate method validates the 'min_gpu_limit'
-        descriptor.
-        """
+        """Test that validate checks 'min_gpu_limit'."""
         plugin = Plugin.objects.get(meta__name=self.plugin_name)
         plg_serializer = PluginSerializer(plugin)
         data = self.plugin_repr.copy()
@@ -464,9 +445,7 @@ class PluginSerializerTests(SerializerTests):
         )
 
     def test_validate_validates_max_gpu_limit(self):
-        """Test whether custom validate method validates the 'max_gpu_limit'
-        descriptor.
-        """
+        """Test that validate checks 'max_gpu_limit'."""
         plugin = Plugin.objects.get(meta__name=self.plugin_name)
         plg_serializer = PluginSerializer(plugin)
         data = self.plugin_repr.copy()
@@ -479,9 +458,7 @@ class PluginSerializerTests(SerializerTests):
         )
 
     def test_validate_validates_min_cpu_limit(self):
-        """Test whether custom validate method validates the 'min_cpu_limit'
-        descriptor.
-        """
+        """Test that validate checks 'min_cpu_limit'."""
         plugin = Plugin.objects.get(meta__name=self.plugin_name)
         plg_serializer = PluginSerializer(plugin)
         data = self.plugin_repr.copy()
@@ -494,9 +471,7 @@ class PluginSerializerTests(SerializerTests):
         )
 
     def test_validate_validates_max_cpu_limit(self):
-        """Test whether custom validate method validates the 'max_cpu_limit'
-        descriptor.
-        """
+        """Test that validate checks 'max_cpu_limit'."""
         plugin = Plugin.objects.get(meta__name=self.plugin_name)
         plg_serializer = PluginSerializer(plugin)
         data = self.plugin_repr.copy()
@@ -509,9 +484,7 @@ class PluginSerializerTests(SerializerTests):
         )
 
     def test_validate_validates_min_memory_limit(self):
-        """Test whether custom validate method validates the 'min_memory_limit'
-        descriptor.
-        """
+        """Test that validate checks 'min_memory_limit'."""
         plugin = Plugin.objects.get(meta__name=self.plugin_name)
         plg_serializer = PluginSerializer(plugin)
         data = self.plugin_repr.copy()
@@ -524,9 +497,7 @@ class PluginSerializerTests(SerializerTests):
         )
 
     def test_validate_validates_max_memory_limit(self):
-        """Test whether custom validate method validates the 'max_memory_limit'
-        descriptor.
-        """
+        """Test that validate checks 'max_memory_limit'."""
         plugin = Plugin.objects.get(meta__name=self.plugin_name)
         plg_serializer = PluginSerializer(plugin)
         data = self.plugin_repr.copy()
@@ -546,8 +517,10 @@ class PluginParameterSerializerTests(SerializerTests):
             PluginParameterSerializer().get_default()
 
     def test_validate_validates_parameters_of_path_type_and_optional(self):
-        """Test whether overriden validate method raises a ValidationError when
-        a plugin parameter is optional anf of type 'path' or 'unextpath'.
+        """Test that validate refuses an optional parameter of a path type.
+
+        The method raises a ValidationError for an optional parameter of type 'path'
+        or 'unextpath'.
         """
         with self.assertRaises(serializers.ValidationError):
             plg_param_serializer = PluginParameterSerializer()

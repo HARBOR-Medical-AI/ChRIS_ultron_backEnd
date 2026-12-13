@@ -79,9 +79,9 @@ class PluginMetaFilterTests(ModelTests):
         Plugin.objects.get_or_create(meta=meta)
 
     def test_search_name_authors_category(self):
-        """Test whether custom method search_name_authors_category returns a filtered
-        queryset with all plugins for which name or title or category matches the
-        search value.
+        """Test that search_name_authors_category filters by the search value.
+
+        It returns every meta whose name, authors or category matches the value.
         """
         meta1 = PluginMeta.objects.get(name=self.plugin_fs_name)
         meta1.category = "dir"

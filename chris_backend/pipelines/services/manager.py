@@ -1,4 +1,4 @@
-"""Pipeline manager module that provides functionality to add, modify and delete pipelines."""
+"""Pipeline manager module to add, modify and delete pipelines."""
 
 import os
 import sys
@@ -104,7 +104,7 @@ class PipelineManager(object):
         pipeline.delete()
 
     def run(self, args=None):
-        """Parse the arguments passed to the manager and perform the appropriate action."""
+        """Parse the arguments passed to the manager and perform their action."""
         options = self.parser.parse_args(args)
         if options.subparser_name == "add":
             self.add_pipeline(options)

@@ -78,17 +78,15 @@ class PluginPipingSerializer(serializers.HyperlinkedModelSerializer):
             self.fields["title"].read_only = True
 
     def _get_plugin(self):
-        """Custom internal method to return the Plugin associated to this piping. On update
-        the plugin is taken from the existing instance; on validation outside a view
-        (e.g. from PipelineSerializer.validate_plugin_tree) the plugin must be supplied
-        via the serializer's context.
-        """
-        if self.instance is not None:
+        """Return the Plugin of this piping."""
+        if self.instance is not None:  # on update
             return self.instance.plugin
+        # Without an instance the caller passes the plugin in the context, as
+        # PipelineSerializer and WorkflowSerializer do when they validate overrides.
         return self.context["plugin"]
 
     def validate_gpu_limit(self, gpu_limit):
-        """Overriden to validate gpu_limit is within the proper limits."""
+        """Check that the GPU limit is within the plugin's range."""
         plugin = self._get_plugin()
         self.validate_value_within_interval(
             gpu_limit, plugin.min_gpu_limit, plugin.max_gpu_limit
@@ -96,7 +94,7 @@ class PluginPipingSerializer(serializers.HyperlinkedModelSerializer):
         return gpu_limit
 
     def validate_number_of_workers(self, number_of_workers):
-        """Overriden to validate number_of_workers is within the proper limits."""
+        """Check that the number of workers is within the plugin's range."""
         plugin = self._get_plugin()
         self.validate_value_within_interval(
             number_of_workers,
@@ -106,7 +104,7 @@ class PluginPipingSerializer(serializers.HyperlinkedModelSerializer):
         return number_of_workers
 
     def validate_cpu_limit(self, cpu_limit):
-        """Overriden to validate cpu_limit is within the proper limits."""
+        """Check that the CPU limit is within the plugin's range."""
         plugin = self._get_plugin()
         self.validate_value_within_interval(
             cpu_limit, plugin.min_cpu_limit, plugin.max_cpu_limit
@@ -114,7 +112,7 @@ class PluginPipingSerializer(serializers.HyperlinkedModelSerializer):
         return cpu_limit
 
     def validate_memory_limit(self, memory_limit):
-        """Overriden to validate memory_limit is within the proper limits."""
+        """Check that the memory limit is within the plugin's range."""
         plugin = self._get_plugin()
         self.validate_value_within_interval(
             memory_limit, plugin.min_memory_limit, plugin.max_memory_limit
@@ -179,8 +177,9 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @override
     def create(self, validated_data):
-        """Overriden to create the pipeline and associate to it a tree of plugins computed
-        either from an existing plugin instance or from a passed tree.
+        """Create the pipeline and associate a tree of plugins with it.
+
+        The tree comes either from an existing plugin instance or from a passed tree.
         """
         tree_dict = validated_data.pop("plugin_tree", None)
         root_plg_inst = validated_data.pop("plugin_inst_id", None)
@@ -195,10 +194,7 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _build_tree_dict_from_instance(root_plg_inst):
-        """Custom internal method to walk the plugin-instance tree rooted at root_plg_inst
-        and produce a tree_dict with the canonical (root_index, tree[])
-        shape used by _add_plugin_tree_to_pipeline.
-        """
+        """Return the canonical tree dict of the plugin instances under a root."""
         # first tree traversal
         tree_dict, inst_id_to_ix = PipelineSerializer._collect_tree_from_instance(
             root_plg_inst
@@ -206,14 +202,16 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
         # second tree traversal
         PipelineSerializer._resolve_instance_tree_ts_indices(tree_dict, inst_id_to_ix)
+        # _add_plugin_tree_to_pipeline takes this (root_index, tree[]) shape
         return tree_dict
 
     @staticmethod
     def _collect_tree_from_instance(root_plg_inst):
-        """Custom internal method to walk the plugin instance tree and build the tree list
-        (with Plugin objects still in 'plugin_id' for the second pass) and an
-        instance-id-to-index mapping.
-        Raises ValidationError if any two visited instances share the same title.
+        """Walk the plugin instance tree into a tree list and an id-to-index map.
+
+        The tree list keeps the Plugin objects in 'plugin_id' for the second pass. The
+        map is from instance id to tree index. Raise ValidationError if any two visited
+        instances share the same title.
         """
         tree_dict: dict[str, Any] = {"root_index": 0, "tree": []}
         curr_ix = 0
@@ -254,10 +252,10 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _instance_to_tree_node(visited_instance, child_indices):
-        """Custom internal method to build a single canonical tree node dict from a visited
-        PluginInstance.
-        Note: 'plugin_id' is left as the Plugin object here for the ts-resolution
-        pass; _resolve_instance_tree_ts_indices flattens it to the integer pk.
+        """Return the canonical tree node dict of a visited PluginInstance.
+
+        Its 'plugin_id' is left as the Plugin object for the ts-resolution pass.
+        _resolve_instance_tree_ts_indices flattens it to the integer pk.
         """
         # parameter defaults assigned from the plugin instance's parameter values
         defaults = [
@@ -278,10 +276,11 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _resolve_instance_tree_ts_indices(tree_dict, inst_id_to_ix):
-        """Custom internal method to rewrite the 'plugininstances' default from
-        comma-separated instance ids to comma-separated tree indices for any 'ts'
-        plugin in the tree. Also flattens 'plugin_id' from the Plugin object to
-        its primary key.
+        """Rewrite instance ids into tree indices for the 'ts' plugins of a tree.
+
+        The 'plugininstances' default of any 'ts' plugin goes from comma-separated
+        instance ids to comma-separated tree indices. Also flatten 'plugin_id' from
+        the Plugin object to its primary key.
         """
         root_ix = tree_dict["root_index"]
         tree = tree_dict["tree"]
@@ -309,14 +308,15 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @override
     def update(self, instance, validated_data):
-        """Overriden to add the modification date."""
+        """Set the modification date to now, then update the pipeline."""
         validated_data.update({"modification_date": timezone.now()})
         return super(PipelineSerializer, self).update(instance, validated_data)
 
     @override
     def validate(self, data):
-        """Overriden to validate that required fields are in data when creating a new
-        pipeline. Also to delete 'locked' parameter if the pipeline is not locked.
+        """Check that data has the required fields when creating a new pipeline.
+
+        Also delete the 'locked' parameter if the pipeline is not locked.
         """
         if self.instance:
             if not self.instance.locked and "locked" in data:
@@ -338,7 +338,7 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
         return data
 
     def validate_name(self, name):
-        """Overriden to validate the pipeline name is unique."""
+        """Refuse the name of a pipeline already in the DB."""
         try:
             Pipeline.objects.get(name=name)
         except ObjectDoesNotExist:
@@ -349,7 +349,7 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
         return name
 
     def validate_plugin_inst_id(self, plugin_inst_id):
-        """Overriden to validate the plugin instance id."""
+        """Return the plugin instance of the id, refusing a missing or non-'ds' one."""
         try:
             plg_inst = PluginInstance.objects.get(pk=plugin_inst_id)
         except ObjectDoesNotExist:
@@ -368,10 +368,10 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
         return plg_inst
 
     def validate_plugin_tree(self, plugin_tree):
-        """Overriden to validate the input tree list. It should be a list of dictionaries.
-        Each dictionary is a tree node containing a unique title within the tree, the
-        title of the previous node in the list and either a plugin id or a plugin name
-        and a plugin version.
+        """Validate the JSON list of tree nodes and return its canonical tree dict.
+
+        Each node holds a title unique within the tree and the title of its previous
+        node. It also holds a plugin id, or a plugin name and a plugin version.
         """
         plugin_list = PipelineSerializer._parse_plugin_tree(plugin_tree)
         title_to_ix = PipelineSerializer._build_title_to_ix(plugin_list)
@@ -404,14 +404,15 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _parse_plugin_tree(plugin_tree):
-        """Custom internal method to parse the user-supplied plugin_tree (a JSON string
-        of a list of node dicts) and return the list. Raises ValidationError for invalid
-        JSON, non-list payloads, or empty lists.
+        """Parse the user-supplied plugin_tree and return its list of node dicts.
+
+        The plugin_tree is a JSON string of that list. Raise ValidationError for
+        invalid JSON, a non-list payload or an empty list.
         """
         try:
             plugin_list = list(json.loads(plugin_tree))
         except json.decoder.JSONDecodeError:
-            # overriden validation methods automatically add the field name to the msg
+            # DRF's validate_<field> methods add the field name to the message
             raise serializers.ValidationError(["Invalid JSON string %s." % plugin_tree])
         except Exception:
             raise serializers.ValidationError(["Invalid tree list in %s" % plugin_tree])
@@ -424,9 +425,10 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _build_title_to_ix(plugin_list):
-        """Custom internal method to build the title-to-index map for the plugin tree list,
-        ensuring every node has a unique title. Raises ValidationError on missing or
-        duplicated titles.
+        """Return the title-to-index map of the plugin tree list.
+
+        Every node must have a unique title. Raise ValidationError on a missing or
+        duplicated title.
         """
         title_to_ix = {}
 
@@ -448,12 +450,16 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _validate_node_plugin(d, title_to_ix, found_root_node):
-        """Custom internal method to validate a single tree node's `previous` and plugin
-        fields. Returns (plugin, prev_title, updated_found_root_node).
-        Mutates d['plugin_id'] to the resolved Plugin's id when only plugin_name and
-        plugin_version were provided.
-        Raises ValidationError if the previous pointer is invalid, the plugin can't be
-        found, the node is malformed, or the resolved plugin is of type 'fs'.
+        """Validate the `previous` and plugin fields of a single tree node.
+
+        Return (plugin, prev_title, updated_found_root_node). Set d['plugin_id'] to the
+        resolved Plugin's id when only plugin_name and plugin_version were provided.
+        Raise ValidationError when:
+
+        - the previous pointer is invalid
+        - the plugin can't be found
+        - the node is malformed
+        - the resolved plugin is of type 'fs'
         """
         try:
             prev_title = d["previous"]
@@ -478,10 +484,10 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _validate_previous_pointer(prev_title, title_to_ix, found_root_node):
-        """Custom internal method to validate a tree node's `previous` value against
-        title_to_ix. Returns the (possibly updated) found_root_node flag.
-        Raises ValidationError when previous is None on a second root or when previous
-        references an unknown title.
+        """Check a tree node's `previous` value against title_to_ix.
+
+        Return the found_root_node flag, which may be updated. Raise ValidationError
+        when previous is None on a second root or names an unknown title.
         """
         if prev_title is None:
             if found_root_node:
@@ -496,11 +502,12 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _resolve_node_plugin(d):
-        """Custom internal method to resolve and return the Plugin for a tree node.
-        If d['plugin_id'] is present it is used directly; otherwise plugin_name and
-        plugin_version are required. d['plugin_id'] is back-filled with the resolved
-        Plugin's id in the latter case. Raises ValidationError if the plugin can't be
-        found or the node is malformed.
+        """Resolve and return the Plugin of a tree node.
+
+        Use d['plugin_id'] directly when it is present. Otherwise plugin_name and
+        plugin_version are required, and d['plugin_id'] is back-filled with the
+        resolved Plugin's id. Raise ValidationError if the plugin can't be found or
+        the node is malformed.
         """
         plg_name = plg_version = plg_id = None
         try:
@@ -529,9 +536,8 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _malformed_node_error(d):
-        """Shared error string for tree nodes that are missing required keys or
-        have non-coercible plugin_id values.
-        """
+        """Return the shared error message of a malformed tree node."""
+        # a node that misses required keys or has a non-coercible plugin_id
         return (
             f"Object {d} must be a JSON object with a previous (str or null) "
             "property and either plugin_id (int) or plugin_name (str) and  "
@@ -540,10 +546,11 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _validate_node_resources(plg, d):
-        """Custom internal method to validate per-piping resource overrides (cpu_limit,
-        memory_limit, number_of_workers, gpu_limit) using PluginPipingSerializer.
-        Raises a ValidationError that includes the offending node's title when the
-        underlying serializer rejects any field.
+        """Validate the per-piping resource overrides with PluginPipingSerializer.
+
+        The overrides are cpu_limit, memory_limit, number_of_workers and gpu_limit.
+        Raise a ValidationError with the offending node's title when the underlying
+        serializer rejects any field.
         """
         data = {"title": d["title"]}
 
@@ -561,10 +568,11 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _normalize_node_parameter_defaults(d, plg, prev_title, title_to_ix):
-        """Custom internal method to validate and normalize the node's
-        plugin_parameter_defaults. If absent, an empty list is installed in d.
-        For 'ts' plugins, rewrites the 'plugininstances' default from comma-separated
-        titles to comma-separated indices.
+        """Validate and normalize the node's plugin_parameter_defaults.
+
+        If absent, an empty list is installed in d. For 'ts' plugins, rewrite the
+        'plugininstances' default from comma-separated titles to comma-separated
+        indices.
         """
         if "plugin_parameter_defaults" in d:
             PipelineSerializer.validate_plugin_parameter_defaults(
@@ -586,9 +594,7 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
     def validate_plugin_parameter_defaults(
         plugin, previous_title, titles, req_param_defaults
     ):
-        """Custom method to validate the parameter names and their default values for a
-        node in the plugin tree.
-        """
+        """Check that each plugin parameter gets a default, and validate those given."""
         for param in plugin.parameters.all():
             param_default = param.get_default()
             param_default_value = param_default.value if param_default else None
@@ -612,9 +618,10 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
     def _validate_user_default(
         plugin, previous_title, titles, param, req_default_entry
     ):
-        """Custom internal method to validate a single user-supplied parameter default
-        entry: extract its name and value, run the type-specific value check, and
-        (for 'ts' plugins on the 'plugininstances' parameter) run the ts-specific
+        """Validate a single parameter default entry that the user supplied.
+
+        Extract its name and value, then run the type-specific value check. For the
+        'plugininstances' parameter of 'ts' plugins, also run the ts-specific
         validations.
         """
         name = req_default_entry["name"]
@@ -646,10 +653,10 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _validate_ts_plugininstances_default(plugin, previous_title, titles, default):
-        """Custom internal method to validate the 'plugininstances' parameter default for
-        'ts' plugins. Dispatches to two helpers: one that enforces the empty/non-empty
-        pairing with previous_title, and one that validates the parent-titles list when
-        default is non-empty.
+        """Validate the 'plugininstances' default of a 'ts' plugin.
+
+        It must be empty at the root and only there. A non-empty one must list distinct
+        known titles, including the previous one.
         """
         PipelineSerializer._validate_ts_default_consistency(
             plugin, previous_title, default
@@ -662,8 +669,9 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _validate_ts_default_consistency(plugin, previous_title, default):
-        """Custom internal method to enforce the empty/non-empty pairing rules between
-        previous_title and default for the 'plugininstances' parameter of 'ts' plugins.
+        """Check the 'plugininstances' default of a 'ts' plugin against previous_title.
+
+        The default must be empty at the root node, and only there.
         """
         if previous_title is None and default:
             error_msg = (
@@ -683,9 +691,10 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _validate_ts_parent_titles_list(plugin, previous_title, titles, default):
-        """Custom internal method to validate the comma-separated list of parent titles
-        in the 'ts' 'plugininstances' default: titles must be unique, must all exist in
-        `titles` and must include the previous_title.
+        """Validate the parent titles in the 'plugininstances' default of a 'ts' plugin.
+
+        The default is a comma-separated list of parent titles. They must be unique,
+        must all exist in `titles` and must include the previous_title.
         """
         parent_titles = default.split(",")
 
@@ -718,9 +727,7 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def validate_DAG(tree_list, plugin_is_ts_list):
-        """Custom method to validate whether the represented DAG (Directed Acyclic Graph) in
-        tree_list doesn't have cycles.
-        """
+        """Check that the DAG (Directed Acyclic Graph) in tree_list has no cycles."""
         nvert = len(tree_list)
         g = Graph(nvert, directed=True)
         root_vert = 1
@@ -754,11 +761,15 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def get_tree(tree_list):
-        """Custom method to return a dictionary containing a list of nodes representing a
-        tree of plugins and the index of the root of the tree. Each node is a dictionary
-        containing the node's title, plugin id, its parameter defaults, the list of
-        child indices, and any per-piping resource overrides (cpu_limit, memory_limit,
-        number_of_workers, gpu_limit) that were present on the input node.
+        """Return a dict with the list of nodes of a plugin tree and its root's index.
+
+        Each node is a dictionary that holds:
+
+        - the node's title and plugin id
+        - its parameter defaults
+        - the list of child indices
+        - any per-piping resource overrides that the input node has (cpu_limit,
+          memory_limit, number_of_workers or gpu_limit)
         """
         resource_fields = (
             "cpu_limit",
@@ -800,12 +811,13 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _piping_resource_kwargs(node):
-        """Custom internal method to build the per-piping resource kwargs for
-        PluginPiping.objects.create from a canonical tree node. cpu_limit/memory_limit
-        may arrive as Kubernetes-style strings ('150m', '1Gi') from the YAML/JSON
-        pipeline source path or as plain ints from the plugin-instance path.
+        """Return the per-piping resource kwargs of a canonical tree node.
+
+        The kwargs are for PluginPiping.objects.create. The cpu_limit and memory_limit
+        may come as Kubernetes-style strings ('150m', '1Gi') from the YAML/JSON
+        pipeline source path. They come as plain ints from the plugin-instance path.
         CPUInt/MemoryInt accept both and yield the int form the model field expects on
-        save. None values are skipped so the field's default applies.
+        save. None values are left out, so PluginPiping.save takes the plugin's minimum.
         """
         converters = {"cpu_limit": CPUInt, "memory_limit": MemoryInt}
         kwargs = {}
@@ -818,7 +830,7 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _add_plugin_tree_to_pipeline(pipeline, tree_dict):
-        """Custom internal method to associate a tree of plugins to a pipeline in the DB."""
+        """Associate a tree of plugins with a pipeline in the DB."""
         # here a piping precedes another piping if its corresponding plugin precedes
         # the other piping's plugin in the pipeline
         plg_pipings_dict = PipelineSerializer._create_pipings_bfs(pipeline, tree_dict)
@@ -826,9 +838,9 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _create_piping(pipeline, node, previous_piping):
-        """Custom internal method to create a single PluginPiping for the given canonical
-        tree node, persist its parameter defaults and return it. previous_piping is
-        None for the root.
+        """Create and return the PluginPiping of a canonical tree node.
+
+        Its parameter defaults are saved too. The previous_piping is None for the root.
         """
         plg = Plugin.objects.get(pk=node["plugin_id"])
         kwargs = PipelineSerializer._piping_resource_kwargs(node)
@@ -846,8 +858,9 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _create_pipings_bfs(pipeline, tree_dict):
-        """Custom internal method for breadth-first creation of PluginPiping rows for every
-        node in the canonical tree. Returns an index-to-piping dict.
+        """Create the PluginPiping rows of every canonical tree node, breadth first.
+
+        Return an index-to-piping dict.
         """
         root_ix = tree_dict["root_index"]
         tree = tree_dict["tree"]
@@ -876,8 +889,10 @@ class PipelineSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def _finalize_ts_pipings(plg_pipings_dict):
-        """Custom internal method to rewrite the 'plugininstances' default from
-        comma-separated tree indices to comma-separated piping ids for every 'ts' piping.
+        """Rewrite tree indices into piping ids for every 'ts' piping.
+
+        The 'plugininstances' default goes from comma-separated tree indices to
+        comma-separated piping ids.
         """
         # update the 'plugininstances' param with parent piping ids for any 'ts' piping
         for plg_piping in plg_pipings_dict.values():
@@ -911,17 +926,15 @@ class PipelineCustomJsonSerializer(serializers.HyperlinkedModelSerializer):
         )
 
     def get_plugin_tree(self, obj: Pipeline) -> str:
-        """Overriden to get the plugin_tree JSON string."""
+        """Return the pipeline's plugin tree as a JSON string."""
         return json.dumps(obj.get_plugin_tree())
 
 
 class PipelineSourceFileSerializer(ChrisFileSerializer):
     fname = serializers.FileField(use_url=False, required=True)
-    # allow_null below covers two things, because the source traverses a nullable
-    # relation: drf-spectacular cannot infer the nullability on its own
-    # (tfranzel/drf-spectacular#1307), and without it DRF drops the key from the
-    # response instead of emitting null, which breaks the schema's `required`.
-    # It does not affect input validation, which skips read-only fields.
+    # allow_null: drf-spectacular misses the nullable relation these sources cross
+    # (tfranzel/drf-spectacular#1307). Without it, a null relation drops the key,
+    # against the schema's `required`. The fields are read-only, so input is unaffected.
     ftype = serializers.ReadOnlyField(source="meta.type", allow_null=True)
     type = serializers.CharField(write_only=True, required=False)
     uploader_username = serializers.ReadOnlyField(
@@ -954,8 +967,9 @@ class PipelineSourceFileSerializer(ChrisFileSerializer):
 
     @override
     def create(self, validated_data):
-        """Overriden to create the pipeline from the source file data, set the file's saving
-        path, parent folder and meta info.
+        """Create the pipeline from the source file data.
+
+        Also set the file's saving path, parent folder and meta info.
         """
         owner = validated_data.get("owner")
         uploader = validated_data.pop("uploader")
@@ -965,12 +979,9 @@ class PipelineSourceFileSerializer(ChrisFileSerializer):
         pipeline_repr = validated_data.pop("pipeline")
         pipeline_serializer = PipelineSerializer(data=pipeline_repr)
         pipeline_serializer.is_valid(raise_exception=True)
-        pipeline = pipeline_serializer.save(
-            owner=uploader
-        )  # uploader owns the pipeline
+        # uploader owns the pipeline
+        pipeline = pipeline_serializer.save(owner=uploader)
 
-        # file will be stored to Swift at:
-        # SWIFT_CONTAINER_NAME/PIPELINES/<uploader_username>/<filename>
         folder_path = f"PIPELINES/{uploader.username}"
         (parent_folder, tf) = ChrisFolder.objects.get_or_create(
             path=folder_path, owner=owner
@@ -996,7 +1007,7 @@ class PipelineSourceFileSerializer(ChrisFileSerializer):
         return source_file
 
     def validate_fname(self, fname):
-        """Overriden to handle a file name that only contain commas and white spaces."""
+        """Refuse a file name of only commas and white space."""
         name = os.path.basename(fname.name)
 
         if name.replace(",", "").strip() == "":
@@ -1004,7 +1015,7 @@ class PipelineSourceFileSerializer(ChrisFileSerializer):
         return fname
 
     def validate_type(self, value):
-        """Overriden to validate the pipeline source file type."""
+        """Refuse a type other than yaml or json, and return it lowercased."""
         if value not in ("yaml", "YAML", "json", "JSON"):
             raise serializers.ValidationError(
                 [
@@ -1016,9 +1027,7 @@ class PipelineSourceFileSerializer(ChrisFileSerializer):
 
     @override
     def validate(self, data):
-        """Overriden to validate and transform the pipeline data in the source file to the
-        json canonical representation.
-        """
+        """Validate the source file's pipeline data and convert it to canonical JSON."""
         file_type = data.get("type", "yaml")
         pipeline_repr = ""
 
@@ -1038,7 +1047,7 @@ class PipelineSourceFileSerializer(ChrisFileSerializer):
 
     @staticmethod
     def read_yaml_pipeline_representation(pipeline_source_file):
-        """Custom method to read the submitted yaml pipeline source file."""
+        """Read the submitted yaml pipeline source file."""
         try:
             pipeline_repr = yaml.safe_load(pipeline_source_file.read().decode())
             pipeline_source_file.seek(0)
@@ -1049,7 +1058,7 @@ class PipelineSourceFileSerializer(ChrisFileSerializer):
 
     @staticmethod
     def read_json_pipeline_representation(pipeline_source_file):
-        """Custom method to read the submitted json pipeline source file."""
+        """Read the submitted json pipeline source file."""
         try:
             pipeline_repr = json.loads(pipeline_source_file.read().decode())
             pipeline_source_file.seek(0)
@@ -1060,9 +1069,7 @@ class PipelineSourceFileSerializer(ChrisFileSerializer):
 
     @staticmethod
     def get_yaml_pipeline_canonical_representation(pipeline_repr):
-        """Custom method to convert the submitted yaml pipeline representation to the
-        canonical JSON representation.
-        """
+        """Convert a submitted yaml pipeline representation to canonical JSON."""
         plugin_tree = [
             PipelineSourceFileSerializer._build_canonical_yaml_node(node)
             for node in pipeline_repr.get("plugin_tree", [])
@@ -1072,9 +1079,10 @@ class PipelineSourceFileSerializer(ChrisFileSerializer):
 
     @staticmethod
     def _parse_plugin_name_and_version(plugin_str):
-        """Custom internal method to parse the YAML 'plugin' string of the form
-        '<name> v<version>' (with arbitrary whitespace) and return
-        (plugin_name, plugin_version). Raises ValidationError on malformed input.
+        """Parse a YAML 'plugin' string of the form '<name> v<version>'.
+
+        The string may have arbitrary whitespace. Return (plugin_name,
+        plugin_version). Raise ValidationError on malformed input.
         """
         try:
             plg_list = plugin_str.strip().split(" ")
@@ -1088,15 +1096,15 @@ class PipelineSourceFileSerializer(ChrisFileSerializer):
 
     @staticmethod
     def _convert_plugin_parameter_defaults(defaults_dict):
-        """Custom internal method to convert a {param_name: default} mapping (YAML form)
-        into the canonical list of {'name', 'default'} entries.
-        """
+        """Convert a YAML mapping of parameter defaults into canonical entries."""
+        # each param_name and its default become one {'name', 'default'} entry
         return [{"name": key, "default": value} for key, value in defaults_dict.items()]
 
     @staticmethod
     def _build_canonical_yaml_node(node):
-        """Custom internal method to build a single canonical tree node from a YAML
-        pipeline_tree node. Raises ValidationError if 'plugin' is missing or malformed.
+        """Return the canonical tree node of a YAML pipeline_tree node.
+
+        Raise ValidationError if 'plugin' is missing or malformed.
         """
         plugin = node.get("plugin")
 
@@ -1131,9 +1139,7 @@ class PipelineSourceFileSerializer(ChrisFileSerializer):
 
     @staticmethod
     def get_json_pipeline_canonical_representation(pipeline_repr):
-        """Custom method to convert the submitted json pipeline representation to the
-        canonical JSON representation.
-        """
+        """Convert a submitted json pipeline representation to canonical JSON."""
         plugin_tree = pipeline_repr.get("plugin_tree", [])
         pipeline_repr["plugin_tree"] = json.dumps(plugin_tree)
         return pipeline_repr
@@ -1438,9 +1444,7 @@ class GenericDefaultPipingParameterSerializer(serializers.HyperlinkedModelSerial
 
     @extend_schema_field(OpenApiTypes.URI)
     def _get_url(self, obj):
-        """Custom internal method to get the correct url for the serialized object
-        regardless of its type.
-        """
+        """Return the URL of the default parameter's detail view, whatever its type."""
         request = self.context["request"]
         # here default piping parameter detail view names are assumed to
         # follow a convention

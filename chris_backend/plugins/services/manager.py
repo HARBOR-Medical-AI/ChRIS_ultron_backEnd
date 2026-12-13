@@ -1,6 +1,4 @@
-"""Plugin manager module that provides functionality to add, modify and delete plugins
-through the CLI.
-"""
+"""Manage compute resources and register or remove plugins, also through a CLI."""
 
 import os
 from typing import Any
@@ -181,9 +179,7 @@ class PluginManager(object):
         desc,
         maxjobexecsec,
     ):
-        """Modify an existing compute resource and add the current date as a new
-        modification date.
-        """
+        """Modify an existing compute resource and set its modification date to now."""
         try:
             cr = ComputeResource.objects.get(name=name)
         except ComputeResource.DoesNotExist:
@@ -214,8 +210,10 @@ class PluginManager(object):
         return cr
 
     def register_plugin(self, name, version, compute_name, timeout=30):
-        """Register/add a new plugin identified by its name and version from the ChRIS store
-        into the system.
+        """Register a ChRIS store plugin by name and version with a compute resource.
+
+        A missing version means the store's latest. A plugin already in the system
+        only gains the compute resource.
         """
         try:
             cr = ComputeResource.objects.get(name=compute_name)
@@ -239,8 +237,9 @@ class PluginManager(object):
         return plugin
 
     def register_plugin_by_url(self, url, compute_name, timeout=30):
-        """Register/add a new plugin identified by its ChRIS store url from the store into
-        the system.
+        """Register a plugin by its ChRIS store url with a compute resource.
+
+        A plugin already in the system only gains the compute resource.
         """
         try:
             cr = ComputeResource.objects.get(name=compute_name)
@@ -259,7 +258,10 @@ class PluginManager(object):
         return plugin
 
     def _create_plugin(self, plg_repr, compute_resource):
-        """Private utility method to register/add a new plugin into the system."""
+        """Create a plugin and its parameters from a store representation.
+
+        The plugin's meta is created, or updated if one has the name already.
+        """
         meta_data = {
             "name": plg_repr.pop("name"),
             "title": plg_repr.pop("title", ""),
@@ -325,8 +327,10 @@ class PluginManager(object):
         return plugin
 
     def remove_plugin(self, plugin_id):
-        """Remove an existing/registered plugin from the system. All the associated plugin
-        instances are cancelled before they are deleted by the DB CASCADE.
+        """Remove a registered plugin from the system.
+
+        All the associated plugin instances are cancelled before the DB CASCADE deletes
+        them.
         """
         try:
             plugin = Plugin.objects.get(id=plugin_id)
@@ -350,7 +354,7 @@ class PluginManager(object):
         cr.delete()
 
     def run(self, args=None):
-        """Parse the arguments passed to the manager and perform the appropriate action."""
+        """Parse the arguments passed to the manager and perform their action."""
         options = self.parser.parse_args(args)
         if options.subparser_name == "add":
             self.add_compute_resource(
@@ -397,7 +401,7 @@ class PluginManager(object):
 
     @staticmethod
     def validate_name_version(version, name):
-        """Custom method to check if plugin name and version are unique together."""
+        """Check that the plugin name and version are unique together."""
         try:
             Plugin.objects.get(meta__name=name, version=version)
         except Plugin.DoesNotExist:
@@ -408,7 +412,7 @@ class PluginManager(object):
 
     @staticmethod
     def validate_name_image(dock_image, name):
-        """Custom method to check if plugin name and docker image are unique together."""
+        """Check that the plugin name and docker image are unique together."""
         try:
             Plugin.objects.get(meta__name=name, dock_image=dock_image)
         except Plugin.DoesNotExist:
@@ -433,7 +437,7 @@ class PluginManager(object):
 
     @staticmethod
     def get_plugin_representation_from_store_by_url(url, timeout=30):
-        """Get a plugin app representation from the ChRIS store given the url of the plugin."""
+        """Get a plugin app representation from the ChRIS store by the plugin's url."""
         store_url = settings.CHRIS_STORE_URL
         store_client = StoreClient(store_url, None, None, timeout)
         res = store_client.get(url)

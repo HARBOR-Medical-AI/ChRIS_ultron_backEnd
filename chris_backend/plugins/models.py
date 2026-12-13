@@ -36,17 +36,16 @@ class ComputeResource(models.Model):
 
     @override
     def save(self, *args, **kwargs):
-        """Overriden to save a default value for the auth url."""
+        """Save the compute resource, with the default auth url when none is set."""
         if not self.compute_auth_url:
-            self.compute_auth_url = self.get_default_auth_url(
-                self.compute_url
-            )  # set default
+            self.compute_auth_url = self.get_default_auth_url(self.compute_url)
         super().save(*args, **kwargs)
 
     @override
     def delete(self, *args, **kwargs):
-        """Overriden to only allow the delete if no plugin would be left without a compute
-        resource after the operation.
+        """Delete the compute resource unless a plugin would be left without one.
+
+        Raise ValidationError in that case, with the ids of those plugins.
         """
         plg_ids = self.get_plugins_with_self_as_single_compute_resource()
         if plg_ids:
@@ -59,14 +58,12 @@ class ComputeResource(models.Model):
         super().delete()
 
     def get_plugins_with_self_as_single_compute_resource(self):
-        """Custom method to get the list of plugin ids for the plugins that are only
-        registered with this single compute resource.
-        """
+        """Return the ids of the plugins registered only with this compute resource."""
         return [pl.id for pl in self.plugins.all() if pl.compute_resources.count() == 1]
 
     @staticmethod
     def get_default_auth_url(compute_url):
-        """Custom method to get the default value for the compute_auth_url."""
+        """Return the default value for the compute_auth_url."""
         return str(compute_url) + "auth-token/"  # compute default
 
 
@@ -86,9 +83,7 @@ class ComputeResourceFilter(FilterSet):
 
 
 class PluginMeta(models.Model):
-    """Model class that defines the meta info for a plugin that is the same across
-    plugin's versions.
-    """
+    """Model class for the meta info of a plugin, the same across its versions."""
 
     creation_date = models.DateTimeField(auto_now_add=True)
     modification_date = models.DateTimeField(auto_now_add=True)
@@ -138,9 +133,7 @@ class PluginMetaFilter(FilterSet):
     )
 
     def search_name_title_category(self, queryset, name, value):
-        """Custom method to get a filtered queryset with all plugins for which name or title
-        or category matches the search value.
-        """
+        """Return the metas whose name, title or category matches the search value."""
         # construct the full lookup expression.
         lookup = models.Q(name__icontains=value)
         lookup = lookup | models.Q(title__icontains=value)
@@ -148,9 +141,7 @@ class PluginMetaFilter(FilterSet):
         return queryset.filter(lookup)
 
     def search_name_authors_category(self, queryset, name, value):
-        """Custom method to get a filtered queryset with all plugins for which name or author
-        or category matches the search value.
-        """
+        """Return the metas whose name, authors or category matches the search value."""
         # construct the full lookup expression.
         lookup = models.Q(name__icontains=value)
         lookup = lookup | models.Q(authors__icontains=value)
@@ -200,18 +191,16 @@ class Plugin(models.Model):
     max_number_of_workers = models.IntegerField(
         null=True, blank=True, default=defaults["max_limit"]
     )
-    min_cpu_limit = CPUField(
-        null=True, blank=True, default=defaults["min_cpu_limit"]
-    )  # In millicores
-    max_cpu_limit = CPUField(
-        null=True, blank=True, default=defaults["max_limit"]
-    )  # In millicores
+    # in millicores
+    min_cpu_limit = CPUField(null=True, blank=True, default=defaults["min_cpu_limit"])
+    # in millicores
+    max_cpu_limit = CPUField(null=True, blank=True, default=defaults["max_limit"])
+    # in Mi
     min_memory_limit = MemoryField(
         null=True, blank=True, default=defaults["min_memory_limit"]
-    )  # In Mi
-    max_memory_limit = MemoryField(
-        null=True, blank=True, default=defaults["max_limit"]
-    )  # In Mi
+    )
+    # in Mi
+    max_memory_limit = MemoryField(null=True, blank=True, default=defaults["max_limit"])
     compute_resources = models.ManyToManyField(ComputeResource, related_name="plugins")
 
     class Meta:
@@ -226,7 +215,7 @@ class Plugin(models.Model):
         return self.meta.name
 
     def get_plugin_parameter_names(self):
-        """Custom method to get the list of plugin parameter names."""
+        """Return the list of plugin parameter names."""
         return [param.name for param in self.parameters.all()]
 
     @admin.display(ordering="id", description="Associated compute resources")
@@ -270,9 +259,7 @@ class PluginFilter(FilterSet):
     sort = django_filters.CharFilter(method="apply_sort")
 
     def search_name_title_category(self, queryset, name, value):
-        """Custom method to get a filtered queryset with all plugins for which name or title
-        or category matches the search value.
-        """
+        """Return the plugins whose name, title or category matches the search value."""
         # construct the full lookup expression.
         lookup = models.Q(meta__name__icontains=value)
         lookup = lookup | models.Q(meta__title__icontains=value)
@@ -280,7 +267,7 @@ class PluginFilter(FilterSet):
         return queryset.filter(lookup)
 
     def apply_sort(self, queryset, name, value):
-        """Custom method to sort by user-specified field, keeping 'meta' as primary ordering."""
+        """Sort by a field the user names, with 'meta' kept as the primary ordering."""
         allowed_fields = ("version", "-version", "creation_date", "-creation_date")
         if value in allowed_fields:
             return queryset.order_by("meta", value)
@@ -330,13 +317,13 @@ class PluginParameter(models.Model):
         return self.name
 
     def get_default(self):
-        """Overriden to get the default parameter instance regardless of its type."""
+        """Return the default row from the table of the parameter's type, or None."""
         default_attr_name = "%s_default" % self.type
         return getattr(self, default_attr_name, None)
 
 
 class DefaultStrParameter(models.Model):
-    """Model class that defines a default value for a plugin parameter of type string."""
+    """Model class for a default value of a plugin parameter of type string."""
 
     value = models.CharField(max_length=600, blank=True)
     plugin_param = models.OneToOneField(
@@ -349,7 +336,7 @@ class DefaultStrParameter(models.Model):
 
 
 class DefaultIntParameter(models.Model):
-    """Model class that defines a default value for a plugin parameter of type integer."""
+    """Model class for a default value of a plugin parameter of type integer."""
 
     value = models.IntegerField()
     plugin_param = models.OneToOneField(
@@ -362,7 +349,7 @@ class DefaultIntParameter(models.Model):
 
 
 class DefaultFloatParameter(models.Model):
-    """Model class that defines a default value for a plugin parameter of type float."""
+    """Model class for a default value of a plugin parameter of type float."""
 
     value = models.FloatField()
     plugin_param = models.OneToOneField(
@@ -375,7 +362,7 @@ class DefaultFloatParameter(models.Model):
 
 
 class DefaultBoolParameter(models.Model):
-    """Model class that defines a default value for a plugin parameter of type boolean."""
+    """Model class for a default value of a plugin parameter of type boolean."""
 
     value = models.BooleanField()
     plugin_param = models.OneToOneField(

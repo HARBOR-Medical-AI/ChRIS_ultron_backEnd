@@ -53,21 +53,17 @@ class PipelineList(generics.ListCreateAPIView):
 
     @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is only comprised by the pipelines
-        that are accessible to the currently authenticated user.
-        """
+        """Return only the pipelines that the requesting user can access."""
         return Pipeline.get_accesible_pipelines(self.request.user)
 
     @override
     def perform_create(self, serializer):
-        """Overriden to associate an owner with the pipeline before first saving to the DB."""
+        """Make the user the pipeline's owner before its first save to the DB."""
         serializer.save(owner=self.request.user)
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to add document-level link relations, query list and a collection+json
-        template to the response.
-        """
+        """Add a query list, links and a Collection+JSON template to the response."""
         response = super(PipelineList, self).list(request, *args, **kwargs)
 
         # append query list
@@ -100,9 +96,7 @@ class PipelineListQuerySearch(generics.ListAPIView):
 
     @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is only comprised by the pipelines
-        that are accessible to the currently authenticated user.
-        """
+        """Return only the pipelines that the requesting user can access."""
         return Pipeline.get_accesible_pipelines(self.request.user)
 
 
@@ -116,7 +110,10 @@ class PipelineDetail(generics.RetrieveUpdateDestroyAPIView):
 
     @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template."""
+        """Append a Collection+JSON template to the response.
+
+        The template offers 'locked' only while the pipeline is locked.
+        """
         response = super(PipelineDetail, self).retrieve(request, *args, **kwargs)
         template_data = {"name": "", "authors": "", "category": "", "description": ""}
 
@@ -125,18 +122,9 @@ class PipelineDetail(generics.RetrieveUpdateDestroyAPIView):
             template_data["locked"] = ""
         return services.append_collection_template(response, template_data)
 
-    # def destroy(self, request, *args, **kwargs):
-    #     """
-    #     Overriden to check that the pipeline is locked before attempting to delete it.
-    #     """
-    #     pipeline = self.get_object()
-    #     if not pipeline.locked:
-    #         return Response(status=status.HTTP_304_NOT_MODIFIED)
-    #     return super(PipelineDetail, self).destroy(request, *args, **kwargs)
-
 
 class PipelineCustomJsonDetail(generics.RetrieveAPIView):
-    """A pipeline with a custom JSON view resembling the originally submitted pipeline data."""
+    """A pipeline as custom JSON that resembles the data first submitted."""
 
     http_method_names = ["get"]
     queryset = Pipeline.objects.all()
@@ -154,17 +142,13 @@ class PipelineSourceFileList(generics.ListCreateAPIView):
 
     @override
     def perform_create(self, serializer):
-        """Overriden to associate an uploader and owner with the pipeline source file
-        before first saving to the DB.
-        """
+        """Set the source file's uploader and owner before its first save to the DB."""
         chris_user = User.objects.get(username="chris")
         serializer.save(uploader=self.request.user, owner=chris_user)
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to append document-level link relations and a collection+json
-        template to the response.
-        """
+        """Append a query list and a Collection+JSON template to the response."""
         response = super(PipelineSourceFileList, self).list(request, *args, **kwargs)
 
         # append query list
@@ -177,7 +161,7 @@ class PipelineSourceFileList(generics.ListCreateAPIView):
 
 
 class PipelineSourceFileListQuerySearch(generics.ListAPIView):
-    """A view for the collection of pipeline source files resulting from a query search."""
+    """A view for the collection of pipeline source files a query search returns."""
 
     http_method_names = ["get"]
     queryset = PipelineSourceFile.get_base_queryset()
@@ -202,7 +186,7 @@ class PipelineSourceFileResource(generics.GenericAPIView):
 
     @extend_schema(responses=OpenApiResponse(OpenApiTypes.BINARY))
     def get(self, request, *args, **kwargs):
-        """Overriden to be able to make a GET request to an actual file resource."""
+        """Download the pipeline's source file."""
         source_file = self.get_object()
         f = source_file.fname
         resp = FileResponse(f)
@@ -220,7 +204,8 @@ class PipelinePluginList(generics.ListAPIView):
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the plugins for the queried pipeline.
+        """Return a list of the plugins for the queried pipeline.
+
         Document-level link relations are also added to the response.
         """
         queryset = self.get_plugins_queryset()
@@ -234,7 +219,7 @@ class PipelinePluginList(generics.ListAPIView):
         return services.append_collection_links(response, links)
 
     def get_plugins_queryset(self):
-        """Custom method to get the actual plugins queryset for the queried pipeline."""
+        """Return the actual plugins queryset for the queried pipeline."""
         pipeline = self.get_object()
         return pipeline.plugins.all()
 
@@ -249,7 +234,8 @@ class PipelinePluginPipingList(generics.ListAPIView):
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the plugin pipings for the queried pipeline.
+        """Return a list of the plugin pipings for the queried pipeline.
+
         Document-level link relations are also added to the response.
         """
         queryset = self.get_plugin_pipings_queryset()
@@ -265,7 +251,7 @@ class PipelinePluginPipingList(generics.ListAPIView):
     def get_plugin_pipings_queryset(
         self,
     ):
-        """Custom method to get the actual plugin pipings queryset for the pipeline."""
+        """Return the actual plugin pipings queryset for the pipeline."""
         pipeline = self.get_object()
         return pipeline.plugin_pipings.all()
 
@@ -280,17 +266,13 @@ class PipelineDefaultParameterList(generics.ListAPIView):
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list with all the default parameter values used by the
-        queried pipeline.
-        """
+        """Return a list of all the default parameter values of the queried pipeline."""
         queryset = self.get_default_parameters_queryset()
         response = services.get_list_response(self, queryset)
         return response
 
     def get_default_parameters_queryset(self):
-        """Custom method to get a queryset with all the default parameters regardless of
-        their type.
-        """
+        """Return a list of all the default parameters, of every type."""
         pipeline = self.get_object()
         return self.filter_queryset(pipeline.get_default_parameters())
 
@@ -305,7 +287,7 @@ class PluginPipingDetail(generics.RetrieveUpdateAPIView):
 
     @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template."""
+        """Append a Collection+JSON template to the response."""
         response = super(PluginPipingDetail, self).retrieve(request, *args, **kwargs)
         template_data = {
             "cpu_limit": "",
@@ -317,9 +299,7 @@ class PluginPipingDetail(generics.RetrieveUpdateAPIView):
 
 
 class DefaultPipingStrParameterDetail(generics.RetrieveUpdateAPIView):
-    """A view for a string default value for a plugin parameter in a pipeline's
-    plugin piping.
-    """
+    """A view for a string default of a plugin parameter in a pipeline's piping."""
 
     http_method_names = ["get", "put"]
     serializer_class = DEFAULT_PIPING_PARAMETER_SERIALIZERS["string"]
@@ -328,7 +308,7 @@ class DefaultPipingStrParameterDetail(generics.RetrieveUpdateAPIView):
 
     @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template."""
+        """Append a Collection+JSON template to the response."""
         response = super(DefaultPipingStrParameterDetail, self).retrieve(
             request, *args, **kwargs
         )
@@ -337,9 +317,7 @@ class DefaultPipingStrParameterDetail(generics.RetrieveUpdateAPIView):
 
 
 class DefaultPipingIntParameterDetail(generics.RetrieveUpdateAPIView):
-    """A view for an integer default value for a plugin parameter in a pipeline's
-    plugin piping.
-    """
+    """A view for an integer default of a plugin parameter in a pipeline's piping."""
 
     http_method_names = ["get", "put"]
     serializer_class = DEFAULT_PIPING_PARAMETER_SERIALIZERS["integer"]
@@ -348,7 +326,7 @@ class DefaultPipingIntParameterDetail(generics.RetrieveUpdateAPIView):
 
     @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template."""
+        """Append a Collection+JSON template to the response."""
         response = super(DefaultPipingIntParameterDetail, self).retrieve(
             request, *args, **kwargs
         )
@@ -357,9 +335,7 @@ class DefaultPipingIntParameterDetail(generics.RetrieveUpdateAPIView):
 
 
 class DefaultPipingFloatParameterDetail(generics.RetrieveUpdateAPIView):
-    """A view for a float default value for a plugin parameter in a pipeline's
-    plugin piping.
-    """
+    """A view for a float default of a plugin parameter in a pipeline's piping."""
 
     http_method_names = ["get", "put"]
     serializer_class = DEFAULT_PIPING_PARAMETER_SERIALIZERS["float"]
@@ -368,7 +344,7 @@ class DefaultPipingFloatParameterDetail(generics.RetrieveUpdateAPIView):
 
     @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template."""
+        """Append a Collection+JSON template to the response."""
         response = super(DefaultPipingFloatParameterDetail, self).retrieve(
             request, *args, **kwargs
         )
@@ -377,9 +353,7 @@ class DefaultPipingFloatParameterDetail(generics.RetrieveUpdateAPIView):
 
 
 class DefaultPipingBoolParameterDetail(generics.RetrieveUpdateAPIView):
-    """A view for a boolean default value for a plugin parameter in a pipeline's
-    plugin piping.
-    """
+    """A view for a boolean default of a plugin parameter in a pipeline's piping."""
 
     http_method_names = ["get", "put"]
     serializer_class = DEFAULT_PIPING_PARAMETER_SERIALIZERS["boolean"]
@@ -388,7 +362,7 @@ class DefaultPipingBoolParameterDetail(generics.RetrieveUpdateAPIView):
 
     @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template."""
+        """Append a Collection+JSON template to the response."""
         response = super(DefaultPipingBoolParameterDetail, self).retrieve(
             request, *args, **kwargs
         )

@@ -76,7 +76,7 @@ class PipelineManagerTests(TestCase):
         logging.disable(logging.NOTSET)
 
     def test_mananger_can_add_pipeline(self):
-        """Test whether the manager can add a new pipeline to the system."""
+        """Test that the manager adds a new pipeline to the system."""
         plugin_tree = (
             '[{"title": "pip3", "plugin_name": "simpledsapp", '
             '"plugin_version": "0.1", "previous": null},  {"title": '
@@ -89,7 +89,7 @@ class PipelineManagerTests(TestCase):
         self.assertEqual(Pipeline.objects.count(), 2)
 
     def test_mananger_can_modify_pipeline(self):
-        """Test whether the manager can modify an existing pipeline."""
+        """Test that the manager modifies an existing pipeline."""
         pipeline = Pipeline.objects.get(name=self.pipeline_name)
         initial_modification_date = pipeline.modification_date
         self.pipeline_manager.run(["modify", str(pipeline.id), "--name", "Pipeline2"])
@@ -98,27 +98,26 @@ class PipelineManagerTests(TestCase):
         self.assertEqual(pipeline.name, "Pipeline2")
 
     def test_mananger_can_remove_pipeline(self):
-        """Test whether the manager can remove an existing pipeline from the system."""
+        """Test that the manager removes a pipeline with its pipings."""
         pipeline = Pipeline.objects.get(name=self.pipeline_name)
         self.pipeline_manager.run(["remove", str(pipeline.id)])
         self.assertEqual(Pipeline.objects.count(), 0)
         self.assertEqual(PluginPiping.objects.count(), 0)
 
     def test_mananger_can_get_pipeline(self):
-        """Test whether the manager can return a pipeline object."""
+        """Test that the manager returns a pipeline by its id."""
         pipeline = Pipeline.objects.get(name=self.pipeline_name)
         self.assertEqual(pipeline, self.pipeline_manager.get_pipeline(pipeline.id))
 
     def test_manager_get_pipeline_raises_for_missing_id(self):
-        """Test that get_pipeline raises NameError when no pipeline with the given
-        id exists in the system.
-        """
+        """Test that get_pipeline raises NameError when no pipeline has the given id."""
         with self.assertRaises(NameError):
             self.pipeline_manager.get_pipeline(999999)
 
     def test_manager_add_pipeline_with_optional_metadata(self):
-        """Test that the 'add' command persists the optional --authors, --category
-        and --description flags on the new pipeline.
+        """Test that the 'add' command saves the optional metadata flags.
+
+        It persists --authors, --category and --description on the new pipeline.
         """
         plugin_tree = (
             '[{"title": "pip3", "plugin_name": "simpledsapp", '
@@ -146,9 +145,10 @@ class PipelineManagerTests(TestCase):
         self.assertTrue(pipeline.locked)
 
     def test_manager_modify_pipeline_optional_fields_and_unlock(self):
-        """Test that the 'modify' command updates the optional --authors,
-        --category, --description fields and that --unlock flips the locked
-        flag to False.
+        """Test that 'modify' saves the optional fields and honors the --unlock flag.
+
+        It updates the optional --authors, --category and --description fields. The
+        --unlock flag flips the locked flag to False.
         """
         pipeline = Pipeline.objects.get(name=self.pipeline_name)
         self.assertTrue(pipeline.locked)

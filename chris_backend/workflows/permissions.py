@@ -4,8 +4,9 @@ from rest_framework import permissions
 
 
 class IsOwnerOrChrisOrReadOnly(permissions.BasePermission):
-    """Custom permission to only allow owners of an object or superuser
-    'chris' to modify/edit it. Read only is allowed to other users.
+    """Custom permission to only let an object's owner or superuser 'chris' edit it.
+
+    Other users get read-only access.
     """
 
     @override

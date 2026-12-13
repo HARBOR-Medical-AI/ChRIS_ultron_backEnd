@@ -53,8 +53,9 @@ class ComputeResourceSerializer(serializers.HyperlinkedModelSerializer):
 
     @override
     def validate(self, data):
-        """Overriden to validate that the remote compute resource configuration
-        matches the compute resource descriptor values being registered.
+        """Fill the pfcon flags from its server info, getting a token if none is given.
+
+        Refuse an in-network pfcon whose storage_env is not this server's STORAGE_ENV.
         """
         compute_url = data["compute_url"]
         token = data.get("compute_auth_token")
@@ -111,10 +112,9 @@ class ComputeResourceSerializer(serializers.HyperlinkedModelSerializer):
 
     @override
     def to_representation(self, instance):
-        """Overriden to hide certain sensitive fields from responses when the request
-        user is not authenticated. DRF automatically injects the request into the
-        serializer `context` when used in the standard views, so we rely on
-        `self.context.get('request')` here.
+        """Hide the compute urls from anonymous users and when there is no request.
+
+        DRF puts the request in the serializer's context in the standard views.
         """
         representation = super().to_representation(instance)
         request = (
@@ -155,7 +155,7 @@ class PluginMetaSerializer(serializers.HyperlinkedModelSerializer):
 
     @override
     def update(self, instance, validated_data):
-        """Overriden to add modification date."""
+        """Set the modification date to now, then update the meta."""
         instance.modification_date = timezone.now()
         instance.save()
         return super(PluginMetaSerializer, self).update(instance, validated_data)
@@ -222,9 +222,7 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
 
     @override
     def validate(self, data):
-        """Overriden to validate compute-related descriptors in the plugin app
-        representation.
-        """
+        """Validate the compute-related descriptors in the plugin app representation."""
         # validate compute-related descriptors
         if "min_number_of_workers" in data:
             data["min_number_of_workers"] = self.validate_app_workers_descriptor(
@@ -297,7 +295,7 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
         return data
 
     def validate_version(self, version):
-        """Overriden to check that a proper version type and format has been submitted."""
+        """Check that the submitted version has a proper type and format."""
         if not isinstance(version, str):
             raise serializers.ValidationError(
                 ["Invalid type for plugin app version field. Must be a string."]
@@ -310,7 +308,7 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def validate_app_workers_descriptor(descriptor_dict):
-        """Custom method to validate plugin maximum and minimum workers descriptors."""
+        """Validate the plugin's maximum and minimum workers descriptors."""
         error_msg = "This field must be a positive integer."
         int_d = PluginSerializer.validate_app_int_descriptor(descriptor_dict, error_msg)
         if int_d < 1:
@@ -319,7 +317,7 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def validate_app_cpu_descriptor(descriptor_dict):
-        """Custom method to validate plugin maximum and minimum cpu descriptors."""
+        """Validate the plugin's maximum and minimum CPU descriptors."""
         try:
             return CPUInt(descriptor_dict["value"])
         except ValueError as e:
@@ -327,7 +325,7 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def validate_app_memory_descriptor(descriptor_dict):
-        """Custom method to validate plugin maximum and minimum memory descriptors."""
+        """Validate the plugin's maximum and minimum memory descriptors."""
         try:
             return MemoryInt(descriptor_dict["value"])
         except ValueError as e:
@@ -335,13 +333,13 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def validate_app_gpu_descriptor(descriptor_dict):
-        """Custom method to validate plugin maximum and minimum gpu descriptors."""
+        """Validate the plugin's maximum and minimum GPU descriptors."""
         error_msg = "This field must be a non-negative integer."
         return PluginSerializer.validate_app_int_descriptor(descriptor_dict, error_msg)
 
     @staticmethod
     def validate_app_int_descriptor(descriptor_dict, error_msg):
-        """Custom method to validate a positive integer descriptor."""
+        """Validate a non-negative integer descriptor."""
         error = {descriptor_dict["name"]: [error_msg]}
         try:
             int_d = int(descriptor_dict["value"])
@@ -355,7 +353,7 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
     def validate_app_descriptor_limits(
         app_repr, min_descriptor_name, max_descriptor_name, error_msg=""
     ):
-        """Custom method to validate that a descriptor's minimum is smaller than its maximum."""
+        """Check that a descriptor's minimum is not above its maximum."""
         if (
             (min_descriptor_name in app_repr)
             and (max_descriptor_name in app_repr)
@@ -389,9 +387,7 @@ class PluginParameterSerializer(serializers.HyperlinkedModelSerializer):
 
     @override
     def validate(self, data):
-        """Overriden to check that optional is always false for parameters of type 'path'
-        and 'unextpath'.
-        """
+        """Check that a parameter of type 'path' or 'unextpath' is never optional."""
         optional = data.get("optional")
         param_type = data.get("type")
         if optional and param_type in ("path", "unextpath"):

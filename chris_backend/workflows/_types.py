@@ -15,8 +15,9 @@ class GivenWorkflowPluginParameterDefault(TypedDict):
 
 
 class GivenNodeInfo(TypedDict):
-    """Values which client may submit when creating a workflow instance
-    to customize how plugin instances are created from their respective piping.
+    """Values a client may submit when creating a workflow instance.
+
+    They customize how plugin instances are created from their respective piping.
     """
 
     piping_id: PipingId
@@ -37,7 +38,7 @@ class WorkflowPluginInstanceTemplate:
     compute_resource: ComputeResource
     title: str
     params: Sequence[Tuple[PluginParameter, Any]]
-    # None leaves the limit to PluginInstance.save, which takes the plugin's
+    # None leaves the limit to PluginInstance.save, which takes the plugin's minimum
     cpu_limit: Optional[int]
     memory_limit: Optional[int]
     number_of_workers: Optional[int]
@@ -46,7 +47,7 @@ class WorkflowPluginInstanceTemplate:
 
 @dataclass(frozen=True)
 class WorkflowPluginInstanceTemplateFactory:
-    """Converter for :class:`GivenNodeInfo` to :class:`WorkflowPluginInstanceTemplate`"""
+    """Converter of GivenNodeInfo to WorkflowPluginInstanceTemplate."""
 
     tree: Dict[PipingId, Dict]
 

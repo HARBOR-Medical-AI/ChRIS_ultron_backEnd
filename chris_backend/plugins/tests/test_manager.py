@@ -94,14 +94,12 @@ class PluginManagerTests(TestCase):
         logging.disable(logging.NOTSET)
 
     def test_mananger_can_get_plugin(self):
-        """Test whether the manager can return a plugin object."""
+        """Test that the manager returns a plugin by its name and version."""
         plugin = Plugin.objects.get(meta__name=self.plugin_fs_name, version="0.1")
         self.assertEqual(plugin, self.pl_manager.get_plugin(self.plugin_fs_name, "0.1"))
 
     def test_mananger_can_register_plugin(self):
-        """Test whether the manager can add a new plugin to the system given its name
-        and version.
-        """
+        """Test that the manager can add a new plugin by its name and version."""
         self.plugin_repr["name"] = "testapp"
         # mock manager's get_plugin_representation_from_store static method
         self.pl_manager.get_plugin_representation_from_store = mock.Mock(
@@ -124,14 +122,12 @@ class PluginManagerTests(TestCase):
     def test_mananger_register_plugin_raises_name_error_if_compute_resource_does_not_exist(
         self,
     ):
-        """Test whether the manager's register_plugin method raises NameError exception
-        when the compute respource argument doesn't exist in the DB.
-        """
+        """Test that register_plugin raises NameError for a missing compute resource."""
         with self.assertRaises(NameError):
             self.pl_manager.register_plugin("testapp", "0.1", "dummy")
 
     def test_mananger_can_register_plugin_by_url(self):
-        """Test whether the manager can add a new plugin to the system given its url."""
+        """Test that the manager adds a new plugin to the system given its url."""
         self.plugin_repr["name"] = "testapp"
         # mock manager's get_plugin_representation_from_store static method
         self.pl_manager.get_plugin_representation_from_store_by_url = mock.Mock(
@@ -150,9 +146,7 @@ class PluginManagerTests(TestCase):
     def test_mananger_register_plugin_by_url_raises_name_error_if_compute_resource_does_not_exist(
         self,
     ):
-        """Test whether the manager's register_plugin_by_url method raises NameError
-        exception when the compute respource argument doesn't exist in the DB.
-        """
+        """Test that register_plugin_by_url raises NameError for an unknown resource."""
         with self.assertRaises(NameError):
             self.pl_manager.register_plugin_by_url(
                 "http://chris-store.local/api/v1/plugins/1/", "dummy"
@@ -203,7 +197,7 @@ class PluginManagerTests(TestCase):
         by_url.assert_called_once_with(url, "host", None)
 
     def test_mananger_can_remove_plugin(self):
-        """Test whether the manager can remove an existing plugin from the system."""
+        """Test that the manager removes a plugin with its meta and parameters."""
         plugin = Plugin.objects.get(meta__name=self.plugin_fs_name, version="0.1")
         self.pl_manager.remove_plugin(plugin.id)
         self.assertEqual(Plugin.objects.count(), 0)
@@ -211,8 +205,10 @@ class PluginManagerTests(TestCase):
         self.assertEqual(PluginParameter.objects.count(), 0)
 
     def test_mananger_cancels_a_removed_plugin_s_instances_before_deleting_them(self):
-        """Test whether removing a plugin cancels its instances (arming the remote cleanup
-        of one with a job) before the cascade deletes them.
+        """Test that removing a plugin cancels its instances before the cascade.
+
+        The cancel arms the remote cleanup of an instance with a job. The cascade then
+        deletes the instances.
         """
         plugin = Plugin.objects.get(meta__name=self.plugin_fs_name, version="0.1")
         user = User.objects.create_user(username="foo", password="bar")

@@ -37,8 +37,9 @@ class JobsStatusFieldsTests(TestCase):
 
 
 class WorkflowJobsStatusCountTests(TestCase):
-    """Behavioral + SQL-equivalence tests for the refactored
-    ``Workflow.add_jobs_status_count`` and ``Workflow.get_jobs_status_count``.
+    """Behavioral and SQL-equivalence tests for the refactored job status counts.
+
+    They test ``Workflow.add_jobs_status_count`` and ``Workflow.get_jobs_status_count``.
     """
 
     def setUp(self):
@@ -75,8 +76,9 @@ class WorkflowJobsStatusCountTests(TestCase):
 
     @staticmethod
     def _legacy_annotate(qs):
-        """The pre-refactor literal-kwargs form of ``add_jobs_status_count``.
-        Used as the reference for SQL/result equivalence tests.
+        """Apply the pre-refactor literal-kwargs form of ``add_jobs_status_count``.
+
+        It is the reference for the SQL and result equivalence tests.
         """
         return qs.annotate(
             created_jobs=Count(
@@ -143,7 +145,7 @@ class WorkflowJobsStatusCountTests(TestCase):
 
     @staticmethod
     def _legacy_aggregate(workflow):
-        """The pre-refactor literal-kwargs form of ``get_jobs_status_count``."""
+        """Run the pre-refactor literal-kwargs form of ``get_jobs_status_count``."""
         return workflow.plugin_instances.aggregate(
             created_jobs=Count(
                 Case(When(status="created", then=1), output_field=IntegerField())
@@ -186,19 +188,20 @@ class WorkflowJobsStatusCountTests(TestCase):
         )
 
     def test_add_jobs_status_count_sql_matches_legacy(self):
-        """Refactored add_jobs_status_count must produce byte-for-byte the same SQL
-        as the pre-refactor ten-literal-kwarg form, guaranteeing the same query
-        plan (one LEFT JOIN + GROUP BY + 10 conditional counts).
-        """
+        """Test that add_jobs_status_count makes byte-for-byte the legacy form's SQL."""
         legacy_qs = self._legacy_annotate(Workflow.objects.all())
         refactored_qs = Workflow.add_jobs_status_count(Workflow.objects.all())
+        # the same SQL as the ten-literal-kwarg form guarantees the same query plan:
+        # one LEFT JOIN, a GROUP BY and 10 conditional counts
         self.assertEqual(str(legacy_qs.query), str(refactored_qs.query))
 
     def test_add_jobs_status_count_results_match_legacy(self):
-        """Even if Django's SQL compiler ever drifts, the actual annotated counts
-        must still match the legacy form on a representative dataset.
+        """Test that the actual annotated counts match the legacy form's.
+
+        They must match on a representative dataset, even if Django's SQL compiler
+        ever drifts.
         """
-        # 2 created, 1 waiting, 3 finishedSuccessfully, 1 cancelled, 0 elsewhere
+        # 2 created, 1 waiting, 3 finishedSuccessfully and 1 cancelled; 0 elsewhere
         for _ in range(2):
             self._make_instance("created")
         self._make_instance("waiting")
@@ -218,7 +221,7 @@ class WorkflowJobsStatusCountTests(TestCase):
             )
 
     def test_add_jobs_status_count_zero_when_no_instances(self):
-        """A workflow with no plugin instances has 0 in every annotated count."""
+        """Test that a workflow with no plugin instances counts 0 in every field."""
         annotated = Workflow.add_jobs_status_count(Workflow.objects.all()).get(
             pk=self.workflow.pk
         )
@@ -226,8 +229,10 @@ class WorkflowJobsStatusCountTests(TestCase):
             self.assertEqual(getattr(annotated, field), 0, f"expected 0 for '{field}'")
 
     def test_get_jobs_status_count_matches_legacy(self):
-        """Refactored get_jobs_status_count must return identical dicts to the
-        legacy literal-kwargs aggregate.
+        """Test that get_jobs_status_count returns the legacy aggregate's dicts.
+
+        The refactored method's dicts must be identical to those of the legacy
+        literal-kwargs aggregate.
         """
         for _ in range(2):
             self._make_instance("started")

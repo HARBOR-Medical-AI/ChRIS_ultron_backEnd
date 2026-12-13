@@ -35,9 +35,10 @@ class WorkflowList(generics.ListCreateAPIView):
 
     @override
     def perform_create(self, serializer):
-        """Overriden to associate a pipeline and owner with the newly created workflow
-        before first saving to the DB. All the workflow's parameters in the request are
-        parsed and properly saved to the DB with the corresponding plugin instances.
+        """Save the workflow, create its plugin instances and submit them.
+
+        Each piping of the pipeline gives one instance, with the overrides of its
+        nodes_info entry.
         """
         previous_plugin_inst = serializer.validated_data["previous_plugin_inst_id"]
         nodes_info: List[GivenNodeInfo] = serializer.validated_data["nodes_info"]
@@ -61,7 +62,7 @@ class WorkflowList(generics.ListCreateAPIView):
     def _resolve_workflow_title(
         serializer: WorkflowSerializer, pipeline: Pipeline
     ) -> str:
-        """Return the workflow title, falling back to ``pipeline.name`` when omitted."""
+        """Return the workflow title, or the pipeline's name when none is given."""
         title: str | None = serializer.validated_data.get("title")
         return pipeline.name if title is None else title
 
@@ -69,10 +70,11 @@ class WorkflowList(generics.ListCreateAPIView):
     def _build_inst_templates(
         pipeline: Pipeline, nodes_info: List[GivenNodeInfo]
     ) -> Tuple[Dict, PipingId, Dict[PipingId, WorkflowPluginInstanceTemplate]]:
-        """Build the per-piping :class:`WorkflowPluginInstanceTemplate` map from
-        ``nodes_info``. Returns ``(tree, root_id, inst_data)`` where ``tree`` and
-        ``root_id`` come from :meth:`Pipeline.get_pipings_tree` and ``inst_data``
-        is keyed by piping id.
+        """Build the map of per-piping instance templates from ``nodes_info``.
+
+        The templates are :class:`WorkflowPluginInstanceTemplate` objects. Returns
+        ``(tree, root_id, inst_data)``. ``tree`` and ``root_id`` come from
+        :meth:`Pipeline.get_pipings_tree`, and ``inst_data`` is keyed by piping id.
         """
         pipings_tree = pipeline.get_pipings_tree()
         tree = pipings_tree["tree"]
@@ -92,8 +94,9 @@ class WorkflowList(generics.ListCreateAPIView):
         previous: PluginInstance,
         workflow: Workflow,
     ) -> Dict[PipingId, PluginInstance]:
-        """Create plugin instances for every node in ``tree`` via breadth-first
-        traversal so each child's ``previous`` is its parent's freshly-created
+        """Create plugin instances for every node in ``tree``, breadth-first.
+
+        The traversal makes each child's ``previous`` its parent's freshly-created
         plugin instance. Returns a piping-id -> plugin-instance map.
         """
         root_inst = self.create_plugin_inst(inst_data[root_id], previous, workflow)
@@ -120,12 +123,15 @@ class WorkflowList(generics.ListCreateAPIView):
     def _dispatch_runs(
         self, plugin_instances_dict: Dict[PipingId, PluginInstance]
     ) -> None:
-        """Rewrite the ``plugininstances`` param of every ``ts`` plugin instance from
-        piping-id refs to plugin-instance-id refs, then submit each instance, parents
-        first, via :func:`run_if_ready`. When a run task cannot be published
-        (``PublishError``: its instance is cancelled with CODE01), the instances still in
-        'created' are cancelled too before the error goes on, as no periodic task looks
-        at that status.
+        """Rewrite each ``ts`` instance's parent refs, then submit every instance.
+
+        The ``plugininstances`` param of a ``ts`` plugin instance goes from piping-id
+        refs to plugin-instance-id refs. Each instance is then submitted, parents first,
+        via :func:`run_if_ready`.
+
+        A run task may not be published (``PublishError``), and its instance is then
+        cancelled with CODE01. The instances still in 'created' are cancelled too,
+        since no periodic task looks at that status. Then the error goes on.
         """
         instances = list(plugin_instances_dict.values())
 
@@ -143,9 +149,11 @@ class WorkflowList(generics.ListCreateAPIView):
     def _rewrite_ts_parent_ids(
         plg_inst: PluginInstance, plugin_instances_dict: Dict[PipingId, PluginInstance]
     ) -> None:
-        """Translate the comma-separated ``plugininstances`` string param of a ``ts``
-        plugin instance from piping ids (as stored on the pipeline) to the actual
-        plugin-instance ids created for this workflow.
+        """Turn the parent piping ids of a ``ts`` plugin instance into instance ids.
+
+        The comma-separated ``plugininstances`` string param holds piping ids, as
+        stored on the pipeline. They become the actual plugin-instance ids created for
+        this workflow.
         """
         param = plg_inst.string_param.filter(
             plugin_param__name="plugininstances"
@@ -164,9 +172,10 @@ class WorkflowList(generics.ListCreateAPIView):
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return the list of workflows for the queried pipeline.
-        A document-level link relation and a collection+json template are also added to
-        the response.
+        """Return the list of workflows for the queried pipeline.
+
+        A document-level link relation and a Collection+JSON template are also added
+        to the response.
         """
         queryset = self.get_workflows_queryset()
         response = services.get_list_response(self, queryset)
@@ -185,7 +194,7 @@ class WorkflowList(generics.ListCreateAPIView):
         return services.append_collection_template(response, template_data)
 
     def get_workflows_queryset(self):
-        """Custom method to get the actual workflows' queryset."""
+        """Return the actual workflows' queryset."""
         pipeline = self.get_object()
         return Workflow.add_jobs_status_count(pipeline.workflows.all())
 
@@ -195,7 +204,7 @@ class WorkflowList(generics.ListCreateAPIView):
         previous: PluginInstance,
         workflow: Workflow,
     ) -> PluginInstance:
-        """Custom method to create a plugin instance and set its parameters."""
+        """Create a plugin instance and set its parameters."""
         plg_inst = PluginInstance.objects.create(
             plugin=data.piping.plugin,
             owner=request_user(self.request),
@@ -226,7 +235,7 @@ class AllWorkflowList(generics.ListAPIView):
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to add a query list and document-level link relation to the response."""
+        """Add a query list and a document-level link relation to the response."""
         response = super(AllWorkflowList, self).list(request, *args, **kwargs)
 
         # append query list
@@ -261,16 +270,14 @@ class WorkflowDetail(generics.RetrieveUpdateDestroyAPIView):
 
     @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template to the response."""
+        """Append a Collection+JSON template to the response."""
         response = super(WorkflowDetail, self).retrieve(request, *args, **kwargs)
         template_data = {"title": ""}
         return services.append_collection_template(response, template_data)
 
     @override
     def destroy(self, request, *args, **kwargs):
-        """Overriden to cancel all the associated plugin instances before attempting to
-        delete the workflow.
-        """
+        """Cancel all the workflow's plugin instances before deleting it."""
         workflow = self.get_object()
         cancel_plugin_instances(workflow.plugin_instances.all())
         return super(WorkflowDetail, self).destroy(request, *args, **kwargs)
@@ -286,17 +293,15 @@ class WorkflowPluginInstanceList(generics.ListAPIView):
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list with the plugin instances that are part of the
-        queried workflow and that the user can see.
-        """
+        """Return a list of the queried workflow's plugin instances the user can see."""
         queryset = self.get_plugin_instances_queryset()
         return services.get_list_response(self, queryset)
 
     def get_plugin_instances_queryset(self):
-        """Custom method to get a queryset with the plugin instances that are part of the
-        queried workflow and that the user can see. Any authenticated user can read a
-        workflow, but its plugin instances belong to a feed that may not be shared with
-        the user.
+        """Return the queried workflow's plugin instances that the user can see.
+
+        Any authenticated user can read a workflow. But its plugin instances belong to
+        a feed that may not be shared with the user.
         """
         workflow = self.get_object()
         plg_inst_qs = PluginInstance.filter_visible_to_user(

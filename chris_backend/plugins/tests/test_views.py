@@ -292,7 +292,6 @@ class PluginParameterListViewTests(ViewTests):
         )
         (plugin, tf) = Plugin.objects.get_or_create(meta=pl_meta, version="0.1")
 
-        # self.corresponding_plugin_url = reverse("plugin-detail", kwargs={"pk": plugin.id})
         self.list_url = reverse("pluginparameter-list", kwargs={"pk": plugin.id})
 
         # create two plugin parameters

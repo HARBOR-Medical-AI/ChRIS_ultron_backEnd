@@ -4,9 +4,9 @@ from rest_framework import permissions
 
 
 class IsChrisOrOwnerOrNotLockedReadOnly(permissions.BasePermission):
-    """Custom permission to only allow owners of a pipeline or superuser
-    'chris' to modify/edit it. Read only is allowed to other users only
-    when object is not locked.
+    """Custom permission to only let a pipeline's owner or superuser 'chris' edit it.
+
+    Other users get read-only access, and only while the pipeline is not locked.
     """
 
     @override
@@ -22,9 +22,11 @@ class IsChrisOrOwnerOrNotLockedReadOnly(permissions.BasePermission):
 
 
 class IsChrisOrOwnerAndLockedOrNotLockedReadOnly(permissions.BasePermission):
-    """Custom permission to only allow read/write access to the Superuser Chris or the
-    object's owner when corresponding pipeline is locked. Read only access is granted to
-    any user when corresponding pipeline is not locked.
+    """Custom permission for an object of a pipeline that may be locked.
+
+    Superuser chris can always read and write the object. While the pipeline is
+    locked, its owner can too and other users get no access. While it is unlocked,
+    everyone but chris can only read the object.
     """
 
     @override

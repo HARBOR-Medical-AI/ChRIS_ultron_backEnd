@@ -24,9 +24,7 @@ class ComputeResourceList(generics.ListAPIView):
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to append document-level link relations and a query list to the
-        response.
-        """
+        """Append document-level link relations and a query list to the response."""
         response = super(ComputeResourceList, self).list(request, *args, **kwargs)
 
         # append query list
@@ -64,9 +62,7 @@ class PluginMetaList(generics.ListAPIView):
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to append document-level link relations and a query list to the
-        response.
-        """
+        """Append document-level link relations and a query list to the response."""
         response = super(PluginMetaList, self).list(request, *args, **kwargs)
 
         # append document-level link relations
@@ -107,7 +103,8 @@ class PluginMetaPluginList(generics.ListAPIView):
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the plugins for the queried meta.
+        """Return a list of the plugins for the queried meta.
+
         Document-level link relations are also added to the response.
         """
         queryset = self.get_plugins_queryset()
@@ -122,7 +119,7 @@ class PluginMetaPluginList(generics.ListAPIView):
         return services.append_collection_links(response, links)
 
     def get_plugins_queryset(self):
-        """Custom method to get the actual plugins queryset."""
+        """Return the actual plugins queryset."""
         meta = self.get_object()
         return self.filter_queryset(meta.plugins.all())
 
@@ -136,9 +133,7 @@ class PluginList(generics.ListAPIView):
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to append document-level link relations and a query list to the
-        response.
-        """
+        """Append document-level link relations and a query list to the response."""
         response = super(PluginList, self).list(request, *args, **kwargs)
 
         # append query list
@@ -171,7 +166,8 @@ class PluginComputeResourceList(generics.ListAPIView):
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the compute resources for the queried plugin.
+        """Return a list of the compute resources for the queried plugin.
+
         Document-level link relations are also added to the response.
         """
         queryset = self.get_computeresources_queryset()
@@ -186,7 +182,7 @@ class PluginComputeResourceList(generics.ListAPIView):
         return services.append_collection_links(response, links)
 
     def get_computeresources_queryset(self):
-        """Custom method to get the actual compute resources queryset for the plugin."""
+        """Return the actual compute resources queryset for the plugin."""
         plugin = self.get_object()
         return plugin.compute_resources.all()
 
@@ -208,7 +204,8 @@ class PluginParameterList(generics.ListAPIView):
 
     @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return the list of parameters for the queried plugin.
+        """Return the list of parameters for the queried plugin.
+
         A document-level link relation is also added to the response.
         """
         queryset = self.get_plugin_parameters_queryset()
@@ -223,7 +220,7 @@ class PluginParameterList(generics.ListAPIView):
         return services.append_collection_links(response, links)
 
     def get_plugin_parameters_queryset(self):
-        """Custom method to get the actual plugin parameters' queryset."""
+        """Return the actual plugin parameters' queryset."""
         plugin = self.get_object()
         return self.filter_queryset(plugin.parameters.all())
 

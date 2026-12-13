@@ -6,10 +6,12 @@ from django.core.exceptions import ValidationError
 
 class MemoryInt(int):
     def __new__(cls, memory_str, *args, **kwargs):
-        """Convert memory_str in format of "xMi" or "xGi" to integer in MiB.
-        Example: memory_str_to_int("128Mi") -> 128
-                 memory_str_to_int("1Gi")   -> 1024
-        Throws ValueError if input string is not formatted correctly.
+        """Convert memory_str in format "xMi" or "xGi" to an integer in MiB.
+
+        Throws ValueError if the input string is not formatted correctly. Examples::
+
+            MemoryInt("128Mi") -> 128
+            MemoryInt("1Gi")   -> 1024
         """
         if isinstance(memory_str, int):
             return super(MemoryInt, cls).__new__(cls, memory_str)
@@ -32,9 +34,11 @@ class MemoryInt(int):
 
 class CPUInt(int):
     def __new__(cls, cpu_str, *args, **kwargs):
-        """Convert cpu_str in format of "xm" to integer in millicores.
-        Example: cpu_str_to_int("2000m") -> 2000
-        Throws ValueError if input string is not formatted correctly.
+        """Convert cpu_str in format "xm" to an integer in millicores.
+
+        Throws ValueError if the input string is not formatted correctly. Example::
+
+            CPUInt("2000m") -> 2000
         """
         if isinstance(cpu_str, int):
             return super(CPUInt, cls).__new__(cls, cpu_str)
