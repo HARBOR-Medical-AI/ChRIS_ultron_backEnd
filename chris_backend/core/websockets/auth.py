@@ -2,11 +2,11 @@
 
 Notes
 -----
-``channels.auth.AuthMiddlewareStack`` depends on HTTP headers, however HTTP headers
-cannot be set for websockets in the web browser. https://stackoverflow.com/a/4361358
+``channels.auth.AuthMiddlewareStack`` depends on HTTP headers. A web browser cannot set
+them for a WebSocket: https://stackoverflow.com/a/4361358
 
-A common pattern is to put a token in the query string. We will re-use the file "downloadtokens"
-for this purpose.
+A common pattern is to put a token in the query string. CUBE uses its file download
+tokens (``downloadtokens``) for this.
 """
 
 import urllib.parse
@@ -20,7 +20,9 @@ from core.views import authenticate_token
 
 
 class TokenQsAuthMiddleware:
-    """Authenticate the request using :class:`TokenAuthSupportQueryString`.
+    """Authenticate a WebSocket by the download token in its ``?token=`` parameter.
+
+    Without a valid token the scope's user is None. Each token works once.
 
     Based on
     https://channels.readthedocs.io/en/3.x/topics/authentication.html#custom-authentication

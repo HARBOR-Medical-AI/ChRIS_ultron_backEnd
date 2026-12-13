@@ -3,16 +3,19 @@ from django.test.utils import CaptureQueriesContext
 
 
 class QueryCountAssertionsMixin:
-    """Assertions on the number of database queries a list view runs. They catch a view
-    that fetches the related objects of every listed item with a query of their own
-    (N+1). Mix into a TestCase whose client can GET the list.
+    """Assertions on the number of database queries a list view runs.
+
+    They catch a view that fetches the related objects of every listed item with a
+    query of their own (N+1). Mix into a TestCase whose client can GET the list.
     """
 
     def assertQueriesPerListItem(self, url, add_items, queries_per_item=0):
-        """Assert that a GET of a list url runs queries_per_item more queries for every
-        item that add_items() adds to the list (none by default). All the items must fit
-        in one page. A first request fills any one-time cache. Return the response from
-        after the items were added.
+        """Assert the queries a GET of a list url runs for every item added.
+
+        A GET of the list url must run queries_per_item more queries for every item that
+        add_items() adds to the list (none by default). All the items must fit in one
+        page. A first request fills any one-time cache. Return the response from after
+        the items were added.
         """
         self.client.get(url)
 

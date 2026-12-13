@@ -1,5 +1,7 @@
-"""Tests for the helpers the apps' Celery tasks share (core/tasks.py), against the stack's
-cache server under the test run's own key prefix (core/testrunner.py).
+"""Tests for the helpers the apps' Celery tasks share (core/tasks.py).
+
+They run against the stack's cache server, under the test run's own key prefix
+(core/testrunner.py).
 """
 
 import logging
@@ -42,7 +44,7 @@ class DedupedTaskTests(CacheStateMixin, SimpleTestCase):
         self.addCleanup(clear_mark, self.task.pending_key(self.args))
 
     def returned(self, call, status="SUCCESS"):
-        """A worker's run of the message published by ``call`` returns."""
+        """Make a worker's run of a published message return."""
         # the worker has the arguments from a JSON message: a list
         self.task.after_return(
             status, None, call.kwargs["task_id"], list(call.args[0]), {}, None

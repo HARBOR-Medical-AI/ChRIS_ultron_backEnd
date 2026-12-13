@@ -7,7 +7,7 @@ from rest_framework.request import Request
 
 
 def request_user(request: Request) -> User:
-    """Return the user of a request that the view's permissions authenticated."""
+    """Return the request's user, or raise NotAuthenticated for an anonymous one."""
     user = request.user
     if not isinstance(user, User):
         raise NotAuthenticated()
@@ -15,9 +15,7 @@ def request_user(request: Request) -> User:
 
 
 class IsOwnerOrChris(permissions.BasePermission):
-    """Custom permission to only allow owners of an object or superuser
-    'chris' to modify/edit it.
-    """
+    """Let only the object's owner and the superuser 'chris' read or change it."""
 
     @override
     def has_object_permission(self, request, view, obj):

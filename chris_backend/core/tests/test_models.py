@@ -52,9 +52,9 @@ class ChrisFolderModelTests(ModelTests):
         super(ChrisFolderModelTests, self).setUp()
 
     def test_get_first_existing_folder_ancestor(self):
-        """Test whether custom get_first_existing_folder_ancestor method returns the
-        closest ancestor folder (by path prefix including the passed path itself) that
-        exists in the DB.
+        """Test that get_first_existing_folder_ancestor finds the closest DB folder.
+
+        Ancestors go by path prefix, and the path itself is one of them.
         """
         folder = ChrisFolder.get_first_existing_folder_ancestor("")
         self.assertEqual(folder.path, "")
@@ -84,8 +84,9 @@ class ChrisFileModelTests(ModelTests):
         self.file.save()
 
     def test_move(self):
-        """Test whether custom 'move' method successfully updates a ChrisFile with
-        the correct path and parent folder.
+        """Test that 'move' gives a ChrisFile its new path and parent folder.
+
+        It also checks the storage calls: a link check, then a copy between two deletes.
         """
         new_path = f"home/{self.username}/tests/file1.txt"
 
@@ -156,8 +157,9 @@ class PlainPathTests(ModelTests):
 
 
 class FileSavesAndMovesTests(TestCase):
-    """What a failed save of a file deletes from storage, and how files and link files move:
-    neither loses its object, nor another's.
+    """Tests of what a failed save of a file deletes from storage, and of moves.
+
+    They cover how files and link files move: neither loses its object, nor another's.
     """
 
     def setUp(self):
@@ -216,8 +218,10 @@ class FileSavesAndMovesTests(TestCase):
         self.assertEqual(self.storage.download_obj(self.other.fname.name), b"b")
 
     def upload_refused(self, error):
-        """An upload whose row the database refuses with ``error``, the IntegrityError
-        raised, and the name its object was stored under.
+        """Save an upload whose row the database refuses with ``error``.
+
+        Assert that the save raises IntegrityError, and return the name its object was
+        stored under.
         """
         new = ChrisFile(
             owner=self.user,
@@ -241,9 +245,8 @@ class FileSavesAndMovesTests(TestCase):
         self.assertTrue(self.storage.obj_exists(self.upload_refused(taken)))
 
     def test_an_upload_refused_by_another_constraint_is_deleted_from_storage(self):
-        refused = IntegrityError(
-            "violates foreign key constraint"
-        )  # its folder deleted
+        # its folder deleted
+        refused = IntegrityError("violates foreign key constraint")
 
         self.assertFalse(self.storage.obj_exists(self.upload_refused(refused)))
 
@@ -298,8 +301,8 @@ class FileSavesAndMovesTests(TestCase):
             self.other.fname.name,
             link.fname.name,
             self.folder.path,
-            f"{self.other.fname.name}/x.txt",
-        ):  # a folder where a file is
+            f"{self.other.fname.name}/x.txt",  # a folder where a file is
+        ):
             with (
                 self.subTest(taken=taken),
                 self.assertRaisesRegex(ValueError, "in use"),
@@ -331,10 +334,12 @@ class FileSavesAndMovesTests(TestCase):
 
     @staticmethod
     def commit_failing():
-        """Have the moves' own transactions (``durable``) fail where their commit would, once
-        their block ran. ``core.models.transaction`` is Django's module, so the patch
-        reaches every block: any other (``get_or_create``'s, when a move creates the
-        folder it moves into) must end as usual, or the move fails before its commit.
+        """Have the moves' own transactions (``durable``) fail where their commit would.
+
+        They fail once their block ran. ``core.models.transaction`` is Django's module,
+        so the patch reaches every block. Any other block must end as usual, or the
+        move fails before its commit. One is that of ``get_or_create`` when a move
+        creates the folder it moves into.
         """
         atomic = transaction.atomic
 
@@ -547,9 +552,11 @@ class FileSavesAndMovesTests(TestCase):
 
 
 class SymbolicLinkPathTests(TestCase):
-    """On filesystem storage a path with a symbolic link at it or above it is in use: a
-    plugin's output holds the links it wrote while the plugin runs, and what is stored
-    there would land where the link points (another user's folder here).
+    """Tests that a path with a symbolic link at it or above it is in use.
+
+    That holds on filesystem storage. A plugin's output holds the links it wrote while
+    the plugin runs. What is stored there would land where the link points: another
+    user's folder here.
     """
 
     def setUp(self):
@@ -631,13 +638,15 @@ class UserCanAccessObjTests(ModelTests):
 
 
 class ValidatePathAccessTests(ModelTests):
-    """Tests for the centralized ``validate_path_access`` path-access
-    authorization function.
+    """Tests for the centralized ``validate_path_access``.
+
+    It is the path-access authorization function.
     """
 
     def test_rejects_structural_paths_with_exact_messages(self):
-        """Test whether validate_path_access rejects structurally invalid paths and
-        that the exact, distinct error messages are preserved.
+        """Test that validate_path_access rejects structurally invalid paths.
+
+        Each path gets its own exact error message.
         """
         user = User.objects.get(username=self.username)
 
@@ -681,8 +690,9 @@ class ValidatePathAccessTests(ModelTests):
                 validate_path_access(user, path)
 
     def test_rejects_nonexistent_path_with_exact_message(self):
-        """Test whether validate_path_access rejects a structurally valid path that
-        does not resolve to any folder/file/link file.
+        """Test whether validate_path_access rejects a path that resolves to nothing.
+
+        The path is structurally valid but resolves to no folder, file or link file.
         """
         user = User.objects.get(username=self.username)
         with self.assertRaises(PathAccessError) as cm:
@@ -693,8 +703,9 @@ class ValidatePathAccessTests(ModelTests):
         )
 
     def test_folder_owner_public_and_permission_rule(self):
-        """Test the owner/public/permission access rule and that a normalized path
-        is returned on success.
+        """Test the owner/public/permission access rule.
+
+        A normalized path is returned on success.
         """
         user = User.objects.get(username=self.username)
         own_folder, _ = ChrisFolder.objects.get_or_create(
@@ -748,8 +759,10 @@ class ValidatePathAccessTests(ModelTests):
 
 @tag("integration")
 class ValidatePathAccessStorageTests(ModelTests):
-    """Storage-backed tests for ``validate_path_access`` covering the ChrisFile and
-    ChrisLinkFile resolution branches and the PUBLIC/SHARED link-target rule.
+    """Storage-backed tests for ``validate_path_access``.
+
+    They cover the ChrisFile and ChrisLinkFile resolution branches and the PUBLIC/SHARED
+    link-target rule.
     """
 
     def setUp(self):
@@ -793,9 +806,10 @@ class ValidatePathAccessStorageTests(ModelTests):
 
 
 class DatabaseSettingsTests(TestCase):
-    """The table storage parameters migration core.0004 sets, and (tagged 'compose') how the
-    compose stacks run the database server: exclude those with --exclude-tag compose when
-    testing against any other PostgreSQL.
+    """Tests of the table storage parameters that migration core.0004 sets.
+
+    The tests tagged 'compose' check how the compose stacks run the database server.
+    Exclude those with --exclude-tag compose when testing against any other PostgreSQL.
     """
 
     TABLES = (ChrisFile._meta.db_table, ChrisFolder._meta.db_table)
@@ -826,18 +840,17 @@ class DatabaseSettingsTests(TestCase):
         MigrationExecutor(connection).migrate([("core", name)])
 
     def test_file_and_folder_tables_vacuum_and_analyze_sooner(self):
-        """Test whether the file and folder tables carry the autovacuum storage parameters
-        that migration core.0004 sets.
-        """
+        """Test the file and folder tables' autovacuum parameters, set by core.0004."""
         self.assertEqual(
             self._autovacuum_options(),
             {table: self.AUTOVACUUM_OPTIONS for table in self.TABLES},
         )
 
     def test_autovacuum_migration_reverses_and_reapplies(self):
-        """Test whether migration core.0004 can be reversed, which resets the storage
-        parameters, and applied again. PostgreSQL's DDL is transactional, so the test's
-        transaction rolls both back.
+        """Test whether migration core.0004 can be reversed, then applied again.
+
+        Reversing it resets the storage parameters. PostgreSQL's DDL is transactional,
+        so the test's transaction rolls both back.
         """
         try:
             self._migrate_core("0003_chrisfolder_deletion_error_and_more")
@@ -854,20 +867,17 @@ class DatabaseSettingsTests(TestCase):
 
     @tag("compose")
     def test_server_time_zone_is_the_one_django_connects_with(self):
-        """Test whether the database server's default time zone (postgres/cube.conf) is the
-        one Django's connections use, so Django need not set it on every new connection.
-        """
+        """Test that Django's connections use the server's default time zone."""
         with connection.cursor() as cursor:
             cursor.execute("SELECT reset_val FROM pg_settings WHERE name = 'TimeZone'")
             server_default = cursor.fetchone()[0]
 
+        # set in postgres/cube.conf, so Django need not set it on every new connection
         self.assertEqual(server_default, connection.timezone_name)
 
     @tag("compose")
     def test_server_reads_postgres_cube_conf(self):
-        """Test whether the database server runs on postgres/cube.conf, as the compose
-        stacks start it.
-        """
+        """Test that the compose stacks run the server on postgres/cube.conf."""
         with connection.cursor() as cursor:
             cursor.execute("SHOW config_file")
             self.assertEqual(cursor.fetchone()[0], "/etc/postgresql/cube.conf")

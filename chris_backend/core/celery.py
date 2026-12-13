@@ -11,34 +11,30 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.local")
 
 app = Celery("core")
 
-# using a string here means the worker doesn't have to serialize
-# the configuration object to child processes
-# - namespace='CELERY' means all celery-related configuration keys
-#   should have a `CELERY_` prefix
+# A string here means the worker doesn't have to serialize the configuration object
+# to child processes. With namespace 'CELERY' all celery-related configuration keys
+# should have a `CELERY_` prefix.
 app.config_from_object("django.conf:settings", namespace="CELERY")
 
 # load task modules from all registered Django app configs.
 app.autodiscover_tasks()
 
 
-# Note: django settings cannot be used here for not-understood module dependency resasons.
+# Django's settings cannot be used here, for module dependency reasons not understood.
 POLL_INTERVAL = float(os.getenv("CUBE_CELERY_POLL_INTERVAL", "5.0"))
 """
 How often to poll for plugin instance status changes.
 """
 
-# One queue per class of task so that a backlog of one class never queues the others'
-# tasks behind it; a worker that consumes several queues still shares its slots among
-# them. Which worker consumes which queues is the deployment's choice (see
-# docker-compose.yml). The default 'celery' queue is exclusively used for the automated
-# tests (core/testrunner.py).
+# One queue per class of task: a backlog of one never queues the others behind it.
+# A worker that consumes several still shares its slots among them. The deployment
+# picks which worker consumes which queues (docker-compose.yml).
 SUBMIT = "submit"  # job submissions to pfcon
 STATUS = "status"  # job status checks and cancels: short, in a queue of their own
 REGISTER = "register"  # output registration: every one starts here, the short end here
 REGISTER_LARGE = "register_large"  # the registrations of more files: minutes
-DELETE = (
-    "delete"  # feed, folder, plugin instance and PACS series deletion: minutes to hours
-)
+# feed, folder, plugin instance and PACS series deletion: minutes to hours
+DELETE = "delete"
 CLEANUP = "cleanup"  # the remote cleanup of ended plugin instances
 PACS = "pacs"  # PACS series registration, DICOMweb indexing and PACS queries
 PERIODIC = "periodic"  # the beat tasks
@@ -75,16 +71,7 @@ TASK_QUEUES = {
     "core.celery.debug_task": SUBMIT,
 }
 
-#: the soft and hard time limits of each queue's tasks, in seconds, sized for in-network
-#: compute resources (a status call retried around a token refresh takes up to 230 s, four
-#: copy submissions 29 min, the cleanup's four container deletions 36 min, the longest
-#: registration measured 22 min). A registration of few files on 'register' takes a
-#: second: one that reaches its soft limit there goes on to 'register_large', so that a
-#: slow remote or storage never holds a slot of the short ones for long.
-#: CUBE_CELERY_TIME_LIMITS_<QUEUE>="<soft>,<hard>" replaces one; set it alike on every
-#: CUBE process: a task's limits travel in its message from the process that publishes it,
-#: and a worker applies its own to a message that has none (oxidicom's). The deletions get
-#: none until they can resume (HARBOR-planning #157).
+#: the soft and hard time limits of each queue's tasks, in seconds (see time_limits)
 TIME_LIMITS = {
     SUBMIT: (1800, 2100),
     STATUS: (300, 360),
@@ -96,19 +83,36 @@ TIME_LIMITS = {
     PERIODIC: (300, 360),
 }
 
-#: the queues whose tasks are acknowledged only once they end, and are run again when
-#: their worker dies: their tasks must be safe to run again
+#: The queues whose tasks are acknowledged only once they end, and run again when
+#: their worker dies. Their tasks must be safe to run again.
 LATE_ACK_QUEUES = (REGISTER, REGISTER_LARGE)
 
-#: seconds after which the broker gives an unacknowledged message to another worker,
-#: whether or not the one that has it is alive: above the hard time limit of every
-#: late-acknowledged task, and the same for every process
+#: Seconds after which the broker gives an unacknowledged message to another worker,
+#: whether or not the one that has it is alive. It must be above the hard time limit
+#: of every late-acknowledged task. Set it alike on every process.
 VISIBILITY_TIMEOUT = float(os.getenv("CUBE_CELERY_VISIBILITY_TIMEOUT", "3600"))
 
 
 def time_limits(queue, env=None):
-    """The (soft, hard) time limits of ``queue``'s tasks, or None for none, from the
-    environment ``env`` (os.environ when None) or else the table.
+    """Return the (soft, hard) time limits of a queue's tasks, or None for none.
+
+    They come from the environment ``env`` (os.environ when None), or else the table.
+    CUBE_CELERY_TIME_LIMITS_<QUEUE>="<soft>,<hard>" replaces the table's limits of one
+    queue. Set it alike on every CUBE process. A task's limits travel in its message
+    from the process that publishes it. A worker applies its own to a message that has
+    none (oxidicom's).
+
+    The table's limits, in seconds, are sized for in-network compute resources:
+
+    - a status call retried around a token refresh takes up to 230 s;
+    - four copy submissions take 29 min;
+    - the cleanup's four container deletions take 36 min;
+    - the longest registration measured took 22 min.
+
+    A registration of few files on 'register' takes a second. One that reaches its
+    soft limit there goes on to 'register_large'. So a slow remote or storage never
+    holds a slot of the short ones for long. The deletions get no limits until they can
+    resume (HARBOR-planning #157).
     """
     env = os.environ if env is None else env
     value = env.get(f"CUBE_CELERY_TIME_LIMITS_{queue.upper()}")
@@ -130,13 +134,14 @@ def time_limits(queue, env=None):
 
 
 def register_fast_max_files(env=None):
-    """The most files a registration on the register queue registers itself, from
-    CUBE_CELERY_REGISTER_FAST_MAX_FILES in the environment ``env`` (os.environ when None)
-    or else 100: one of more files goes on to the register_large queue, so that
-    registrations of many files never hold every slot of the worker of those of few. It
-    counts with listings of one object more at most, and Swift refuses a listing limit
-    above its own (10,000 by default), so the value is 9,999 at most; 0 sends on every
-    registration with files.
+    """Return the most files a registration on the register queue registers itself.
+
+    The value comes from CUBE_CELERY_REGISTER_FAST_MAX_FILES in the environment ``env``
+    (os.environ when None), or else it is 100. A registration of more files goes on to
+    the register_large queue. So registrations of many files never hold every slot of
+    the worker of those of few. The count uses listings limited to one object more
+    than the value. Swift refuses a listing limit above its own (10,000 by default), so
+    the value is 9,999 at most. 0 sends on every registration with files.
     """
     env = os.environ if env is None else env
     value = env.get("CUBE_CELERY_REGISTER_FAST_MAX_FILES") or "100"
@@ -154,7 +159,7 @@ def register_fast_max_files(env=None):
 
 
 def task_options(queue, env=None):
-    """The task options of ``queue``'s tasks: their time limits and acknowledgement."""
+    """Return the options of a queue's tasks: their time limits and acknowledgement."""
     options = {}
     limits = time_limits(queue, env)
 
@@ -176,16 +181,17 @@ def task_options(queue, env=None):
 #: see register_fast_max_files
 REGISTER_FAST_MAX_FILES = register_fast_max_files()
 
-# what the tests import: the routes the runner switches off and back on
+# What the tests import: the routes the runner switches off and back on. The tests
+# alone use the default 'celery' queue (core/testrunner.py).
 task_routes = {task: {"queue": queue} for task, queue in TASK_QUEUES.items()}
 
 app.conf.update(
     task_routes=task_routes,
     task_annotations={task: task_options(queue) for task, queue in TASK_QUEUES.items()},
     broker_transport_options={"visibility_timeout": VISIBILITY_TIMEOUT},
-    # how long a worker that `docker stop` stops (SIGTERM, a cold shutdown with
-    # REMAP_SIGTERM=SIGQUIT) lets its running tasks go on first; the cold shutdown then
-    # requeues its running late-acknowledged tasks at once
+    # How long a worker lets its running tasks go on first when `docker stop` stops
+    # it with SIGTERM, a cold shutdown with REMAP_SIGTERM=SIGQUIT. The cold shutdown
+    # then requeues its running late-acknowledged tasks at once.
     worker_soft_shutdown_timeout=float(
         os.getenv("CUBE_CELERY_SOFT_SHUTDOWN_TIMEOUT", "0")
     ),

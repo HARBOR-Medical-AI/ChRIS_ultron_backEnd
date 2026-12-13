@@ -1,5 +1,7 @@
-"""Tests for the signal receivers of CUBE: that they outlive Django's DEBUG checks, and what
-the receivers of the deletions of files, link files and folders delete from storage.
+"""Tests for the signal receivers of CUBE.
+
+They check that the receivers outlive Django's DEBUG checks. They also check what the
+receivers of the deletions of files, link files and folders delete from storage.
 """
 
 import gc
@@ -42,8 +44,9 @@ SIGNALS = {
 
 
 def cube_receivers():
-    """The receivers of CUBE's modules that are alive, as names: no reference to one is
-    kept, which would keep it alive.
+    """Return the receivers of CUBE's modules that are alive, as names.
+
+    No reference to one is kept, which would keep it alive.
     """
     found = set()
     for name, signal in SIGNALS.items():
@@ -66,12 +69,14 @@ def cube_receivers():
 
 class ReceiversOutliveDebugTests(SimpleTestCase):
     def test_every_receiver_of_cube_outlives_the_checks_of_debug(self):
-        """A signal holds its receivers by weak references. With DEBUG on when the models
-        load (dev, tests), Django's check of each receiver also keeps it in a cache, which
-        hides a receiver that nothing else holds (a function whose name its module then
-        gives to another function, as the two ``auto_delete_file_from_storage`` did):
-        without DEBUG (production) it is gone. With that cache and the signals' own
-        emptied, each receiver of CUBE's must still be there.
+        """Test that every receiver of CUBE's outlives the checks of DEBUG.
+
+        A signal holds its receivers by weak references. With DEBUG on when the models
+        load (dev, tests), Django's check of each receiver also keeps it in a cache.
+        That hides a receiver that nothing else holds: without DEBUG (production) it is
+        gone. One is a function whose name its module then gives to another function,
+        as the two ``auto_delete_file_from_storage`` did. With that cache and the
+        signals' own emptied, each receiver of CUBE's must still be there.
         """
         before = cube_receivers()
 
@@ -92,8 +97,10 @@ class ReceiversOutliveDebugTests(SimpleTestCase):
 
 
 class StorageReceiversTests(TestCase):
-    """What a deletion deletes from storage: a file's or link file's own object, or a
-    folder's tree at once, the objects under it left to that.
+    """Tests of what a deletion deletes from storage.
+
+    It deletes a file's or link file's own object, or a folder's tree at once. The
+    objects under that folder are left to it.
     """
 
     def setUp(self):
@@ -132,7 +139,7 @@ class StorageReceiversTests(TestCase):
         return sorted(self.storage.ls(path))
 
     def plugin_instance(self):
-        """An instance of an 'fs' plugin, with its feed and its output folder."""
+        """Return an instance of an 'fs' plugin, with its feed and its output folder."""
         (compute_resource, _) = ComputeResource.objects.get_or_create(
             name="host", compute_url=settings.COMPUTE_RESOURCE_URL
         )
@@ -307,14 +314,15 @@ class StorageReceiversTests(TestCase):
         with self.assertRaises(SoftTimeLimitExceeded), transaction.atomic():
             self.file.delete()
 
-        self.assertTrue(
-            ChrisFile.objects.filter(pk=self.file.pk).exists()
-        )  # rolled back
+        # rolled back
+        self.assertTrue(ChrisFile.objects.filter(pk=self.file.pk).exists())
 
 
 class DeleteRelatedTests(TestCase):
-    """``delete_related``, which the receivers of deletions use to delete what goes with
-    the deleted object (a feed's folder, a plugin instance's output folder...).
+    """Tests of ``delete_related``, which the receivers of deletions use.
+
+    They use it to delete what goes with the deleted object: a feed's folder, a plugin
+    instance's output folder and so on.
     """
 
     def setUp(self):

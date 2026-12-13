@@ -81,7 +81,7 @@ class FilesystemManagerCRUDTests(TestCase):
         )
 
     def test_ls_single_file(self):
-        """Ls of an exact file path returns a list with just that path."""
+        """Listing an exact file path returns a list with just that path."""
         self.manager.upload_obj("test/single.txt", b"data")
         result = self.manager.ls("test/single.txt")
         self.assertEqual(result, ["test/single.txt"])
@@ -252,9 +252,10 @@ class FilesystemManagerLargeOpsTests(TestCase):
         self.assertEqual(len(some), 3)
         self.assertLessEqual(set(some), names)
         self.assertEqual(set(self.manager.ls("test/bulk/", limit=10)), names)
+        # a file's own path
         self.assertEqual(
             self.manager.ls("test/bulk/0000.dat", limit=1), ["test/bulk/0000.dat"]
-        )  # a file's own path
+        )
 
     def test_ls_with_a_limit_finds_the_files_it_finds_without(self):
         base = Path(self._tmp.name)
@@ -268,10 +269,11 @@ class FilesystemManagerLargeOpsTests(TestCase):
 
         everything = self.manager.ls("test/bulk")
 
+        # no links
         self.assertEqual(
             sorted(everything),
             ["test/bulk/a.txt", "test/bulk/sub/b.txt", "test/bulk/sub/deeper/c.txt"],
-        )  # no links
+        )
         self.assertEqual(
             sorted(self.manager.ls("test/bulk", limit=10)), sorted(everything)
         )
@@ -293,6 +295,7 @@ class FilesystemManagerLargeOpsTests(TestCase):
         os.symlink(base / "nowhere", base / "test/bulk/dangling")
 
         for folder in ("test/bulk", "test/bulk/"):
+            # symbolic links left out
             self.assertEqual(
                 sorted(self.manager.walk(folder)),
                 [
@@ -300,7 +303,7 @@ class FilesystemManagerLargeOpsTests(TestCase):
                     ("test/bulk/sub/b.txt", 2),
                     ("test/bulk/sub/deeper/c", 3),
                 ],
-            )  # symbolic links left out
+            )
         self.assertEqual(list(self.manager.walk("test/bulk/a.txt")), [])
         self.assertEqual(list(self.manager.walk("test/nothing")), [])
         self.assertEqual(
@@ -324,8 +327,8 @@ class FilesystemManagerLargeOpsTests(TestCase):
             objects = list(self.manager.walk("test/bulk"))
 
         self.assertEqual(len(objects), 3)
-        # the directory entries' own stat (DirEntry.stat), not os.stat; os.lstat only for
-        # the names in the folder's path, checked once for a link (crosses_link)
+        # the directory entries' own stat (DirEntry.stat), not os.stat; os.lstat only
+        # for the names in the folder's path, checked once for a link (crosses_link)
         self.assertEqual((stat.call_count, lstat.call_count), (0, 2))
 
     def test_a_folder_is_checked_for_links_once_not_once_per_object(self):
@@ -342,8 +345,8 @@ class FilesystemManagerLargeOpsTests(TestCase):
 
         copies = [c for c in lstat.call_args_list if str(c.args[0]).endswith(".dat")]
         self.assertEqual(len(copies), 30)  # the type of each copy, once
-        # each name of the sources' folders once, and a copy's folder once it is there:
-        # 30 objects 21 folders deep would make 600 or more checked once per object
+        # Each name of the sources' folders once, and a copy's folder once it is there.
+        # 30 objects 21 folders deep would make 600 or more checked once per object.
         self.assertLessEqual(lstat.call_count - len(copies), len(deep.split("/")) + 10)
         self.assertEqual(len(list(self.manager.walk(f"{deep}/copy"))), 30)
 
@@ -401,9 +404,9 @@ class FilesystemManagerLargeOpsTests(TestCase):
             manager.copy_objs(pairs)
 
         self.assertEqual(link.call_count, 12)
-        # one mkdir per destination folder not known yet: test/out (there already:
-        # EEXIST) and the 3 + 3 new ones; test is known from the check of the sources'
-        # folders
+        # One mkdir per destination folder not known yet: test/out (there already:
+        # EEXIST) and the 3 + 3 new ones. The folder test is known from the check of
+        # the sources' folders.
         self.assertEqual(mkdir.call_count, 1 + 6)
         self.assertEqual(stat.call_count, 0)
         # the type of each copy, once
@@ -455,8 +458,10 @@ class FilesystemManagerLargeOpsTests(TestCase):
 
 
 class FilesystemManagerSymbolicLinkTests(TestCase):
-    """A symbolic link is no object and no operation follows it: a link that a plugin
-    wrote in its output (``out``) can point to another user's folder (``other``).
+    """A symbolic link is no object and no operation follows it.
+
+    A link that a plugin wrote in its output (``out``) can point to another user's
+    folder (``other``).
     """
 
     @classmethod

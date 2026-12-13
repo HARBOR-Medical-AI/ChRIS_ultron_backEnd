@@ -1,9 +1,13 @@
 """A module for interfacing with file storage backends.
 
 File storage backends are "services" which store arbitrary data identified by path-like
-strings. Examples include OpenStack Swift object storage, AWS S3, Azure Blob Storage
-(through an S3-compatible gateway), MinIO, Ceph RGW, or of course, a literal UNIX-y
-filesystem.
+strings. Examples include:
+
+- OpenStack Swift object storage;
+- AWS S3;
+- Azure Blob Storage (through an S3-compatible gateway);
+- MinIO and Ceph RGW;
+- or of course, a literal UNIX-y filesystem.
 
 ChRIS files are immutable, so file storage services can be optimized for WORM
 (write-once, read-many) workloads.

@@ -1,17 +1,23 @@
 """Custom Django test runner.
 
 It keeps a test run apart from a dev stack running beside it, which shares the stack's
-broker and cache: every Celery task a test publishes goes to the default 'celery' queue,
-which the application never uses (see core/celery.py), and the cache's keys get a prefix of
-the run's own, so that the helpers' markers and locks, named after plugin instance ids and
-task names, never meet the stack's. A task published to another queue fails the run, and
-the run's in-process workers consume, and its purges empty, the 'celery' queue alone. The
-run cannot be split over processes (--parallel): its workers would share that one queue.
+broker and cache:
+
+- every Celery task a test publishes goes to the default 'celery' queue, which the
+  application never uses (see core/celery.py);
+- the cache's keys get a prefix of the run's own. So the helpers' markers and locks,
+  named after plugin instance ids and task names, never meet the stack's.
+
+A task published to another queue fails the run. The run's in-process workers consume
+the 'celery' queue alone, and its purges empty it alone. The run cannot be split over
+processes (--parallel): its workers would share that one queue.
 
 It also terminates open database connections before dropping the test database. This
-prevents the "database is being accessed by other users" error that occurs when Celery
-workers (started inside TransactionTestCase setUpClass) still hold connections when the test
-suite tries to tear down.
+prevents the "database is being accessed by other users" error. That error occurs when
+Celery workers (started inside TransactionTestCase setUpClass) still hold connections
+when the test suite tries to tear down. When no selected test needed a database, no
+test database was created. The connection then still names the development database,
+whose sessions belong to the running stack, so nothing is terminated.
 """
 
 import secrets
@@ -33,8 +39,9 @@ TEST_QUEUE = "celery"
 
 
 def run_cache_settings(caches, run_id):
-    """``caches`` (a ``CACHES`` setting) with a key prefix of a test run's own: the
-    configured one (``cube``) followed by ``-test-`` and ``run_id``.
+    """Return ``caches``, a ``CACHES`` setting, with a key prefix of a test run's own.
+
+    The prefix is the configured one (``cube``) followed by ``-test-`` and ``run_id``.
     """
     return {
         alias: {
@@ -63,8 +70,8 @@ class TerminateConnectionsTestRunner(DiscoverRunner):
 
         self._routes = celery_app.conf.task_routes
         celery_app.conf.update(task_routes=None)
-        # a stray publish declares its queue in this process: the workers the tests start,
-        # and the purges in their tear-downs, still keep to the test queue alone
+        # A stray publish declares its queue in this process. The workers the tests
+        # start, and the purges in their tear-downs, still keep to the test queue alone.
         queues = celery_app.amqp.queues
         self._consumed = list(queues.consume_from)
         queues.select([TEST_QUEUE])
@@ -99,11 +106,9 @@ class TerminateConnectionsTestRunner(DiscoverRunner):
 
     @override
     def teardown_databases(self, old_config, **kwargs):
-        # Terminate all other connections to the test database before dropping it
-        # so that Celery worker connections don't block the DROP DATABASE command.
-        # old_config is empty when no selected test needed a database: no test database
-        # was created but the connection still names the development database whose
-        # sessions belong to the running stack.
+        # Terminate all other connections to the test database before dropping it, so
+        # that Celery worker connections don't block the DROP DATABASE command. An empty
+        # old_config means no test database: the connection names the dev database.
         if old_config:
             test_db_name = connection.settings_dict["NAME"]
             with connection.cursor() as cursor:

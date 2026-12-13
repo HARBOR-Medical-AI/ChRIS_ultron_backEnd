@@ -27,16 +27,16 @@ class SwiftManager(ObjectStorageManager):
         self._conn = None
 
     def __get_connection(self):
-        """The manager's connection to swift storage, made at the first call."""
+        """Return the manager's connection to swift storage, made at the first call."""
         if self._conn is None:
             self._conn = self._new_connection()
         return self._conn
 
     def _new_connection(self, **params):
-        """A new swiftclient ``Connection`` with the manager's parameters and ``params`` (a
-        storage URL and a token to start with, say). Making it sends no request: it
-        authenticates at its first one, where a failure surfaces.
-        """
+        """Return a new connection with the manager's parameters and the ones given."""
+        # The ones given may be a storage URL and a token to start with. Making the
+        # connection sends no request: it authenticates at its first one, where a
+        # failure surfaces.
         return Connection(**self.conn_params, **params)
 
     @override
@@ -58,14 +58,18 @@ class SwiftManager(ObjectStorageManager):
                 yield StorageObject(obj["name"], obj["bytes"])
 
     def _pages(self, prefix: str, limit: Optional[int] = None) -> Iterator[List[dict]]:
-        """The objects whose names start with ``prefix`` (``name``, ``bytes``...), a page of
-        a listing request at a time, each after the last one's last name, ``limit``
-        objects in all at most when given.
-            - Without ``limit`` a request takes a page of Swift's own size (its listing
-              limit), and the listing ends with an empty page.
-            - With ``limit`` a request asks for what is left of it, 10,000 at most
-              (Swift's default listing limit: it refuses more than its own with a 412),
-              and the listing ends with a page shorter than asked.
+        """Yield the objects whose names start with ``prefix``, a page at a time.
+
+        Each object has its ``name``, ``bytes`` and so on. Each page is that of a
+        listing request after the last one's last name. With ``limit`` there are that
+        many objects in all at most.
+
+        - Without ``limit`` a request takes a page of Swift's own size (its listing
+          limit), and the listing ends with an empty page.
+        - With ``limit`` a request asks for what is left of it, 10,000 at most. That is
+          Swift's default listing limit: it refuses more than its own with a 412. The
+          listing ends with a page shorter than asked.
+
         A request that fails is made again on its own, up to 5 tries in all, so nothing
         is listed twice.
         """
@@ -87,7 +91,7 @@ class SwiftManager(ObjectStorageManager):
     def _list(
         self, conn: Connection, prefix: str, marker: str, limit: Optional[int]
     ) -> List[dict]:
-        """One page of a listing, the request made again on a failure, up to 5 tries."""
+        """Return one page of a listing, in up to 5 tries of its request."""
         attempt = 1
         while True:
             try:
@@ -159,23 +163,26 @@ class SwiftManager(ObjectStorageManager):
 
     @override
     def copy_obj(self, obj_path, dest_path):
-        """Copy an object to a new destination in swift storage. One that is not there
-        (404) raises at once (``is_missing``): no request made again for it.
-        """
+        """Copy an object to a new destination in swift storage."""
+        # a missing object (404) raises at once (is_missing): no request made again
         self._copy(self.__get_connection(), obj_path, dest_path)
 
     @contextlib.contextmanager
     @override
     def _copier(self) -> Iterator[Callable[[str, str], None]]:
-        """Threads may not share a swiftclient ``Connection``: each thread of ``copy_objs``
-        makes its own at its first copy, and all are closed when the copies end. They
-        start with the storage URL and the token of the manager's connection, so that
-        the threads do not each ask Swift for one. A manager's connection with no token
-        gets one with a HEAD of the account: swiftclient tries a request again, with
-        backoff, when it or the authentication before it meets a connection error or a
-        5xx answer (with the v1 authentication CUBE's settings use), which it does not
-        for a bare ``get_auth``. When Swift refuses an expired token, swiftclient
-        authenticates that connection again and makes the request once more.
+        """Yield the copy function of ``copy_objs``, with a connection per thread.
+
+        Threads may not share a swiftclient ``Connection``. So each thread makes its own
+        at its first copy, and all are closed when the copies end. They start with the
+        storage URL and the token of the manager's connection, so that the threads do
+        not each ask Swift for one.
+
+        A manager's connection with no token gets one with a HEAD of the account. The
+        swiftclient library tries a request again, with backoff, when it or the
+        authentication before it meets a connection error or a 5xx answer. It does so
+        with the v1 authentication CUBE's settings use, but not for a bare
+        ``get_auth``. When Swift refuses an expired token, swiftclient authenticates
+        that connection again and makes the request once more.
         """
         conn = self.__get_connection()
         if not (conn.url and conn.token):
@@ -197,7 +204,7 @@ class SwiftManager(ObjectStorageManager):
                 thread_conn.close()
 
     def _copy(self, conn, obj_path, dest_path):
-        """``copy_obj`` with the connection ``conn``."""
+        """Copy an object as ``copy_obj`` does, on a given connection."""
         dest = os.path.join("/" + self.container_name, dest_path.lstrip("/"))
         for i in range(5):
             try:
@@ -214,8 +221,9 @@ class SwiftManager(ObjectStorageManager):
 
     @override
     def delete_obj(self, obj_path):
-        """Delete an object from swift storage: one that is not there (404) counts as
-        deleted.
+        """Delete an object from swift storage.
+
+        One that is not there (404) counts as deleted.
         """
         conn = self.__get_connection()
         for i in range(5):

@@ -40,10 +40,12 @@ urlpatterns = [
 
 
 async def asgi_get(app, path, client=None, disconnected=None):
-    """Send a GET request through the ASGI ``app`` and return the response status, or None
-    if no response was started. After the request, ``receive()`` delivers what the test
-    puts on the ``client`` queue (an ``http.disconnect`` drops the client), and sets the
-    ``disconnected`` event once it has handed a disconnect to the app.
+    """Send a GET request through the ASGI ``app`` and return the response status.
+
+    The status is None if no response was started. After the request, ``receive()``
+    delivers what the test puts on the ``client`` queue. An ``http.disconnect`` there
+    drops the client. ``receive()`` sets the ``disconnected`` event once it has handed a
+    disconnect to the app.
     """
     client = client or asyncio.Queue()
     sent_request = False
@@ -87,8 +89,10 @@ async def concurrent_failing_requests(app, n):
 
 
 async def dropped_holding_requests(app, holders):
-    """Start ``holders`` requests that each hold a connection, plus one that has to wait
-    for one, drop all their clients while they are stuck, then let them finish.
+    """Start ``holders`` requests holding a connection each, plus one waiting for one.
+
+    Drop all their clients while the requests are stuck, then let them finish. Return
+    their response statuses.
     """
     clients = [asyncio.Queue() for _ in range(holders + 1)]
     disconnects = [asyncio.Event() for _ in clients]
@@ -113,12 +117,14 @@ async def dropped_holding_requests(app, holders):
 
 @override_settings(ROOT_URLCONF=__name__)
 class ASGIConnectionPoolTests(TransactionTestCase):
-    """Requests served by Django's ASGI handler through CUBE's middleware must give every
-    connection they take from the psycopg pool back to it, however they end.
+    """Test that requests through CUBE's middleware give their pool connections back.
+
+    Django's ASGI handler serves them. Every connection they take from the psycopg pool
+    must go back to it, however they end.
 
     The tests are synchronous and run the requests with ``asyncio.run()``, like an ASGI
-    server: in an ``async def`` test the test runner's thread would be the parent sync
-    thread of every request, and they would all run their sync code on it.
+    server. In an ``async def`` test the test runner's thread would be the parent sync
+    thread of every request. Then they would all run their sync code on it.
     """
 
     def setUp(self):
@@ -138,10 +144,13 @@ class ASGIConnectionPoolTests(TransactionTestCase):
 
     @override_settings(DEBUG=True)
     def test_error_pages_return_their_connections(self):
-        """Under DEBUG, ResponseMiddleware re-raises a view's exception and Django renders
-        its 500 page, which queries the database to print the failing view's QuerySet.
-        Unless that happens on the request's own thread, the connection never goes back
-        to the pool (Django ticket #36027, see core.middleware.convert_exception_to_response).
+        """Test that the 500 pages under DEBUG give their connections back.
+
+        Under DEBUG, ResponseMiddleware re-raises a view's exception and Django renders
+        its 500 page. That page queries the database to print the failing view's
+        QuerySet. Unless that happens on the request's own thread, the connection never
+        goes back to the pool. See Django ticket #36027 and
+        core.middleware.convert_exception_to_response.
         """
         app = ASGIHandler()
         n = db_pool_stats()["pool_max"] + 1
@@ -157,8 +166,10 @@ class ASGIConnectionPoolTests(TransactionTestCase):
         self.assertEqual(asyncio.run(asgi_get(app, "/counting/")), 200)
 
     def test_dropped_clients_return_their_connections(self):
-        """Clients that disconnect while their request holds a connection, or is still
-        waiting for one, leave all the connections in the pool once the requests end.
+        """Test that dropped clients leave all the connections in the pool.
+
+        The clients disconnect while their request holds a connection, or is still
+        waiting for one. All the connections are in the pool once the requests end.
         """
         app = ASGIHandler()
         holders = db_pool_stats()["pool_max"]

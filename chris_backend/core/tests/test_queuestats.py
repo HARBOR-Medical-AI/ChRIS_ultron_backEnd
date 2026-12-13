@@ -16,7 +16,10 @@ from plugininstances.tasks import add as add_task
 
 
 class FakeRedisChannel:
-    """A kombu Redis channel with queues of messages, given newest first as in a Redis list."""
+    """A kombu Redis channel with queues of messages.
+
+    The messages are given newest first, as in a Redis list.
+    """
 
     unacked_key = "unacked"
 
@@ -90,11 +93,8 @@ class QueueStatsTests(SimpleTestCase):
                 "queues": [
                     {"queue": "submit", "depth": 2, "waited_s": 10.0},  # the oldest, -1
                     {"queue": "status", "depth": 0, "waited_s": None},
-                    {
-                        "queue": "pacs",
-                        "depth": 1,
-                        "waited_s": None,
-                    },  # oxidicom's: no stamp
+                    # oxidicom's: no stamp
+                    {"queue": "pacs", "depth": 1, "waited_s": None},
                 ],
                 "unacknowledged": 3,
             },

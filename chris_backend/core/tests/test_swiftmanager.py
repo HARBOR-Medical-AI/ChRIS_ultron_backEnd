@@ -33,8 +33,9 @@ def _get_manager():
 
 
 class SwiftManagerListingTests(SimpleTestCase):
-    """What ``SwiftManager.ls`` and ``walk`` ask their connection, a mock: no Swift service
-    needed.
+    """What ``SwiftManager.ls`` and ``walk`` ask their connection, a mock.
+
+    No Swift service is needed.
     """
 
     def setUp(self):
@@ -43,7 +44,7 @@ class SwiftManagerListingTests(SimpleTestCase):
         self.get_container = self.manager._conn.get_container
 
     def pages(self, *pages):
-        """Have the connection answer with ``pages`` of names, then with an empty one."""
+        """Have the connection answer with pages of names given, then an empty one."""
         self.get_container.side_effect = [
             ({}, [{"name": name, "bytes": len(name)} for name in page])
             for page in (*pages, [])
@@ -82,9 +83,10 @@ class SwiftManagerListingTests(SimpleTestCase):
         self.assertEqual(
             objects, [("a/data/x", 8), ("a/data/sub/y", 12), ("a/data/z", 8)]
         )
+        # not a/data_2's objects
         self.assertEqual(
             {c.kwargs["prefix"] for c in self.get_container.call_args_list}, {"a/data/"}
-        )  # not a/data_2's objects
+        )
 
     def test_a_request_that_fails_is_made_again_on_its_own(self):
         error = ClientException("busy", http_status=503)
@@ -189,14 +191,14 @@ class SwiftManagerListingTests(SimpleTestCase):
             self.manager.copy_obj("a/1", "b/1")
 
         self.assertTrue(self.manager.is_missing(raised.exception))
-        copy.assert_called_once_with(
-            "container", "a/1", "/container/b/1"
-        )  # not made again
+        # not made again
+        copy.assert_called_once_with("container", "a/1", "/container/b/1")
 
     def connections(self, copy_object=None):
-        """Have the manager make mocks for connections, which it returns as it makes them,
-        each with the thread that made it and the parameters it was given, and copying
-        with ``copy_object`` when given.
+        """Have the manager make mock connections, and return the list it adds them to.
+
+        Each one has the thread that made it and the parameters it was given. Each
+        copies with ``copy_object`` when given.
         """
         connections = []
 
@@ -522,7 +524,7 @@ class SwiftManagerLargeOpsTests(TestCase):
         self.manager.upload_obj("test/bulk_2/sibling.dat", b"x")
         self.addCleanup(self.manager.delete_path, "test/bulk_2/")
 
-        # a walk asks for pages of Swift's own size: PAGE_SIZE sizes only limited listings
+        # a walk asks for Swift's own page size: PAGE_SIZE sizes only limited listings
         self.assertEqual(dict(self.manager.walk("test/bulk")), sizes)
 
     def test_bulk_delete(self):

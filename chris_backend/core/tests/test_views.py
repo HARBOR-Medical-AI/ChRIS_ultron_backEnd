@@ -20,13 +20,13 @@ CHRIS_SUPERUSER_PASSWORD = settings.CHRIS_SUPERUSER_PASSWORD
 
 
 class CoreViewTests(TestCase):
-    """Generic user view tests' setup and tearDown"""
+    """Generic user view tests' setup and tearDown."""
 
     def setUp(self):
         # avoid cluttered console output (for instance logging all the http requests)
         logging.disable(logging.WARNING)
 
-        # create superuser chris (owner of root folders)
+        # the superuser chris (owner of the root folders) exists from post_migrate
         self.chris_username = "chris"
         self.chris_password = CHRIS_SUPERUSER_PASSWORD
 
@@ -78,17 +78,18 @@ class FileDownloadTokenListViewTests(CoreViewTests):
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
     def test_file_download_token_create_signs_with_the_derived_key(self):
-        """The token minted by the view must verify, so that the encode site in
-        FileDownloadTokenList.perform_create and the decode site in authenticate_token
-        are asserted to agree on the key rather than merely to run.
-        """
+        """Test that the token minted by the view verifies with the derived key."""
         self.client.login(username=self.username, password=self.password)
         response = self.client.post(self.create_read_url)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        # The encode site (FileDownloadTokenList.perform_create) and the decode site
+        # (authenticate_token) must agree on the key, not merely run.
         self.assertEqual(authenticate_token(response.data["token"]), self.user)
 
     def test_file_download_token_create_emits_no_key_length_warning(self):
-        """PyJWT >= 2.11 warns when an HS512 key is shorter than 64 bytes. Signing with
+        """Test that creating a token emits no key length warning.
+
+        PyJWT >= 2.11 warns when an HS512 key is shorter than 64 bytes. Signing with
         SECRET_KEY directly would put that warning in the production logs.
         """
         self.client.login(username=self.username, password=self.password)
@@ -100,9 +101,9 @@ class FileDownloadTokenListViewTests(CoreViewTests):
         )
 
     def test_file_download_token_signing_key_long_enough_for_hs512(self):
-        """RFC 7518 Section 3.2 wants an HMAC key at least as long as the hash output.
-        SECRET_KEY itself is 50 characters, which is why it is not used directly.
-        """
+        """Test that the signing key is 64 bytes, long enough for HS512."""
+        # RFC 7518 Section 3.2 wants an HMAC key at least as long as the hash output.
+        # SECRET_KEY itself is 50 characters, which is why it is not used directly.
         self.assertEqual(len(download_token_signing_key()), 64)
 
     def test_file_download_token_signing_key_is_not_the_secret_key(self):
@@ -110,7 +111,7 @@ class FileDownloadTokenListViewTests(CoreViewTests):
 
 
 class FileDownloadTokenDetailViewTests(CoreViewTests):
-    """Test the filedownloadtoken-detail view"""
+    """Test the filedownloadtoken-detail view."""
 
     def setUp(self):
         super(FileDownloadTokenDetailViewTests, self).setUp()

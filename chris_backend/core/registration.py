@@ -1,14 +1,21 @@
-"""Registration of a tree of storage objects as DB rows: its folders (``ChrisFolder``), its
-files (``ChrisFile`` or a proxy model of it) and its link files (``ChrisLinkFile``),
-inserted in batches whatever the size of the tree.
+"""Registration of a tree of storage objects as DB rows, in batches whatever its size.
 
-``FolderIndex`` maps the folders of one tree to their ids and creates the missing ones
-level by level; ``FileRegistrar`` takes the files one at a time, as a storage walk yields
-them, and inserts them a batch at a time, each batch committed on its own;
-``LinkFileRegistrar`` does the same for link files, whose objects it writes;
-``BatchSizer`` sizes the batches by the time the last insert took. They know nothing of
-plugin instances: the registration of a plugin instance's output uses them and so can
-any other registration of a tree of objects.
+The rows are the tree's folders (``ChrisFolder``), files (``ChrisFile`` or a proxy of
+it) and link files (``ChrisLinkFile``).
+
+- ``FolderIndex`` maps the folders of one tree to their ids. It creates the missing ones
+  level by level.
+- ``FileRegistrar`` takes the files one at a time, as a storage walk yields them. It
+  inserts them a batch at a time, each batch committed on its own.
+- ``LinkFileRegistrar`` does the same for link files, whose objects it writes.
+- ``BatchSizer`` sizes the batches by the time the last insert took.
+- ``registered_path`` gives the path a file is registered under, relative to its tree.
+  It gives the empty string, so no row, for a link file. The registration of a plugin's
+  output deletes those the plugin wrote, and those CUBE writes get their rows from
+  ``LinkFileRegistrar``.
+
+They know nothing of plugin instances. The registration of a plugin instance's output
+uses them, and so can any other registration of a tree of objects.
 """
 
 import time
@@ -24,18 +31,20 @@ from core.storage import StorageManager, is_plain_path, sanitized_path
 
 
 class BatchSizer:
-    """How many rows the next insert takes (``size``): as many as one statement inserts in
-    ``target`` seconds at the rate of the last insert of ``least`` rows or more
-    (``took``), between ``least`` and ``most`` rows, and at most twice the last size. The
-    time of a smaller insert (a batch's few new folders) is mostly round trips to the
-    database, which says little about the rate of a large one.
+    """The size of the next insert, by the time the last one took.
+
+    ``size`` is how many rows the next insert takes. It is as many as one statement
+    inserts in ``target`` seconds, at the rate of the last insert of ``least`` rows or
+    more (``took``). It stays between ``least`` and ``most`` rows, and at most twice the
+    last size. The time of a smaller insert (a batch's few new folders) is mostly round
+    trips to the database. That says little about the rate of a large one.
 
     Why by time: PostgreSQL logs every statement slower than
-    ``log_min_duration_statement`` (1 s in ``postgres/cube.conf``), and Django binds a
-    bulk insert's values in the client, so a slow insert lands in the log with every path
-    in it. Inserts run at very different rates (37 µs a row into a small table, 200 µs
-    into a large one under load), so a fixed number of rows is either too many for one or
-    too few for the other.
+    ``log_min_duration_statement`` (1 s in ``postgres/cube.conf``). Django binds a bulk
+    insert's values in the client, so a slow insert lands in the log with every path in
+    it. Inserts run at very different rates: 37 µs a row into a small table, 200 µs into
+    a large one under load. So a fixed number of rows is either too many for one or too
+    few for the other.
     """
 
     def __init__(
@@ -50,7 +59,7 @@ class BatchSizer:
         self.target, self.least, self.most = target, least, most
 
     def took(self, rows: int, seconds: float) -> None:
-        """Size the next batch after an insert of ``rows`` rows that took ``seconds``."""
+        """Size the next batch after an insert of ``rows`` rows in ``seconds``."""
         if rows < self.least:
             return
         rate = rows / max(seconds, 1e-6)
@@ -62,12 +71,13 @@ class BatchSizer:
 def insert_rows(
     model: type[ChrisFile | ChrisFolder | ChrisLinkFile], rows: list, sizer: BatchSizer
 ) -> None:
-    """Insert ``rows`` of ``model`` in one statement, timed for ``sizer``. Rows that are
-    there already (another run inserted them) are left as they are: the plain INSERT
-    fails on them (once the other run's transaction ends, if it has not) and is made
-    again skipping them. The plain INSERT comes first because one that skips conflicting
-    rows checks every row before writing it, which makes the insert of a large batch
-    about three-quarters longer.
+    """Insert ``rows`` of ``model`` in one statement, timed for ``sizer``.
+
+    Rows that are there already (another run inserted them) are left as they are. The
+    plain INSERT fails on them, waiting first for the other run's transaction to end if
+    it is still open. Then the insert runs again, skipping them. The plain INSERT comes
+    first because one that skips conflicting rows checks every row before writing it.
+    That makes the insert of a large batch about three-quarters longer.
     """
     started = time.monotonic()
     try:
@@ -79,30 +89,28 @@ def insert_rows(
 
 
 def parent_path(path: str) -> str:
-    """The path of the folder of the file or folder at ``path``."""
+    """Return the path of the folder that holds a file or folder."""
     return path.rpartition("/")[0]
 
 
 def registered_path(path: str) -> str:
-    """The path, relative to a registered tree, that a file at ``path`` in the tree is
-    registered under (``sanitized_path``), or the empty string when it gets no row: a
-    file whose name has nothing but commas and white space (renaming deletes it), a link
-    file (the registration of a plugin's output deletes those the plugin wrote, and
-    those CUBE writes get their rows from ``LinkFileRegistrar``), or a path with a '.' or
-    '..' name in it (``is_plain_path``), which no row may have: the rows are inserted in
-    bulk, without the check of ``ChrisFile.save``.
-    """
+    """Return the path a file is registered under in its tree, or the empty string."""
+    # A file whose own name is only commas and white space comes out empty. Renaming
+    # deletes it, so it gets no row. Such a folder name is just left out.
     path = sanitized_path(path)
+    # No row for a link file, nor for a '.' or '..' name, which no row may have. The
+    # rows are inserted in bulk, without the check of ChrisFile.save.
     if path and is_plain_path(path) and not path.endswith(".chrislink"):
         return path
     return ""
 
 
 class FolderIndex:
-    """The ids of the folders of the tree at ``root`` by path, read with one query. Its
-    ``ensure`` creates the folders that are missing, owned by ``owner``, a level of the
-    tree at a time in statements that ``sizer`` sizes, whereas ``ChrisFolder.save``
-    creates the missing ancestors of one folder one at a time.
+    """The ids of the folders of the tree at ``root`` by path, read with one query.
+
+    Its ``ensure`` creates the folders that are missing, owned by ``owner``. It creates
+    a level of the tree at a time, in statements that ``sizer`` sizes.
+    ``ChrisFolder.save`` instead creates a folder's missing ancestors one by one.
     """
 
     def __init__(
@@ -128,13 +136,15 @@ class FolderIndex:
         return len(self._ids)
 
     def id(self, path: str) -> int:
-        """The id of the folder at ``path``, which the index has (``ensure``)."""
+        """Return the id of a folder that the index has (see ``ensure``)."""
         return self._ids[path]
 
     def ensure(self, paths: Iterable[str]) -> None:
-        """Create the folders at ``paths`` that are missing and their missing ancestors,
-        level by level from the root, each level's in statements of their own, sorted by
-        path. Folders another run created meanwhile are taken as they are.
+        """Create the missing folders at ``paths`` and their missing ancestors.
+
+        They are created level by level from the root. Each level's folders go in
+        statements of their own, sorted by path. Folders another run created meanwhile
+        are taken as they are.
         """
         missing = set()
 
@@ -179,18 +189,21 @@ class FolderIndex:
 
 
 class Stopped(Exception):
-    """Raised to stop a registration that must write nothing more: by ``FileRegistrar``
-    when its ``should_stop`` says so before a batch.
+    """Raised to stop a registration that must write nothing more.
+
+    ``FileRegistrar`` raises it when its ``should_stop`` says so before a batch.
     """
 
 
 class FileRegistrar:
-    """Registers files of the tree of ``folders`` as rows of ``model`` (``ChrisFile`` or a
-    proxy of it) owned by ``owner``: given one at a time with ``add``, as a storage walk
-    yields them, and inserted a batch at a time, the last one by ``close``. A batch is
-    ``folders.sizer``'s size unless another ``sizer`` is given, and each is one statement
-    committed on its own, its files sorted by path (two registrations of one tree at once
-    lock their rows in the same order), after its folders (``FolderIndex.ensure``).
+    """Register the files of a tree as rows of ``model``, owned by ``owner``.
+
+    The tree is that of ``folders``, and ``model`` is ``ChrisFile`` or a proxy of it.
+    The files are given one at a time with ``add``, as a storage walk yields them. They
+    are inserted a batch at a time, the last one by ``close``. A batch is
+    ``folders.sizer``'s size unless another ``sizer`` is given. Each is one statement
+    committed on its own, after its folders (``FolderIndex.ensure``). Its files are
+    sorted by path: two registrations of one tree at once lock their rows in one order.
 
     ``should_stop`` is asked before each batch, which raises ``Stopped`` instead when it
     answers true, so the registration writes nothing more. With ``resume`` each batch
@@ -220,9 +233,8 @@ class FileRegistrar:
         self._batch: list = []
 
     def add(self, path: str, size: int, *, row: Optional[bool] = None) -> None:
-        """Register the file at ``path`` of ``size`` bytes, with the batch it fills. ``row``
-        is whether the file has a row already, when the caller knows.
-        """
+        """Register a file and its size in bytes, with the batch it fills."""
+        # row says whether the file has a row already, when the caller knows
         self._batch.append((path, size, row))
 
         if len(self._batch) >= self.sizer.size:
@@ -265,7 +277,7 @@ class FileRegistrar:
 
     @staticmethod
     def registered(paths: List[str]) -> Set[str]:
-        """The files of ``paths`` that have a row already."""
+        """Return the files among some paths that have a row already."""
         return set(
             ChrisFile.objects.filter(fname__in=paths)
             .order_by()
@@ -274,21 +286,26 @@ class FileRegistrar:
 
 
 class LinkFileRegistrar:
-    """Registers link files in the tree of ``folders`` as ``ChrisLinkFile`` rows owned by
-    ``owner``. ``add(fname, path)`` gives one: the link file's own path and the path it
-    links. They are registered a batch at a time, as by ``FileRegistrar``: first each
-    object in ``storage`` (holding the path it links: ``ChrisLinkFile.write_object``),
-    then the batch's folders and rows. A link file given again is written and counted
-    once.
+    """Register link files in the tree of ``folders`` as ``ChrisLinkFile`` rows.
 
-    A link file that has a row already (inserted by an earlier registration of the tree
-    that did not finish) keeps the row, and its object is written again, since a remote
-    may have deleted it. ``ValueError`` is raised when that row links another path
-    (before any object of the batch is written, unless another run inserted the row
-    meanwhile), when one link file is given with two paths (two paths whose link files
-    are named alike), and when the path of a link file is not plain (``is_plain_path``).
+    They are owned by ``owner``. ``add(fname, path)`` gives one: the link file's own
+    path and the path it links. They are registered a batch at a time, as by
+    ``FileRegistrar``. First each object is written in ``storage``, holding the path it
+    links (``ChrisLinkFile.write_object``). Then come the batch's folders and rows. A
+    link file given again is written and counted once.
+
+    A link file that has a row already keeps the row: an earlier registration of the
+    tree that did not finish inserted it. Its object is written again, since a remote
+    may have deleted it. ``ValueError`` is raised:
+
+    - when that row links another path, before any object of the batch is written
+      (unless another run inserted the row meanwhile);
+    - when one link file is given with two paths (two paths whose link files are named
+      alike);
+    - when the path of a link file is not plain (``is_plain_path``).
+
     A crash between the writes of a batch's objects and the insert of its rows leaves
-    objects without rows, which the next registration of a plugin's output deletes
+    objects without rows. The next registration of a plugin's output deletes them
     before it writes them again.
 
     ``should_stop`` is asked before each batch, as by ``FileRegistrar``. ``files`` and
@@ -369,8 +386,9 @@ class LinkFileRegistrar:
 
     @staticmethod
     def _linked(batch: Dict[str, str]) -> Dict[str, str]:
-        """The path each link file of ``batch`` that has a row links, by link file. Raises
-        ``ValueError`` when a row links another path than the one ``batch`` gives.
+        """Return what each link file of ``batch`` with a row links, by link file.
+
+        Raise ``ValueError`` when a row links another path than the one ``batch`` gives.
         """
         registered = dict(
             ChrisLinkFile.objects.filter(fname__in=list(batch))
