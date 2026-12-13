@@ -35,7 +35,7 @@ from pacsfiles.tests.mocks import Mockidicom
 class PACSFileProgressTests(TransactionTestCase):
     def setUp(self):
         self.username = "PintoGideon"
-        self.password = "gideon1234"
+        self.password = "gideon1234"  # nosemgrep - a test password
         self.email = "gideon@example.org"
         self.user = User.objects.create_user(
             username=self.username, email=self.email, password=self.password

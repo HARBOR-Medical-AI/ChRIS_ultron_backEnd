@@ -28,7 +28,7 @@ class ViewTests(TestCase):
 
         self.content_type = "application/vnd.collection+json"
         self.username = "fooo"
-        self.password = "fooopass"
+        self.password = "fooopass"  # nosemgrep - a test password
         self.email = "foo@gmail.com"
 
     def tearDown(self):

@@ -40,7 +40,7 @@ ROOT_URLCONF = "config.local_urls"
 SECRET_KEY = "w1kxu^l=@pnsf!5piqz6!!5kdcdpo79y6jebbp+2244yjm*#+k"  # noqa  # nosec B105 - dev only
 
 # Superuser settings
-CHRIS_SUPERUSER_PASSWORD = "chris1234"  # noqa  # nosec B105 - dev only
+CHRIS_SUPERUSER_PASSWORD = "chris1234"  # noqa  # nosec B105 nosemgrep - dev only
 
 # Hosts/domain names that are valid for this site
 # See https://docs.djangoproject.com/en/6.0/ref/settings/#allowed-hosts
@@ -243,7 +243,7 @@ AUTH_LDAP = True
 if AUTH_LDAP:
     AUTH_LDAP_SERVER_URI = "ldap://lldap:3890"
     AUTH_LDAP_BIND_DN = "uid=admin,ou=people,dc=example,dc=org"
-    AUTH_LDAP_BIND_PASSWORD = "chris1234"  # noqa  # nosec B105 - dev only
+    AUTH_LDAP_BIND_PASSWORD = "chris1234"  # noqa  # nosec B105 nosemgrep - dev only
     AUTH_LDAP_USER_SEARCH_ROOT = "ou=people,dc=example,dc=org"
     AUTH_LDAP_GROUP_SEARCH_ROOT = "ou=groups,dc=example,dc=org"
     AUTH_LDAP_CHRIS_ADMIN_GROUP = "chris_admin"

@@ -50,7 +50,7 @@ class FileBrowserViewTests(TestCase):
     username = "foo"
     password = "foopass"
     other_username = "booo"
-    other_password = "booopass"
+    other_password = "booopass"  # nosemgrep - a test password
 
     @classmethod
     def setUpClass(cls):
@@ -108,7 +108,7 @@ class FileBrowserTasksViewTests(TransactionTestCase):
         self.username = "foo"
         self.password = "foopass"
         self.other_username = "booo"
-        self.other_password = "booopass"
+        self.other_password = "booopass"  # nosemgrep - a test password
 
         # create users with their home folders setup
         UserProxy.objects.create_user(username=self.username, password=self.password)

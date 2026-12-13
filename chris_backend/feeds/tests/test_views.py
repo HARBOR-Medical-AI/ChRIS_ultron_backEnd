@@ -45,7 +45,7 @@ class ViewTests(QueryCountAssertionsMixin, TestCase):
         self.username = "foo"
         self.password = "foopass"
         self.other_username = "booo"
-        self.other_password = "booopass"
+        self.other_password = "booopass"  # nosemgrep - a test password
 
         self.plugin_name = "pacspull"
         self.plugin_type = "fs"
@@ -179,7 +179,7 @@ class TasksViewTests(TransactionTestCase):
         self.username = "foo"
         self.password = "foopass"
         self.other_username = "booo"
-        self.other_password = "booopass"
+        self.other_password = "booopass"  # nosemgrep - a test password
 
         self.plugin_name = "pacspull"
         self.plugin_type = "fs"

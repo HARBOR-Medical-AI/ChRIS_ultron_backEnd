@@ -32,7 +32,7 @@ class CoreViewTests(TestCase):
 
         self.content_type = "application/vnd.collection+json"
         self.username = "cube"
-        self.password = "cubepass"
+        self.password = "cubepass"  # nosemgrep - a test password
         self.email = "dev@babymri.org"
 
     def tearDown(self):

@@ -53,7 +53,7 @@ class PluginInstanceUploadJobTests(TestCase):
 
         self.plugin_fs_name = "simplefsapp"
         self.username = "foo"
-        self.password = "foo-pass"
+        self.password = "foo-pass"  # nosemgrep - a test password
 
         self.plg_data = {
             "description": "A simple chris fs app demo",

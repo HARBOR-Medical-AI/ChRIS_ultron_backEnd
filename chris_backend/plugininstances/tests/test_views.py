@@ -80,7 +80,7 @@ class ViewTests(QueryCountAssertionsMixin, TestCase):
         self.other_username = "boo"
         self.other_password = "far"
         self.compute_user = "pfcon"
-        self.compute_password = "pfcon1234"
+        self.compute_password = "pfcon1234"  # nosemgrep - a test password
 
         self.content_type = "application/vnd.collection+json"
 
@@ -188,7 +188,7 @@ class TasksViewTests(QueryCountAssertionsMixin, TransactionTestCase):
         self.other_username = "boo"
         self.other_password = "far"
         self.compute_user = "pfcon"
-        self.compute_password = "pfcon1234"
+        self.compute_password = "pfcon1234"  # nosemgrep - a test password
         self.content_type = "application/vnd.collection+json"
 
         token = pfcon.Client.get_auth_token(

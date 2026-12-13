@@ -37,7 +37,7 @@ class UserFileViewTests(TestCase):
         self.content_type = "application/vnd.collection+json"
 
         self.username = "test"
-        self.password = "testpass"
+        self.password = "testpass"  # nosemgrep - a test password
         self.other_username = "boo"
         self.other_password = "far"
 

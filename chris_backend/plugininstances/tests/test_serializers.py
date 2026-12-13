@@ -30,7 +30,7 @@ class SerializerTests(TestCase):
         self.chris_password = CHRIS_SUPERUSER_PASSWORD
 
         self.username = "foo"
-        self.password = "foopassword"
+        self.password = "foopassword"  # nosemgrep - a test password
         self.plugin_name = "simplefsapp"
         plugin_parameters = [
             {

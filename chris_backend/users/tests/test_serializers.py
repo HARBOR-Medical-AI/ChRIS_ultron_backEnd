@@ -23,7 +23,7 @@ class SerializerTests(TestCase):
         self.chris_password = CHRIS_SUPERUSER_PASSWORD
 
         self.username = "cube"
-        self.password = "cubepass"
+        self.password = "cubepass"  # nosemgrep - a test password
         self.email = "dev@babymri.org"
 
     def tearDown(self):

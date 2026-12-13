@@ -50,7 +50,7 @@ class SerializerTests(TestCase):
         self.plugin_ts_name = "ts_copy"
 
         self.username = "foo"
-        self.password = "foo-pass"
+        self.password = "foo-pass"  # nosemgrep - a test password
 
         (self.compute_resource, tf) = ComputeResource.objects.get_or_create(
             name="host", compute_url=COMPUTE_RESOURCE_URL

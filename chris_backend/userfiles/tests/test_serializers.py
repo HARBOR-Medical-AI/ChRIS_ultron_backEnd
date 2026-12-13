@@ -28,7 +28,7 @@ class UserFileSerializerTests(TestCase):
         self.chris_password = CHRIS_SUPERUSER_PASSWORD
 
         self.username = "test"
-        self.password = "testpass"
+        self.password = "testpass"  # nosemgrep - a test password
 
         # create user and its home folder
         user = User.objects.create_user(username=self.username, password=self.password)

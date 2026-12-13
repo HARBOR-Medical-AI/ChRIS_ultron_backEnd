@@ -673,7 +673,7 @@ class ComputeResourceAdminListViewTests(PluginAdminFormTests):
         )
 
         self.admin_username = "admin"
-        self.admin_password = "adminpass"
+        self.admin_password = "adminpass"  # nosemgrep - a test password
         self.username = "foo"
         self.password = "pass"
         # create admin user
@@ -728,7 +728,7 @@ class ComputeResourceAdminDetailViewTests(PluginAdminFormTests):
         super(ComputeResourceAdminDetailViewTests, self).setUp()
 
         self.admin_username = "admin"
-        self.admin_password = "adminpass"
+        self.admin_password = "adminpass"  # nosemgrep - a test password
         self.username = "foo"
         self.password = "pass"
         # create admin user
@@ -767,7 +767,7 @@ class PluginAdminSerializerTests(PluginAdminFormTests):
         self.create_read_url = reverse("admin-plugin-list")
         self.post = {"fname": "", "compute_names": "host"}
         self.admin_username = "admin"
-        self.admin_password = "adminpass"
+        self.admin_password = "adminpass"  # nosemgrep - a test password
         self.username = "foo"
         self.password = "pass"
         # create admin user
@@ -1240,7 +1240,7 @@ class PluginAdminListViewTests(PluginAdminFormTests):
         self.create_read_url = reverse("admin-plugin-list")
         self.post = {"fname": "", "compute_names": "host"}
         self.admin_username = "admin"
-        self.admin_password = "adminpass"
+        self.admin_password = "adminpass"  # nosemgrep - a test password
         self.username = "foo"
         self.password = "pass"
         # create admin user
@@ -1335,7 +1335,7 @@ class PluginAdminDetailViewTests(PluginAdminFormTests):
         super(PluginAdminDetailViewTests, self).setUp()
 
         self.admin_username = "admin"
-        self.admin_password = "adminpass"
+        self.admin_password = "adminpass"  # nosemgrep - a test password
         self.username = "foo"
         self.password = "pass"
         # create admin user

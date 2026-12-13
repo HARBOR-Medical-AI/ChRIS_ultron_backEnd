@@ -23,7 +23,7 @@ class ModelTests(TestCase):
         self.chris_password = CHRIS_SUPERUSER_PASSWORD
 
         self.username = "foo"
-        self.password = "foo-pass"
+        self.password = "foo-pass"  # nosemgrep - a test password
         self.email = "foo@gmail.com"
 
     def tearDown(self):

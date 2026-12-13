@@ -52,7 +52,7 @@ class PluginInstanceDeleteJobTests(TestCase):
 
         self.plugin_fs_name = "simplefsapp"
         self.username = "foo"
-        self.password = "foo-pass"
+        self.password = "foo-pass"  # nosemgrep - a test password
 
         plugin_parameters = [
             {
