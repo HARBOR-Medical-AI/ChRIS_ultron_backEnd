@@ -1,17 +1,23 @@
-"""Abstract job manager module that provides the base interface for submitting
-and checking the execution status of jobs running in a remote compute
-environment (ChRIS / pfcon interface) as well as deleting them when finished.
+"""Provide the base interface for the jobs that run in a remote compute environment.
 
-Several tasks can act on one plugin instance at once (overlapping status checks, a cancel
-from the API, a redelivered task). Thus the job classes never save an instance whole:
-every write of its status is a transition (``PluginInstance.transition``) from the
-statuses the writer expects, its other fields are written while it is in the status the
-writer expects (``update_if_status``) but for the retry counters, and the remote cleanup
-moves on only from the step it expects (``move_remote_cleanup``). Only the task that won
-a transition does what follows it (submit the next job, the remote cleanup's first one);
-a cancel that lost to another task's end makes sure the cleanup is scheduled. A task that
-alone moves the instance on from the status a transition wrote goes out through
-``publish_or_cancel``, which cancels the instance with CODE01 when it cannot be published.
+It is the ChRIS / pfcon interface for submitting jobs, checking their execution status
+and deleting them once finished.
+
+Several tasks can act on one plugin instance at once: overlapping status checks, a
+cancel from the API, a redelivered task. Thus the job classes never save an instance
+whole:
+
+- Every write of its status is a transition (``PluginInstance.transition``) from the
+  statuses the writer expects.
+- Its other fields are written while it is in the status the writer expects
+  (``update_if_status``). The retry counters are the exception.
+- The remote cleanup moves on only from the step it expects (``move_remote_cleanup``).
+
+Only the task that won a transition does what follows it: it submits the next job, or
+the remote cleanup's first one. A cancel that lost to another task's end makes sure the
+cleanup is scheduled. A task that alone moves the instance on from the status a
+transition wrote goes out through ``publish_or_cancel``. That cancels the instance with
+CODE01 when the task cannot be published.
 """
 
 import logging
@@ -41,14 +47,16 @@ from plugininstances.enums import ARM_REMOTE_CLEANUP, INACTIVE_STATUSES
 
 logger = logging.getLogger(__name__)
 
-# the name of an environment variable set in a job description or printed in a job's logs
+# an environment variable's name, set in a job description or printed in a job's logs
 _VARIABLE = re.compile(r"(?<![A-Za-z0-9_])([A-Z0-9_]+)=")
 _VALUE = re.compile(r"\S*")
 
 
 def mask_tokens(text):
-    """``text`` without the value of any environment variable whose name has the word TOKEN
-    (``CHRIS_USER_TOKEN=...``), also one inside another's value, in one pass.
+    """Return ``text`` without the values of the environment variables that hold tokens.
+
+    Such a variable's name has the word TOKEN (``CHRIS_USER_TOKEN=...``). One inside
+    another's value is masked too, in one pass.
     """
     out, end = [], 0
 
@@ -61,10 +69,12 @@ def mask_tokens(text):
 
 
 class LogJson:
-    """A job description or a pfcon response for a DEBUG log line: formatted as JSON only
-    when the line is emitted, without the value of an environment variable that holds a
-    token (CHRIS_USER_TOKEN gives the job its owner's API access) in any of its strings:
-    the description's environment, or the job's logs in a response.
+    """A job description or a pfcon response for a DEBUG log line.
+
+    It is formatted as JSON only when the line is emitted. Its strings lose the value of
+    any environment variable that holds a token. Such variables appear in the
+    description's environment and in the job's logs in a response. CHRIS_USER_TOKEN
+    gives the job its owner's API access.
     """
 
     def __init__(self, data):
@@ -86,20 +96,18 @@ class LogJson:
 
 
 class PluginInstanceJob(abc.ABC):
-    """``PluginInstanceJob`` provides an interface for managing remote jobs related to a
-    plugin instance.
+    """The interface for managing the remote jobs of a plugin instance.
 
-    ``PluginInstanceJob`` methods implement helper functions for submitting and checking
-    the status of jobs required during the full flow of running a plugin instance's app
-    on a remote compute environment.
+    Its methods help submit jobs and check their status, through the full flow of
+    running a plugin instance's app on a remote compute environment.
     """
 
     #: the status a plugin instance is in while this job runs; None for a job that runs
     #: after the instance's terminal status
     status: str | None = None
 
-    #: how long a job lists a folder in storage again for objects it expects there that
-    #: a listing did not show (listing_tries): seconds after the end of the first listing
+    #: How long a job lists a folder in storage again for objects it expects there that
+    #: a listing did not show (listing_tries). In seconds after the first listing ends.
     LISTING_DEADLINE = 60
     #: the seconds between two of those listings, the last again from then on
     LISTING_WAITS = (1, 2, 4, 8)
@@ -107,7 +115,7 @@ class PluginInstanceJob(abc.ABC):
     # not annotated as a PluginInstance yet: mypy would then flag each use of a relation
     # of it that may be null
     def __init__(self, plugin_instance):
-        """A job of ``plugin_instance``, a ``PluginInstance``."""
+        """Make a job of ``plugin_instance``, a ``PluginInstance``."""
         self.c_plugin_inst = plugin_instance
 
         self.str_job_id_prefix = ChrisInstance.load().job_id_prefix
@@ -133,13 +141,15 @@ class PluginInstanceJob(abc.ABC):
         ...
 
     def cancel_exec(self, error_code="", source=None):
-        """Cancel the plugin instance from the statuses ``source`` (any active one by
-        default; a status check gives the one it checked), with ``error_code`` when given,
-        and make sure its remote cleanup is scheduled: ``PluginInstance.cancel`` arms it
-        in the same UPDATE when the instance may have a job in the remote compute, and
-        logs the final status, and this then submits the cleanup's first job. An instance
-        that another writer has already ended only gets its cleanup scheduled, if nothing
-        did. Returns the ``StatusWrite``.
+        """Cancel the plugin instance, and make sure its remote cleanup is scheduled.
+
+        It cancels from the statuses ``source``: any active one by default. A status
+        check passes the status it checked. The cancel writes ``error_code`` when given.
+        ``PluginInstance.cancel`` arms the remote cleanup in the same UPDATE when the
+        instance may have a remote job, and logs the final status. This method then
+        submits the cleanup's first job if the cleanup was armed. An instance that
+        another writer has already ended only gets its cleanup scheduled if nothing has
+        scheduled it yet. Returns the ``StatusWrite``.
         """
         fields = {"error_code": error_code} if error_code else {}
         ended = self.c_plugin_inst.cancel(source, job_id=self.str_job_id, **fields)
@@ -152,11 +162,12 @@ class PluginInstanceJob(abc.ABC):
         return ended
 
     def end(self, to, source, error_code="", **fields):
-        """Move the plugin instance from the statuses ``source``, in which it has or may
-        have a job in the remote compute, to the terminal status ``to``, with
-        ``error_code`` when given and ``fields``, and its remote cleanup armed in the same
-        UPDATE; the winner then logs the final status and submits the cleanup's first
-        job. Returns the ``StatusWrite``.
+        """Move the plugin instance to the terminal status ``to``.
+
+        It moves from the statuses ``source``, in which it has or may have a job in the
+        remote compute. The write sets ``error_code`` when given, and ``fields``. It
+        arms the remote cleanup in the same UPDATE. The winner then logs the final
+        status and submits the cleanup's first job. Returns the ``StatusWrite``.
         """
         if error_code:
             fields["error_code"] = error_code
@@ -171,14 +182,13 @@ class PluginInstanceJob(abc.ABC):
         return ended
 
     def log_final_status(self):
-        """Log the terminal status, and the error code if any, that this job's write has
-        just given the plugin instance: the line that tells how the instance ended.
-        """
+        """Log the line that tells how the instance ended, as this job left it."""
         self.c_plugin_inst.log_final_status(self.str_job_id)
 
     def is_runnable(self):
-        """Whether the plugin instance is in the status this job runs in: a task for one that
-        another task has moved on, or cancelled, submits nothing.
+        """Tell whether the plugin instance is in the status this job runs in.
+
+        A task for one that another task has moved on, or cancelled, submits nothing.
         """
         if self.c_plugin_inst.status == self.status:
             return True
@@ -190,20 +200,12 @@ class PluginInstanceJob(abc.ABC):
         return False
 
     def previous_output_path(self, check: bool = True) -> str:
-        """The output folder of the previous plugin instance, the input of a 'ds' plugin's
-        job. With ``check``, on object storage, it first waits until a listing of the
-        folder finds as many objects as the previous instance has files and link files
-        registered there: a listing may miss objects written a moment before (eventual
-        consistency). Each listing stops once it has counted that many; listings are
-        LISTING_WAITS apart, and after LISTING_DEADLINE seconds without one that found
-        them all it raises, with CODE11. On a filesystem a listing finds what is there,
-        so nothing is checked.
-
-        The first job that sends the folder to the remote checks it: the copy job when
-        the remote needs one, and the plugin job after it does not check it again.
-        """
+        """Return the output folder of the previous instance, a 'ds' plugin's input."""
         output_path: str = self.c_plugin_inst.get_previous().get_output_path()
 
+        # With check, wait until a listing shows all of the folder (_wait_until_listed).
+        # Only the first job that sends it to the remote checks: the copy job when there
+        # is one. On a filesystem a listing finds what is there.
         if check and self.storage_env not in ("fslink", "filesystem"):
             self._wait_until_listed(output_path)
         return output_path
@@ -211,6 +213,9 @@ class PluginInstanceJob(abc.ABC):
     def _wait_until_listed(self, folder: str) -> None:
         job_id = self.str_job_id
         prefix = folder + "/"
+        # Wait until a listing finds as many objects as the folder has file and link
+        # file rows. An object store's listing may miss objects written a moment before
+        # (eventual consistency).
         count = (
             ChrisFile.objects.filter(fname__startswith=prefix).count()
             + ChrisLinkFile.objects.filter(fname__startswith=prefix).count()
@@ -218,6 +223,7 @@ class PluginInstanceJob(abc.ABC):
         if not count:
             return
 
+        # each listing stops once it has counted that many, LISTING_WAITS apart
         for _ in self.listing_tries():
             try:
                 if self._lists_at_least(folder, count):
@@ -230,6 +236,7 @@ class PluginInstanceJob(abc.ABC):
                     f"in {folder}, detail: {str(e)}"
                 )
 
+        # none found them all within LISTING_DEADLINE seconds
         logger.error(
             f"[CODE11,{job_id}]: Error while listing storage files in "
             f"{folder}, detail: Presumable eventual consistency problem"
@@ -238,9 +245,11 @@ class PluginInstanceJob(abc.ABC):
         raise NameError("Presumable eventual consistency problem.")
 
     def _lists_at_least(self, folder: str, count: int) -> bool:
-        """Whether a listing of ``folder`` finds ``count`` objects, listing no further. A
-        name with commas is not counted: a listing may still show one that the folder's
-        registration renamed, in place of a new name it does not show yet.
+        """Tell whether a listing of ``folder`` finds ``count`` objects.
+
+        It lists no further. A name with commas is left out of the count: the
+        folder's registration renamed it. A listing may still show the old name in
+        place of the new one.
         """
         start, listed = len(folder) + 1, 0
 
@@ -252,13 +261,14 @@ class PluginInstanceJob(abc.ABC):
         return False
 
     def listing_tries(self) -> Iterator[None]:
-        """When to list a folder in storage that may not show yet all the objects a job
-        expects there: an object store's listings are eventually consistent, and a
-        network filesystem's caches can lag the writes of another node. It yields before
-        each listing, the first at once, the next ones after each of LISTING_WAITS (the
-        last again from then on), as long as a listing can start within LISTING_DEADLINE
-        seconds of the end of the first one. The caller stops once a listing has found
-        them all.
+        """Yield when to list a folder in storage that may not show all its objects yet.
+
+        The objects are those a job expects there. An object store's listings are
+        eventually consistent. A network filesystem's caches can lag the writes of
+        another node. It yields before each listing: the first at once, the next ones
+        after each of LISTING_WAITS. The last wait repeats from then on. It goes on as
+        long as a listing can start within LISTING_DEADLINE seconds of the end of the
+        first one. The caller stops once a listing has found them all.
         """
         yield
         deadline = time.monotonic() + self.LISTING_DEADLINE
@@ -272,12 +282,14 @@ class PluginInstanceJob(abc.ABC):
             yield
 
     def submitted(self, to=None, **fields):
-        """Record what a successful submission returned (``fields``), moving the plugin
-        instance to the status ``to`` when given, as long as it is still in this job's
-        status. When it is not and it was cancelled meanwhile, the job just submitted may
-        be the only one left in the remote, so its cleanup is scheduled again, also after it
-        completed; another status means another task got there first, and nothing is left
-        to do. Returns the ``StatusWrite``.
+        """Record what a successful submission returned (``fields``).
+
+        It also moves the plugin instance to the status ``to`` when given. The write
+        happens only while the instance is still in this job's status. When it is not
+        and it was cancelled meanwhile, the job just submitted may be the only one left
+        in the remote. So its cleanup is scheduled again, also after it completed.
+        Another status means another task got there first, and nothing is left to do.
+        Returns the ``StatusWrite``.
         """
         if to is None:
             written = self.c_plugin_inst.update_if_status(self.status, **fields)
@@ -289,14 +301,16 @@ class PluginInstanceJob(abc.ABC):
         return written
 
     def enqueue_run(self, job_class_name, moved_to=None):
-        """Have a task submit the job of the class named ``job_class_name`` for the plugin
-        instance: the status checks of the copy, plugin and upload jobs never submit one
-        themselves. ``moved_to`` is the status the caller has just moved the instance to,
-        where only that task moves it on: a task that cannot be published then cancels the
-        instance (publish_or_cancel). Without it, a publish that fails only raises: the
-        next status check submits a job again, as the periodic task does the remote
-        cleanup's. The delete job of the remote cleanup has a task of its own, on the
-        cleanup's queue, and its status check, on that queue too, submits it again itself
+        """Have a task submit the job of the class named ``job_class_name``.
+
+        The job is for the plugin instance. A status check of a copy, plugin or upload
+        job has a job submitted only through this. ``moved_to`` is the status the
+        caller has just moved the instance to, where only that task moves it on. When
+        that task cannot be published, ``publish_or_cancel`` cancels the instance.
+        Without ``moved_to``, a publish that fails only raises. The next status check
+        then has the job submitted again, as the periodic task does for the remote
+        cleanup. The delete job of the remote cleanup has a task of its own, on the
+        cleanup's queue. Its status check, on that queue too, submits it again itself
         when the remote does not have it.
         """
         from plugininstances.tasks import (
@@ -320,10 +334,11 @@ class PluginInstanceJob(abc.ABC):
             )
 
     def enqueue_registration(self):
-        """Have a task register the plugin instance's output files, on the queue of
-        registrations: a status check never registers them itself. The caller has just moved
-        the instance to 'registeringFiles', where only that task moves it on, so a task that
-        cannot be published cancels the instance (publish_or_cancel).
+        """Have a task on the queue of registrations register the output files.
+
+        A status check never registers them itself. The caller has just moved the
+        instance to 'registeringFiles', where only that task moves it on. So a task that
+        cannot be published cancels the instance (``publish_or_cancel``).
         """
         from plugininstances.tasks import (
             publish_or_cancel,
@@ -346,10 +361,12 @@ class PluginInstanceJob(abc.ABC):
     def submitted_elsewhere(
         self, job_type: JobType, kind: str, error: PfconRequestException
     ) -> dict | None:
-        """After a submission of the ``kind`` job (copy, plugin, upload, data delete) that
-        raised ``error``: the remote's status response for the job when another task (or
-        an earlier try of this one that timed out) submitted it, which is no failure (a
-        warning), or None, with the CODE01 error, when the remote has no such job.
+        """Return the remote's status response when a job's submission raised ``error``.
+
+        The job is of the ``kind`` given: copy, plugin, upload or data delete. It
+        returns that response when another task submitted the job, or an earlier try of
+        this one that timed out. That is no failure, only a warning. It returns None,
+        with the CODE01 error, when the remote has no such job.
         """
         job_id, pfcon_url = self.str_job_id, self.pfcon_client.url
         d_resp = self.job_exists(job_type)
@@ -368,20 +385,17 @@ class PluginInstanceJob(abc.ABC):
         return d_resp
 
     def job_exists(self, job_type: JobType) -> dict | None:
-        """The remote's status response for this job, or None when it has none (or does not
-        answer): a submission that failed may still have created the job, as when two
-        tasks submitted it at once and the remote refused only the second container.
-        """
+        """Return the remote's status response for this job, if it has one."""
+        # A submission that failed may still have created the job. Two tasks may have
+        # submitted it at once, and the remote refused only the second container.
         try:
             return self._get_status(job_type, self.str_job_id)
         except PfconRequestException:
-            return None
+            return None  # no such job, or no answer
 
     @abc.abstractmethod
     def delete(self):
-        """Delete the job from the remote compute. It connects to the
-        remote compute service to delete the job.
-        """
+        """Delete the job from the remote compute, connecting to its service."""
         ...
 
     @abc.abstractmethod
@@ -434,16 +448,14 @@ class PluginInstanceJob(abc.ABC):
         return d_jobStatusSummary
 
     def schedule_remote_cleanup(self, rearm=False):
-        """Schedule a remote cleanup operation to delete storeBase data and all containers
-        from the remote compute environment, for a plugin instance in a terminal status
-        whose cleanup has not started (or, with ``rearm``, has ended: a job submitted after
-        it). Sets the remote_cleanup_status to 'deletingData' and submits the first
-        PluginInstanceDeleteJob. Returns whether this call scheduled it.
-        """
+        """Schedule the remote cleanup, and return whether this call scheduled it."""
+        # Only for a terminal status whose cleanup has not started or, with rearm, has
+        # ended. A caller rearms when it may have left something after the cleanup ran,
+        # such as a new job. The cleanup deletes storeBase data and all containers.
         if not self.c_plugin_inst.arm_remote_cleanup(rearm=rearm):
             return False
 
-        self._submit_remote_cleanup()
+        self._submit_remote_cleanup()  # the first PluginInstanceDeleteJob
         return True
 
     def _submit_remote_cleanup(self):
@@ -451,10 +463,12 @@ class PluginInstanceJob(abc.ABC):
         self.enqueue_run("PluginInstanceDeleteJob")
 
     def delete_all_remote_containers(self) -> Optional[bool]:
-        """Delete all remote containers (copy, plugin, upload, delete) for this plugin
-        instance's job from the remote compute environment. Returns True if all
-        deletions succeeded, False if any failed, and None at the first one the remote
-        does not answer, without trying the others.
+        """Delete all the remote containers of this plugin instance's job.
+
+        They are its copy, plugin, upload and delete containers in the remote compute
+        environment. Returns True if all deletions succeeded and False if any failed. It
+        returns None at the first one the remote does not answer, without trying the
+        others.
         """
         job_id = self.str_job_id
         cr = self.c_plugin_inst.compute_resource
@@ -484,10 +498,9 @@ class PluginInstanceJob(abc.ABC):
                 all_succeeded = False
         return all_succeeded
 
-    #: what pfcon answers only once it has accepted a request's token (it checks the
-    #: token before any job endpoint and refuses a bad one with 401,
-    #: ``PfconRequestInvalidTokenException``): no such job, or one that must wait for
-    #: another of the instance. Refreshing the token cannot change those answers.
+    #: What pfcon answers once it accepted a request's token: no such job, or one that
+    #: waits for another of the instance. A bad token gets 401 before any job endpoint
+    #: (PfconRequestInvalidTokenException). A new token changes neither answer.
     ANSWERS_AFTER_AUTH = (404, 409)
 
     def _refresh_compute_resource_auth_token(self):
@@ -508,8 +521,17 @@ class PluginInstanceJob(abc.ABC):
         dfile: io.BytesIO | None = None,
         timeout: int = 200,
     ) -> dict:
-        """Submit job to a remote pfcon service. The job's description and pfcon's response
-        are logged at DEBUG.
+        """Submit a job to a remote pfcon service.
+
+        The job's description and pfcon's response are logged at DEBUG.
+
+        FIXME HACK: under some conditions, the requests library produces a "Connection
+        Aborted" error instead of a 401 response. This happens when pfcon responds
+        eagerly to an invalid token and closes the connection. The temporary workaround,
+        in the legacy branch, is to catch a wider range of exceptions. Ideally it would
+        try again only when the token is known to be invalid
+        (PfconRequestInvalidTokenException). But that exception is not raised in all the
+        situations where it should be.
         """
         logger.debug(
             "Description of %s job %s: %s",
@@ -535,15 +557,7 @@ class PluginInstanceJob(abc.ABC):
             if self.pfcon_client.requires_copy_job or e.code in self.ANSWERS_AFTER_AUTH:
                 raise
             else:  # legacy behavior
-                # FIXME HACK
-                # Under some conditions, the requests library will produce a
-                # "Connection Aborted" error instead of a 401 response. This happens when
-                # pfcon responds eagerly to an invalid token and closes the connection.
-                # The temporary workaround is to catch a wider range of Exceptions here.
-                # Ideally we only want to try again in the event that we know the token is
-                # invalid, PfconRequestInvalidTokenException, however this exception
-                # is not correctly raised in all the situations where it should be.
-                #
+                # FIXME HACK: a wider catch than an invalid token (see the docstring)
                 logger.exception(
                     f"Error while submitting {job_type} job {job_id} to pfcon "
                     f"url -->{self.pfcon_client.url}<--, auth token might have "
@@ -559,7 +573,10 @@ class PluginInstanceJob(abc.ABC):
         return d_resp
 
     def _get_status(self, job_type: JobType, job_id: str, timeout: int = 100) -> dict:
-        """Get job status from a remote pfcon service. pfcon's response is logged at DEBUG."""
+        """Get a job's status from a remote pfcon service.
+
+        pfcon's response is logged at DEBUG.
+        """
         d_resp: dict
         try:
             d_resp = self.pfcon_client.get_job_status(job_type, job_id, timeout)
@@ -621,8 +638,10 @@ class PluginInstanceJob(abc.ABC):
                 self.pfcon_client.delete_job(job_type, job_id, timeout)
 
     def _job_has_timeout(self) -> bool:
-        """Check if a job has timed out. If the associated job's execution time exceeds
-        the maximum set for the remote compute environment then the job has timed out.
+        """Check whether the job has timed out.
+
+        It has when its execution time exceeds the maximum set for the remote compute
+        environment.
         """
         max_job_exec_sec = self.c_plugin_inst.compute_resource.max_job_exec_seconds
 

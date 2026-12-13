@@ -41,8 +41,10 @@ CHRIS_SUPERUSER_PASSWORD = settings.CHRIS_SUPERUSER_PASSWORD
 
 
 def assemble(job, step, plugin_files=frozenset()):
-    """Run ``step(assembly)`` as the registration of ``job`` runs its assembly of the output
-    (``_assemble_output``), and insert the rows still due. Returns the file registrar.
+    """Run ``step(assembly)`` as the registration of ``job`` runs its output assembly.
+
+    That is how ``_assemble_output`` runs it. Then insert the rows still due. Return the
+    file registrar.
     """
     output = job.c_plugin_inst.get_output_path()
     owner = job.c_plugin_inst.owner
@@ -53,7 +55,7 @@ def assemble(job, step, plugin_files=frozenset()):
 
 
 def input_walker(job):
-    """The ``InputWalker`` that ``job`` walks its inputs with."""
+    """Return the walker that a job walks its inputs with."""
     return InputWalker(job.storage_manager, job._link_targets(), job.fail)
 
 
@@ -178,9 +180,11 @@ class PluginInstanceAppJobTests(TestCase):
         )
 
     def _files_check_job(self, *listings):
-        """An app job registering files whose walks of its output in a mocked storage find
-        ``listings`` one after another (the last one from then on), of 1 byte each, and
-        whose job JSON lists 'a.txt' and 'sub/b.txt' in it.
+        """Make an app job registering files, with its output in a mocked storage.
+
+        The walks of its output find ``listings`` one after another, the last one from
+        then on. Each file has 1 byte. Its job JSON lists 'a.txt' and 'sub/b.txt' in the
+        output.
         """
         user = User.objects.get(username=self.username)
         plugin = Plugin.objects.get(meta__name=self.plugin_fs_name)
@@ -316,8 +320,9 @@ class PluginInstanceAppJobTests(TestCase):
 
     @tag("integration", "error-pfcon")
     def test_integration_plugin_job_can_run_and_check_exec_status(self):
-        """Test whether the plugin job can run copy and plugin app jobs and check
-        execution status.
+        """Test whether the plugin job can run copy and plugin app jobs.
+
+        It must also check execution status.
         """
         self.compute_resource.compute_requires_copy_job = True
         self.compute_resource.save(update_fields=["compute_requires_copy_job"])
@@ -509,8 +514,10 @@ class PluginInstanceAppJobTests(TestCase):
         return pl_inst
 
     def _registering_job(self, pl_inst, size, remote_status="finishedSuccessfully"):
-        """An app job for ``pl_inst`` whose remote says the job ended with ``remote_status``,
-        whose remote fetch is bypassed and whose registration finds ``size`` bytes.
+        """Make an app job for ``pl_inst`` whose registration finds ``size`` bytes.
+
+        Its remote says the job ended with ``remote_status``, and its remote fetch is
+        bypassed.
         """
         job = pluginjobs.PluginInstanceAppJob(pl_inst)
         job._get_status = mock.Mock(return_value={"compute": {"status": remote_status}})
@@ -525,9 +532,10 @@ class PluginInstanceAppJobTests(TestCase):
         return job
 
     def test_register_output_on_success_persists_size(self):
-        """Test whether the size accumulated while registering output files is saved
-        to the DB. Regression test: 'size' was missing from the closing save's
-        update_fields, so every instance reported size=0 through the API.
+        """Test that the registration saves the size of the files it registered.
+
+        Regression test: 'size' was missing from the closing save's update_fields, and
+        every instance showed size=0 through the API.
         """
         pl_inst = self._create_plugin_inst()
         job = self._registering_job(pl_inst, 1024)
@@ -543,9 +551,7 @@ class PluginInstanceAppJobTests(TestCase):
         job.enqueue_run.assert_called_once_with("PluginInstanceDeleteJob")
 
     def test_register_output_on_error_persists_size(self):
-        """Same regression as above for the error path: files registered before the
-        job is marked finishedWithError must still have their size persisted.
-        """
+        """Test whether the size is saved too when the job finished with an error."""
         pl_inst = self._create_plugin_inst()
         job = self._registering_job(pl_inst, 512, "finishedWithError")
 
@@ -820,8 +826,9 @@ class PluginInstanceAppJobTests(TestCase):
         self.assertEqual(inserts, [[False], []])
 
     def _link(self, pl_inst, *targets):
-        """Have a run of the registration of ``pl_inst`` write link files in its output
-        folder to ``targets``, its objects deleted at the end of the test.
+        """Have a registration run of ``pl_inst`` write link files to ``targets``.
+
+        They go in its output folder. Its objects are deleted at the end of the test.
         """
         job = pluginjobs.PluginInstanceAppJob(PluginInstance.objects.get(pk=pl_inst.pk))
         self.addCleanup(self.storage_manager.delete_path, pl_inst.get_output_path())
@@ -950,8 +957,10 @@ class PluginInstanceAppJobTests(TestCase):
         job.enqueue_run.assert_called_once_with("PluginInstanceDeleteJob")
 
     def test_a_link_file_to_a_path_its_owner_may_not_access_is_refused(self):
-        """Test whether the registration refuses to write a link file to a path the plugin
-        instance owner is not allowed to access.
+        """Test whether the registration refuses to write a forbidden link file.
+
+        The link file points to a path the plugin instance owner is not allowed to
+        access.
         """
         pl_inst = self._create_plugin_inst("registeringFiles")
         job = pluginjobs.PluginInstanceAppJob(pl_inst)
@@ -979,8 +988,10 @@ class PluginInstanceAppJobTests(TestCase):
         )
 
     def test_a_walk_of_an_input_refuses_an_unauthorized_link(self):
-        """Test whether the walk of a plugin instance's input refuses to follow a ChRIS link
-        file pointing to a path the plugin instance owner is not allowed to access.
+        """Test whether the walk of an instance's input refuses an unauthorized link.
+
+        The walk must not follow a ChRIS link file pointing to a path the plugin
+        instance owner is not allowed to access.
         """
         pl_inst = self._create_plugin_inst("started")
         job = pluginjobs.PluginInstanceAppJob(pl_inst)
@@ -1008,8 +1019,9 @@ class PluginInstanceAppJobTests(TestCase):
         )
 
     def test_a_walk_of_an_input_follows_an_authorized_link(self):
-        """Test whether the walk of a plugin instance's input still follows a ChRIS link
-        file pointing to a path the plugin instance owner is allowed to access.
+        """Test whether the walk of an instance's input still follows a ChRIS link.
+
+        The link file points to a path the plugin instance owner is allowed to access.
         """
         user = User.objects.get(username=self.username)
         pl_inst = self._create_plugin_inst("started")
@@ -1044,9 +1056,11 @@ class PluginInstanceAppJobTests(TestCase):
         self.assertEqual(pl_inst.error_code, "")
 
     def test_a_walk_lists_a_sibling_whose_name_starts_alike(self):
-        """Test whether the walk of an input lists a linked folder whose name starts with
-        the name of a folder listed already (data_2 after data), but not again a folder
-        in the tree of one listed already, and reads each link file once.
+        """Test whether the walk of an input lists a linked folder named alike.
+
+        Its name starts with the name of a folder listed already (data_2 after data).
+        The walk does not list again a folder in the tree of one listed already. It
+        reads each link file once.
         """
         pl_inst = self._create_plugin_inst("started")
         job = pluginjobs.PluginInstanceAppJob(pl_inst)
@@ -1086,9 +1100,10 @@ class PluginInstanceAppJobTests(TestCase):
 
     @tag("integration")
     def test_integration_register_output_files_refuses_remote_link_file(self):
-        """Test whether _register_output_files refuses to register a .chrislink file
-        coming from the remote compute and deletes it from storage, while still
-        registering regular output files.
+        """Test whether _register_output_files refuses a remote .chrislink file.
+
+        The file comes from the remote compute and is deleted from storage. The regular
+        output files are still registered.
         """
         user = User.objects.get(username=self.username)
         plugin = Plugin.objects.get(meta__name=self.plugin_fs_name)
@@ -1132,9 +1147,10 @@ class PluginInstanceAppJobTests(TestCase):
         self.storage_manager.delete_path(outputdir)
 
     def test_register_output_files_fails_when_link_delete_fails(self):
-        """Test whether _register_output_files fails the job (sets CODE07 and
-        propagates the exception) when a refused remote link file cannot be
-        deleted from storage.
+        """Test whether _register_output_files fails the job when a link delete fails.
+
+        A refused remote link file that cannot be deleted from storage sets CODE07. The
+        exception propagates.
         """
         pl_inst = self._create_plugin_inst("started")
         job = pluginjobs.PluginInstanceAppJob(pl_inst)
@@ -1161,9 +1177,10 @@ class PluginInstanceAppJobTests(TestCase):
 
     @tag("integration")
     def test_integration_register_output_files_keeps_cube_generated_link_file(self):
-        """Test whether _register_output_files preserves legit ChRIS link files
-        created by CUBE for 'unextpath'/'ts' flows,
-        i.e. the registration neither registers nor deletes them.
+        """Test whether _register_output_files preserves CUBE's own ChRIS link files.
+
+        CUBE creates these legit link files for 'unextpath'/'ts' flows. The registration
+        neither registers nor deletes them.
         """
         user = User.objects.get(username=self.username)
         plugin = Plugin.objects.get(meta__name=self.plugin_fs_name)
@@ -1220,16 +1237,19 @@ class PluginInstanceAppJobTests(TestCase):
 
 
 class RegistrationSizeTests(PluginInstanceFixture, TestCase):
-    """PluginInstanceAppJob.registers_at_most: on a mocked storage, what it lists, how much of
-    it and what it answers; on the stack's storage, that it counts what a registration of
-    the same output registers. And the 'ts' parameters it reads.
+    """Tests of PluginInstanceAppJob.registers_at_most.
+
+    On a mocked storage they check what it lists, how much of it and what it answers. On
+    the stack's storage they check that it counts what a registration of the same output
+    registers. They also check the 'ts' parameters it reads.
     """
 
     def job(self, inst, listings, unextpaths=(), inputs=()):
-        """An app job of ``inst`` whose storage lists ``listings[path]`` (as much of it as
-        the limit asked lets; an output's path is asked with a slash, as a folder), whose
-        'unextpath' parameter names ``unextpaths`` and, as a 'ts' plugin's, whose input
-        instances are ``inputs``.
+        """Make an app job of ``inst`` whose storage lists ``listings[path]``.
+
+        It lists as much of it as the limit asked lets. An output's path is asked with a
+        slash, as a folder. Its 'unextpath' parameter names ``unextpaths``. As a 'ts'
+        plugin's job, its input instances are ``inputs``.
         """
         job = pluginjobs.PluginInstanceAppJob(inst)
         job.storage_manager = mock.Mock()
@@ -1312,18 +1332,18 @@ class RegistrationSizeTests(PluginInstanceFixture, TestCase):
         connect_storage(settings).delete_path(path)
 
     def _upload(self, path, names):
-        """Upload a small object at each of ``names`` under ``path`` in the stack's storage,
-        deleted at the end of the test.
-        """
+        """Upload a small object for each name under a path in the stack's storage."""
+        # the objects are deleted at the end of the test
         self.addCleanup(self._delete, path)
         storage = connect_storage(settings)
         for name in names:
             storage.upload_obj(f"{path}/{name}", b"x")
 
     def _register_for_real(self, job, names=()):
-        """Run ``job``'s registration on the stack's storage and database, its remote mocked:
-        the job ended successfully and its JSON lists ``names`` in the output. Returns how
-        many files and link files it registered.
+        """Run ``job``'s registration on the stack's storage and database.
+
+        Its remote is mocked: the job ended successfully and its JSON lists ``names`` in
+        the output. Return how many files and link files it registered.
         """
         output = job.c_plugin_inst.get_output_path()
         job._get_status = mock.Mock(

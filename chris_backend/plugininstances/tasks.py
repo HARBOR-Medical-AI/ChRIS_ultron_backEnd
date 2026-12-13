@@ -44,28 +44,37 @@ CHECKED_JOB_CLASSES = {
 # how many times a registration that reached its soft time limit runs again
 REGISTRATION_RETRIES = 2
 
-#: how long a deletion of an instance's remote containers holds the instance's lock at
-#: most: the hard time limit of the cleanup's tasks, which ends a run sooner
+#: the longest a deletion of an instance's remote containers holds the instance's
+#: lock. It is the hard time limit of the cleanup's tasks, which ends a run sooner.
 CONTAINER_DELETION_LOCK_TTL = time_limits(CLEANUP)[1]
 
 
 class PublishError(Exception):
-    """A task that had to go out could not be published (the broker does not answer), so the
-    work it was for was given up.
+    """Signal that a task that had to go out could not be published.
+
+    The broker does not answer, so the work the task was for was given up.
     """
 
 
 def publish_or_cancel(plg_inst, status, publish, *args, job_id=None, **kwargs):
-    """Publish a task for ``plg_inst`` by calling ``publish`` (the task's ``delay`` or
-    ``apply_async``) with ``args`` and ``kwargs``. The caller has just moved the instance
-    to ``status``, where only that task moves it on. When the task cannot be published
-    (the broker refused it through Celery's publish retries, or the soft time limit cut a
-    publish to a broker that hangs), nothing ever would: the instance is cancelled from
-    ``status`` with CODE01, its remote cleanup armed in the same UPDATE for the periodic
-    task to submit, and PublishError raised. A task the broker stored after all finds the
-    instance cancelled and does nothing; one that ran first has moved the instance on, so
-    the cancel loses and the publish counts as made (a WARNING, None returned).
-    ``job_id`` names its jobs in the log, read from the ``ChrisInstance`` when not given.
+    """Publish a task for ``plg_inst``, or cancel the instance when that fails.
+
+    Call ``publish`` with ``args`` and ``kwargs``: it is the task's ``delay`` or
+    ``apply_async``. The caller has just moved the instance to ``status``, where only
+    that task moves it on.
+
+    When the task cannot be published, nothing ever would move the instance on. Either
+    the broker refused it through Celery's publish retries, or the soft time limit cut a
+    publish to a broker that hangs. Then the instance is cancelled from ``status`` with
+    CODE01 and PublishError is raised. The same UPDATE arms its remote cleanup for the
+    periodic task to submit.
+
+    A task the broker stored after all finds the instance cancelled and does nothing. A
+    task that ran first has moved the instance on, so the cancel loses. The publish then
+    counts as made: a WARNING is logged and None returned.
+
+    ``job_id`` names its jobs in the log. It is read from the ``ChrisInstance`` when not
+    given.
     """
     try:
         return publish(*args, **kwargs)
@@ -141,8 +150,9 @@ def check_plugin_instance_job_exec_status(plg_inst_id, job_class_name):
         plg_inst_job.check_exec_status()
 
 
-#: how many times a cancel that failed (the database or the storage gone, say) tries again,
-#: after a random wait of up to one, two, then four seconds (Celery's backoff, jittered)
+#: how many times a cancel that failed tries again (the database or the storage gone,
+#: say). Each try first waits at random up to one second, then two, then four
+#: (Celery's jittered backoff).
 CANCEL_RETRIES = 3
 
 
@@ -150,13 +160,15 @@ CANCEL_RETRIES = 3
 def cancel_plugin_instance_job(
     plg_inst_id, job_class_name=None, error_code="", source=None
 ):
-    """Cancel the execution of the job corresponding to this plugin instance, from the
-    statuses ``source`` (any active one by default), with ``error_code`` when given, and
-    make sure its remote cleanup is scheduled.
-    If job_class_name is not provided it is auto-detected from the instance status.
-    A failure is tried again a few times, apart, and then left: the sweeps cancel an
-    instance still stuck in 'scheduled' or 'registeringFiles' later, while one in another
-    status stays as it is (HARBOR-planning #158).
+    """Cancel a plugin instance's job and make sure its remote cleanup is scheduled.
+
+    It cancels from the statuses ``source``, any active one by default. It sets
+    ``error_code`` when given. Without ``job_class_name``, the job class comes from the
+    instance's status and its compute resource.
+
+    A failure is tried again CANCEL_RETRIES times, with a growing wait, and then left.
+    The sweeps cancel an instance still stuck in 'scheduled' or 'registeringFiles'
+    later. One in another status stays as it is (HARBOR-planning #158).
     """
     try:
         plugin_inst = PluginInstance.objects.get(pk=plg_inst_id)
@@ -174,8 +186,9 @@ def cancel_plugin_instance_job(
 
 
 def _detect_job_class_name(plugin_inst):
-    """Auto-detect the appropriate job class name based on the plugin instance's current
-    status and compute resource configuration.
+    """Auto-detect the appropriate job class name of a plugin instance.
+
+    It depends on the instance's current status and its compute resource configuration.
     """
     cr = plugin_inst.compute_resource
     status = plugin_inst.status
@@ -190,19 +203,23 @@ def _detect_job_class_name(plugin_inst):
 
 @shared_task
 def register_plugin_instance_output(plg_inst_id):
-    """Register the output files of a plugin instance in 'registeringFiles', the status a
-    status check moved it to when its job ended, and end it (see
-    PluginInstanceAppJob.register_output), when they are REGISTER_FAST_MAX_FILES at most.
-    Any other registration goes on to register_large_plugin_instance_output, on a queue of
-    its own, so that registrations of many files never hold every slot of the worker of
-    this one's queue; so does one that reaches this queue's short soft time limit, as its
-    next attempt.
+    """Register the output files of a plugin instance in 'registeringFiles'.
 
-    The messages of both are acknowledged once the task ends and run again when its worker
-    dies, so a delivery that a newer one overtook writes nothing. On the soft time limit of
-    register_large_plugin_instance_output a registration leaves the instance in
-    'registeringFiles' and runs again, until it has had REGISTRATION_RETRIES + 1 attempts
-    in all, then cancels it with CODE13.
+    A status check moved the instance to that status when its job ended. This task
+    registers the files and ends the instance (see
+    PluginInstanceAppJob.register_output), when there are REGISTER_FAST_MAX_FILES files
+    at most.
+
+    Any other registration goes on to register_large_plugin_instance_output, on a queue
+    of its own. One that reaches this queue's short soft time limit goes there too, as
+    its next attempt. Registrations of many files thus never hold every slot of this
+    queue's worker.
+
+    The messages of both are acknowledged once the task ends. A worker that dies leaves
+    its message to run again. A delivery that a newer one has overtaken writes nothing.
+    On the soft time limit of register_large_plugin_instance_output, a registration
+    leaves the instance in 'registeringFiles' and runs again. Once it has had
+    REGISTRATION_RETRIES + 1 attempts in all, it cancels the instance with CODE13.
     """
     job = _registration_job(plg_inst_id)
     if job is None:
@@ -231,17 +248,16 @@ def register_plugin_instance_output(plg_inst_id):
 
 @shared_task
 def register_large_plugin_instance_output(plg_inst_id):
-    """Register the output files of a plugin instance as register_plugin_instance_output
-    does, for the registrations it sends on.
-    """
+    """Run a registration that register_plugin_instance_output sends on."""
     job = _registration_job(plg_inst_id)
     if job is not None:
         _register_output(register_large_plugin_instance_output, job)
 
 
 def _registration_job(plg_inst_id):
-    """The app job of the plugin instance with id ``plg_inst_id``, or None when the instance
-    is gone or no longer registering files.
+    """Return the app job of the plugin instance with id ``plg_inst_id``.
+
+    Return None when the instance is gone or no longer registering files.
     """
     try:
         plugin_inst = PluginInstance.objects.get(pk=plg_inst_id)
@@ -259,11 +275,12 @@ def _registration_job(plg_inst_id):
 
 
 def _reason_to_send_on(job):
-    """Why ``job``'s registration is not one for the register queue, or None when it is: it
-    registers REGISTER_FAST_MAX_FILES files at most
-    (PluginInstanceAppJob.registers_at_most).
-    A count that fails, even by the soft time limit, sends it on: the registration that
-    the other queue runs then reports what fails.
+    """Return why ``job``'s registration is not one for the register queue.
+
+    Return None when it is: it registers REGISTER_FAST_MAX_FILES files at most
+    (PluginInstanceAppJob.registers_at_most). A count that fails, even by the soft time
+    limit, sends it on. The registration that the other queue runs then reports what
+    fails.
     """
     try:
         if job.registers_at_most(REGISTER_FAST_MAX_FILES):
@@ -283,13 +300,22 @@ def _reason_to_send_on(job):
 
 
 def _register_output(task, job, again=None):
-    """Run ``job``'s registration in ``task``, and when it ends the instance
-    'finishedSuccessfully', schedule the ready waiting instances of its feed
-    (_schedule_followers). On its soft time limit run it again at once, as a message of
-    ``again`` when given (another task, which takes it as its next attempt), else of
-    ``task`` itself; once it has had REGISTRATION_RETRIES + 1 attempts, cancel the
+    """Run ``job``'s registration in ``task``, then schedule what it made ready.
+
+    When the run ends the instance 'finishedSuccessfully', schedule the ready waiting
+    instances of its feed (_schedule_followers).
+
+    On its soft time limit, run it again at once. It runs as a message of ``again``
+    when given, else of ``task`` itself. ``again`` is another task, which takes the run
+    as its next attempt. Once it has had REGISTRATION_RETRIES + 1 attempts, cancel the
     instance with CODE13 instead. A run that a newer one or a cancel has overtaken does
     neither.
+
+    The next attempt is a message of its own rather than Task.retry. Task.retry turns a
+    publish that fails into a Reject that no failure handler sees. The message also goes
+    out at once. A message with a countdown waits in its worker's memory, outside the
+    reserved tasks that --disable-prefetch counts. That worker would take another task
+    meanwhile, and the next attempt would wait behind it.
     """
     try:
         job.register_output()
@@ -306,11 +332,7 @@ def _register_output(task, job, again=None):
         if attempt >= REGISTRATION_RETRIES:
             job.give_up_registration("CODE13")
         else:
-            # a message of its own rather than Task.retry, which turns a publish that
-            # fails into a Reject that no failure handler sees; and at once: a message
-            # with a countdown waits in its worker's memory outside the reserved tasks
-            # that --disable-prefetch counts, so that worker would take another task
-            # meanwhile and the next attempt would wait behind it
+            # not Task.retry, and no countdown: see the docstring
             next_task = again if again is not None else task
             publish_or_cancel(
                 job.c_plugin_inst,
@@ -327,9 +349,11 @@ def _register_output(task, job, again=None):
 
 
 def _schedule_followers(plugin_inst):
-    """Schedule at once the waiting instances of the feed of ``plugin_inst``, which just
-    finished successfully, that are ready now, rather than at the next pass of the beat's
-    schedule_waiting_plugin_instances, which a failure here leaves those still waiting to.
+    """Schedule at once the ready waiting instances of the feed of ``plugin_inst``.
+
+    ``plugin_inst`` just finished successfully. Its followers are scheduled now rather
+    than at the next pass of the beat's schedule_waiting_plugin_instances. A failure
+    here leaves them waiting for that pass.
     """
     try:
         schedule_ready_plugin_instances(feed_id=plugin_inst.feed_id)
@@ -351,9 +375,7 @@ def run_plugin_instance_cleanup_job(plg_inst_id):
 
 @shared_task(base=DedupedTask)
 def check_plugin_instance_cleanup_job(plg_inst_id):
-    """Check the data delete job of a plugin instance's remote cleanup, and submit it again
-    when it is not there.
-    """
+    """Check a remote cleanup's data delete job, and submit it again if missing."""
     plugin_inst = _cleanup_instance(plg_inst_id)
     if plugin_inst is not None:
         PluginInstanceDeleteJob(plugin_inst).check_exec_status()
@@ -374,10 +396,12 @@ def _cleanup_instance(plg_inst_id):
 @shared_task(base=DedupedTask)
 @single_instance(CONTAINER_DELETION_LOCK_TTL, key_args=1)
 def delete_plugin_instance_containers_from_remote(plg_inst_id):
-    """Delete all remote containers for a plugin instance's job from the remote compute
-    environment. Updates cleanup status accordingly. One run per instance at a time: a
-    run can outlast the pending marker that keeps the periodic task from publishing
-    another one, and two would count each failure twice.
+    """Delete all remote containers of a plugin instance's job.
+
+    They are deleted from the remote compute environment, and the cleanup status is
+    updated accordingly. One run per instance goes at a time. A run can outlast the
+    pending marker that keeps the periodic task from publishing another one. Two runs
+    would count each failure twice.
     """
     try:
         plugin_inst = PluginInstance.objects.get(pk=plg_inst_id)
@@ -402,23 +426,23 @@ def delete_plugin_instance_containers_from_remote(plg_inst_id):
 @shared_task
 @single_instance(60)
 def schedule_waiting_plugin_instances():
-    """Schedule the jobs of every plugin instance in 'waiting' whose parents all finished
-    successfully (schedule_ready_plugin_instances): those a registration that ended did
-    not schedule already.
-    """
+    """Schedule every waiting instance whose parents all finished successfully."""
+    # those that a registration which ended did not schedule already
     schedule_ready_plugin_instances()
 
 
 def schedule_ready_plugin_instances(feed_id=None):
-    """Schedule the jobs corresponding to the plugin instances in 'waiting' DB status, those
-    of the feed with id ``feed_id`` when given, whose previous plugin instance is in
-    'finishedSuccessfully' DB status. However, if the plugin instance is of type 'ts' all
-    the ancestor plugin instances with id in the list given by the plugininstances
-    parameter must also be in 'finishedSuccessfully' DB status. Each moves from 'waiting'
-    once, whoever else schedules it meanwhile (schedule_plugin_instance), and one that
-    cannot be scheduled (its compute resource deleted, say) is logged and stops no other;
-    a run task that cannot be published ends the pass (PublishError), which leaves the
-    others waiting for the next.
+    """Schedule the jobs of the plugin instances in 'waiting' DB status that are ready.
+
+    With ``feed_id``, only the instances of that feed are scheduled. An instance is
+    ready when its previous plugin instance is in 'finishedSuccessfully' DB status. A
+    plugin instance of type 'ts' also needs its ancestors in that status. Those are the
+    instances with an id in the list of its plugininstances parameter.
+
+    Each moves from 'waiting' once, whoever else schedules it meanwhile
+    (schedule_plugin_instance). One that cannot be scheduled (its compute resource
+    deleted, say) is logged and stops no other. A run task that cannot be published
+    ends the pass (PublishError). That leaves the others waiting for the next pass.
     """
     instances = PluginInstance.objects.filter(
         status="waiting", previous__status="finishedSuccessfully"
@@ -437,8 +461,10 @@ def schedule_ready_plugin_instances(feed_id=None):
 
 
 def _ts_parents_finished(plg_inst):
-    """Whether every instance of the 'plugininstances' parameter of ``plg_inst`` finished
-    successfully, when it is a 'ts' instance with that parameter (always true otherwise).
+    """Check whether every parent of a 'ts' instance finished successfully.
+
+    The parents are the instances of the 'plugininstances' parameter of ``plg_inst``.
+    Return true for any other instance, and for one without that parameter.
     """
     if plg_inst.plugin.meta.type != "ts":
         return True
@@ -453,13 +479,15 @@ def _ts_parents_finished(plg_inst):
 
 
 def schedule_plugin_instance(plg_inst, source):
-    """Move a plugin instance from the status ``source`` to the first status of its run on
-    its compute resource ('copying' when the resource needs a copy job, 'scheduled'
-    otherwise), from when its job's timeout counts, and, when this call moved it, have a
-    task submit that job. Returns the ``StatusWrite``.
+    """Start the run of a plugin instance that is in the status ``source``.
 
-    When that task cannot be published nothing would ever submit the job, so the instance
-    is cancelled with CODE01 and PublishError raised (publish_or_cancel).
+    The instance moves to the first status of its run on its compute resource. That is
+    'copying' when the resource needs a copy job, 'scheduled' otherwise. Its job's
+    timeout counts from then. When this call moved it, a task submits that job. Return
+    the ``StatusWrite``.
+
+    When that task cannot be published nothing would ever submit the job. So the
+    instance is cancelled with CODE01 and PublishError raised (publish_or_cancel).
     """
     if plg_inst.compute_resource.compute_requires_copy_job:
         to, job_class_name = "copying", "PluginInstanceCopyJob"
@@ -487,8 +515,8 @@ def check_running_plugin_instances_exec_status():
     if settings.STORAGE_ENV not in ("filesystem", "zipfile", "fslink"):
         lookup = lookup | Q(status="uploading")
 
-    # one pending check per instance at most; in random order, so that when the workers
-    # fall behind the instances they get to are not always the same
+    # one pending check per instance at most. In random order, so that workers who
+    # fall behind do not always reach the same instances.
     instances = (
         PluginInstance.objects.filter(lookup).order_by("?").values_list("id", "status")
     )
@@ -500,8 +528,11 @@ def check_running_plugin_instances_exec_status():
 
 @shared_task
 def handle_remote_cleanup():
-    """Handle remote cleanup for plugin instances that need data deletion or container
-    deletion from the remote compute environment.
+    """Enqueue the next step of every remote cleanup that has not ended.
+
+    A cleanup in 'deletingData' gets a check of its data delete job. One in
+    'deletingContainers' gets a deletion of its containers. Neither goes out while the
+    same task is pending (enqueue_once).
     """
     # instances needing data deletion status check
     deleting_data = PluginInstance.objects.filter(
@@ -520,10 +551,11 @@ def handle_remote_cleanup():
 
 @shared_task
 def cancel_waiting_plugin_instances():
-    """Cancel all plugin instances in 'waiting' DB status when their previous plugin
-    instance is in either 'finishedWithError' or 'cancelled' DB status. Plugin
-    instances of type 'ts' are cancelled if at least one of their ancestors is in
-    any of those DB statuses.
+    """Cancel the plugin instances in 'waiting' DB status whose parent did not succeed.
+
+    Their previous plugin instance is in either 'finishedWithError' or 'cancelled' DB
+    status. Plugin instances of type 'ts' are cancelled if at least one of their
+    ancestors is in any of those DB statuses.
     """
     lookup = Q(previous__status="finishedWithError") | Q(previous__status="cancelled")
     waiting = PluginInstance.objects.filter(status="waiting")
@@ -553,10 +585,8 @@ def cancel_waiting_plugin_instances():
 
 @shared_task
 def delete_plugin_instances_jobs_from_remote():
-    """Collect all plugin instances whose remote app job finished after two days ago
-    but failed to be deleted from the remote compute environment. Then schedule a new
-    delete request for all of them.
-    """
+    """Schedule a new remote delete for recent app jobs that failed to be deleted."""
+    # jobs that ended in the last two days and are still on the remote environment
     cutoff = timezone.now() - timedelta(days=2)  # hardcoded cutoff delta
 
     instances = PluginInstance.objects.filter(error_code="CODE12", end_date__gt=cutoff)
@@ -566,10 +596,11 @@ def delete_plugin_instances_jobs_from_remote():
 
 @shared_task
 def cancel_plugin_instances_stuck_in_lock():
-    """Collect all plugin instances that have been registering their output files for longer
-    than the cutoff (a registration task lost with its worker, say, or one queued behind
-    long deletions), and schedule for each a cancel that holds only while it is still
-    registering files.
+    """Schedule a cancel for each plugin instance stuck registering its output files.
+
+    These instances have been registering files for longer than the cutoff. Their
+    registration task was lost with its worker, say, or queued behind long deletions.
+    Each cancel takes effect only while the instance is still registering files.
     """
     cutoff = timezone.now() - timedelta(minutes=240)  # hardcoded cutoff delta
 
@@ -590,9 +621,11 @@ def cancel_plugin_instances_stuck_in_lock():
 
 @shared_task
 def cancel_plugin_instances_stuck_in_scheduled_status():
-    """Cancel all plugin instances stuck in 'scheduled' status (e.g. because of a periodic
-    or normal worker crash). A job may have been submitted to pfcon before the crash,
-    so a proper cancel task is scheduled to handle remote cleanup.
+    """Cancel all plugin instances stuck in 'scheduled' status.
+
+    A periodic or normal worker crash, say, leaves them there. A job may have been
+    submitted to pfcon before the crash. So a proper cancel task is scheduled to handle
+    remote cleanup.
     """
     cutoff = timezone.now() - timedelta(minutes=240)  # hardcoded cutoff delta
 
@@ -620,15 +653,18 @@ def cancel_plugin_inst_on_task_failure(
     einfo=None,
     **other_kwargs,
 ):
-    """Handler to cancel a plugin instance when related async tasks crash (e.g. because
-    of an uncaught exception, or a time limit). It runs in the worker's main process for a
-    task its pool lost, so it only sends a task: the cancel task cancels the instance
-    with CODE19 if it is still active and schedules its remote cleanup if nothing did.
-    A crashed remote cleanup is left to the periodic task that drives cleanups, and a
-    crashed cancel to its own retries: sending another at once would loop as fast as the
-    workers take it. A task that failed to publish the next one (PublishError) has
-    cancelled its instance itself, and the broker that refused that message would refuse
-    this one too.
+    """Cancel a plugin instance when one of its async tasks crashes.
+
+    The task may crash on an uncaught exception or a time limit, say. This handler runs
+    in the worker's main process for a task its pool lost. So it only sends a task. The
+    cancel task cancels the instance with CODE19 if it is still active. It also
+    schedules the remote cleanup if nothing did.
+
+    A crashed remote cleanup is left to the periodic task that drives cleanups. A
+    crashed cancel is left to its own retries. Sending another at once would loop as
+    fast as the workers take it. A task that failed to publish the next one
+    (PublishError) has cancelled its instance itself. The broker that refused that
+    message would refuse this one too.
     """
     # list of task names we want to handle
     handled_tasks = {

@@ -1,6 +1,7 @@
-"""Plugin job manager module that provides the interface for submitting and
-checking the execution status of plugin jobs running in a remote compute
-environment (ChRIS / pfcon interface) as well as deleting them when finished.
+"""Manage the plugin jobs that run in a remote compute environment.
+
+This is the interface between ChRIS and pfcon for plugin jobs. It submits them, checks
+their execution status and deletes them once they are finished.
 """
 
 import logging
@@ -47,9 +48,7 @@ logger = logging.getLogger(__name__)
 
 
 class PluginInstanceAppJob(PluginInstanceJob):
-    """``PluginInstanceAppJob`` provides a concrete implementation for managing a remote
-    app job related to a plugin instance.
-    """
+    """Implement ``PluginInstanceJob`` for the remote app job of a plugin instance."""
 
     status = "scheduled"
 
@@ -58,9 +57,9 @@ class PluginInstanceAppJob(PluginInstanceJob):
         self.l_plugin_inst_param_instances = (
             self.c_plugin_inst.get_parameter_instances()
         )
-        # the token of the registration this object runs, whether it resumes an earlier
-        # run's, the output files it expects (their paths in the output folder, sanitized),
-        # and how many output files and link files it registered
+        # The registration this object runs: its token and whether it resumes an earlier
+        # run's. The output files it expects, by sanitized path in the output folder.
+        # How many output files and link files it registered.
         self._registration_token = None
         self._resume = False
         self._expected = set()
@@ -189,9 +188,7 @@ class PluginInstanceAppJob(PluginInstanceJob):
         return [execshell, entrypoint_path]
 
     def _compute_env_vars(self):
-        """Helper method to compute a list of environment variables to be injected into
-        the remote plugin instance app's container.
-        """
+        """Return the environment variables to inject into the remote app container."""
         job_id = self.str_job_id
         plugin_inst = self.c_plugin_inst
         plugin = plugin_inst.plugin
@@ -225,10 +222,11 @@ class PluginInstanceAppJob(PluginInstanceJob):
 
     @override
     def check_exec_status(self):
-        """Check a plugin instance app job's execution status. If the job has timed out then
-        the job is cancelled. Otherwise the job's execution status is fetched from the
-        remote and, once the job has ended (with or without errors), the instance moves
-        on: either an upload job or a task of its own that registers the output files.
+        """Check the execution status of the plugin instance's app job.
+
+        A job that has timed out is cancelled. Otherwise the remote gives the job's
+        status. Once the job has ended, with or without errors, the instance moves on to
+        an upload job or to the registration of its output.
         """
         if self.c_plugin_inst.status == "started":
             job_id = self.str_job_id
@@ -252,9 +250,8 @@ class PluginInstanceAppJob(PluginInstanceJob):
                     f"[CODE02,{job_id}]: Error getting plugin job status at "
                     f"pfcon url -->{pfcon_url}<--, detail: {str(e)}"
                 )
-                return (
-                    self.c_plugin_inst.status
-                )  # return, periodic task will retry later
+                # the periodic task will retry later
+                return self.c_plugin_inst.status
 
             status = d_resp["compute"]["status"]
             logger.info(
@@ -287,9 +284,7 @@ class PluginInstanceAppJob(PluginInstanceJob):
 
     @override
     def delete(self):
-        """Delete a plugin instance app job from the remote compute. It connects to the
-        remote service to delete the job.
-        """
+        """Delete the plugin instance's app job through the remote compute's service."""
         pfcon_url = self.pfcon_client.url
         job_id = self.str_job_id
         logger.info(f"Deleting job {job_id} from pfcon at url -->{pfcon_url}<--")
@@ -326,8 +321,9 @@ class PluginInstanceAppJob(PluginInstanceJob):
         return app_args
 
     def get_plugin_instance_path_parameters(self):
-        """Get the unextpath and path parameters dictionaries in a tuple. The keys and
-        values in these dictionaries are parameters' flag and value respectively.
+        """Return the 'unextpath' and 'path' parameters as a tuple of two dictionaries.
+
+        Each dictionary maps a parameter's flag to its value.
         """
         path_parameters_dict = {}
         unextpath_parameters_dict = {}
@@ -344,9 +340,11 @@ class PluginInstanceAppJob(PluginInstanceJob):
         return unextpath_parameters_dict, path_parameters_dict
 
     def get_ts_plugin_instance_parameters(self):
-        """Get the 'ts' plugin's special parameters in a tuple: the ids of its input plugin
-        instances, the regular expressions that filter their objects and the
-        'groupByInstance' flag (no ids, no expressions and False for another plugin).
+        """Return the special parameters of a 'ts' plugin as a tuple.
+
+        The tuple holds the ids of its input plugin instances and the regular
+        expressions that filter their objects. Its last item is the 'groupByInstance'
+        flag. Another plugin gets no ids, no expressions and False.
         """
         plg_inst_ids: list[str] = []
         regexs: list[str] = []
@@ -360,22 +358,21 @@ class PluginInstanceAppJob(PluginInstanceJob):
                         param_inst.value.split(",") if param_inst.value else []
                     )
                 elif param_inst.plugin_param.name == "filter":
-                    # string param that represents a comma-separated list of regular expr
+                    # a string param: a comma-separated list of regular expressions
                     regexs = param_inst.value.split(",") if param_inst.value else []
                 elif param_inst.plugin_param.name == "groupByInstance":
                     group_by_instance = param_inst.value
         return plg_inst_ids, regexs, group_by_instance
 
     def manage_empty_inputdir(self):
-        """This method is responsible for managing the 'inputdir' in the case of
-        FS and TS plugins. FS and TS plugins do not have an inputdir spec, since this
-        is only a requirement for DS plugins. Nonetheless, the remote services do
-        require some non-zero inputdir spec in order to operate correctly.
+        """Return the 'inputdir' of an FS or TS plugin, a dummy one in storage.
 
-        The hack here is to store data somewhere in storage and accessing it as a
-        "pseudo" inputdir for FS and TS plugins. We create a "dummy" inputdir with a
-        small dummy text file in storage. This is then transmitted as an 'inputdir'
-        to the compute environment and can be completely ignored by the plugin.
+        FS and TS plugins have no inputdir spec: only DS plugins require one. The remote
+        services still need some non-zero inputdir spec to operate correctly.
+
+        The hack is to store data in storage and use it as a "pseudo" inputdir. It is a
+        "dummy" inputdir with a small dummy text file. It goes to the compute
+        environment as the 'inputdir', and the plugin can ignore it completely.
         """
         job_id = self.str_job_id
         data_dir = os.path.join(os.path.expanduser("~"), "data")
@@ -400,13 +397,14 @@ class PluginInstanceAppJob(PluginInstanceJob):
         return str_inputdir
 
     def create_zip_file(self, storage_paths):
-        """Create job zip file ready for transmission to the remote from a list of storage
-        paths: the objects of each path and of the paths its link files lead to
-        (``InputWalker``), each once. An object under the path is at its path relative to
-        it, and the object the path names at its name, as an in-network pfcon on fslink
-        storage puts them; one reached through a link file is at its whole path. Two
-        objects at one name are both written, and extraction keeps the last one, as that
-        pfcon's copies do.
+        """Create the job zip file for the remote from a list of storage paths.
+
+        The zip holds the objects of each path and of the paths its link files lead to
+        (``InputWalker``), each once. An object under the path is at its path relative
+        to it. The object the path names is at its name. An in-network pfcon on fslink
+        storage puts them at the same places. One reached through a link file is at its
+        whole path. Two objects at one name are both written. Extraction keeps the last
+        one, as that pfcon's copies do.
         """
         memory_zip_file = io.BytesIO()
         walker = InputWalker(self.storage_manager, self._link_targets(), self.fail)
@@ -473,9 +471,10 @@ class PluginInstanceAppJob(PluginInstanceJob):
             raise
 
     def expect_json_files(self, json_file_content):
-        """Have the registration register the files that the job JSON file from the remote
-        lists in the output folder (it finds them in storage), once the JSON is checked to
-        be about this instance's output folder (CODE16).
+        """Have the registration register the files the remote's job JSON file lists.
+
+        The files are in the output folder, where the registration finds them in
+        storage. The JSON must first be about this instance's output folder (CODE16).
         """
         job_id = self.str_job_id
         plg_inst_output_path = self.c_plugin_inst.get_output_path()
@@ -496,20 +495,20 @@ class PluginInstanceAppJob(PluginInstanceJob):
             self._expect(path)
 
     def _expect(self, path):
-        """Have the registration register the file at ``path`` in the output folder, under
-        the path ``sanitize_obj_names`` gives it, unless that file gets no row
-        (``registered_path``).
-        """
+        """Have the registration register a file of the output folder."""
+        # under the path sanitize_obj_names gives it, unless the file gets no row
         path = registered_path(path)
         if path:
             self._expected.add(path)
 
     def _link_targets(self):
-        """The ``LinkTargets`` of this job, which check the paths its link files lead to and
-        the paths it copies against its owner's access, the instance's output folder, and
-        the outputs of plugin instances whose job may still be running. A refusal at the
-        submission (``create_zip_file``) logs CODE17, but ``run`` then cancels the
-        instance with CODE01, as for any failure of the zip.
+        """Return the ``LinkTargets`` of this job.
+
+        They check the paths its link files lead to and the paths it copies. The checks
+        are against its owner's access, the instance's output folder and the outputs of
+        plugin instances whose job may still be running. A refusal at the submission
+        (``create_zip_file``) logs CODE17. But ``run`` then cancels the instance with
+        CODE01, as for any failure of the zip.
         """
         return LinkTargets(
             self.storage_manager,
@@ -519,11 +518,9 @@ class PluginInstanceAppJob(PluginInstanceJob):
         )
 
     def fail(self, code, message):
-        """Log ``message`` under the error ``code`` of this job (``[CODEnn,<job id>]:
-        ...``) and set the code on the instance, which it ends with unless a later step
-        sets another.
-        """
+        """Log an error of this job under its code, and set the code on the instance."""
         logger.error(f"[{code},{self.str_job_id}]: {message}")
+        # the instance ends with it unless a later step sets another
         self.c_plugin_inst.error_code = code
 
     @override
@@ -537,15 +534,17 @@ class PluginInstanceAppJob(PluginInstanceJob):
         self._job_ended()
 
     def _job_ended(self):
-        """The remote job has ended, whichever way: the task that moves the instance on, out
-        of 'started', has its output uploaded (an upload job, on the queue of submissions)
-        or registered (the registration asks the remote how the job ended).
+        """Move the instance on from 'started' once the remote job has ended.
+
+        The job may have ended either way. The task whose transition wins has the output
+        uploaded or registered. An upload job goes on the queue of submissions. The
+        registration asks the remote how the job ended.
         """
         now = timezone.now()
 
         if self.pfcon_client.requires_upload_job:
-            # the upload job fetches the files into CUBE storage, and its status check
-            # then registers them
+            # the upload job fetches the files into CUBE storage. Its status check then
+            # has them registered (enqueue_registration).
             if self.c_plugin_inst.transition("uploading", "started", end_date=now):
                 self.enqueue_run("PluginInstanceUploadJob", moved_to="uploading")
             return
@@ -560,24 +559,28 @@ class PluginInstanceAppJob(PluginInstanceJob):
     REMOTE_STATUS_TRIES = 3
 
     def copies_unextpath_objects(self):
-        """Whether registering the output copies into it every object under the paths of
-        the 'unextpath' parameters (an in-network remote with 'filesystem' storage) rather
-        than writing a link file per path.
-        """
+        """Tell whether the output gets copies of the 'unextpath' objects, not links."""
+        # copies of every object under the paths: an in-network remote with 'filesystem'
+        # storage; otherwise a link file per path
         return self.pfcon_client.pfcon_innetwork and self.storage_env == "filesystem"
 
     def registers_at_most(self, max_files):
-        """Whether registering the output registers ``max_files`` files at most, as far as
-        storage tells before the registration fetches anything from the remote. It
-        counts the files the plugin wrote (an in-network remote's are in storage already)
-        and those the registration adds to them (see ``_assemble``):
-        for each path of the 'unextpath' parameters, a copy of every object under it or
-        one link file (copies_unextpath_objects), and for a 'ts' plugin a copy of every
-        object of its input instances' outputs (its filters can only leave some out). It
-        counts objects, not bytes. Each listing asks for one object more than the count
-        has room for, so the answer costs a few requests whatever the output's size.
-        False when the remote sends the output as a zip, not in storage yet, and when a
-        'ts' input holds a link file, whose target the registration copies too.
+        """Tell whether registering the output registers ``max_files`` files at most.
+
+        It answers from what storage shows before the registration fetches anything. It
+        counts the files the plugin wrote: an in-network remote's are in storage
+        already. It adds those the registration adds to them (see ``_assemble``):
+
+        - for each path of the 'unextpath' parameters, a copy of every object under it
+          or one link file (``copies_unextpath_objects``);
+        - for a 'ts' plugin, a copy of every object of its input instances' outputs (its
+          filters can only leave some out).
+
+        It counts objects, not bytes. Each listing asks for one object more than the
+        count has room for, so the answer costs a few requests whatever the output's
+        size. It is False when the remote sends the output as a zip, not in storage yet.
+        It is also False when a 'ts' input holds a link file, whose target the
+        registration copies too.
         """
         if not self.pfcon_client.pfcon_innetwork:
             return False
@@ -607,21 +610,24 @@ class PluginInstanceAppJob(PluginInstanceJob):
         return count <= max_files
 
     def register_output(self):
-        """Register the output files of the plugin instance, which is in 'registeringFiles'
-        (a status check moved it there when its remote job ended), and end it:
-        'finishedSuccessfully' or 'finishedWithError' as the remote says the job ended
-        (the latter however far registering its files got), or 'cancelled' when
-        registering the files of a job that succeeded failed, or the remote does not say
-        the job ended, as long as it is still registering files (a cancel meanwhile
-        wins), with its remote cleanup.
+        """Register the output files of the plugin instance, and end it.
 
-        It may run more than once, one after another (a task redelivered after its worker
-        died, the next attempt after a soft time limit) or at once (redelivered while it
-        ran): each run claims the registration with a token of its own, the newest wins,
-        and only the run that owns it writes the final status; an older run stops before
-        its next batch of files. What a run writes before is the same whatever the runs:
-        a run that follows another resumes it, inserting only the files without a row,
-        and link files are written again.
+        The instance is in 'registeringFiles': a status check moved it there when its
+        remote job ended. It ends 'finishedSuccessfully' or 'finishedWithError' as the
+        remote says the job ended. A job that ended with an error ends the instance
+        'finishedWithError', however far registering its files got. It ends 'cancelled'
+        when the registration of a successful job fails, or when the remote does not say
+        how the job ended. It ends only while still registering files: a cancel
+        meanwhile wins. The end arms its remote cleanup.
+
+        It may run more than once. Runs follow one another when a task is redelivered
+        after its worker died, or for the next attempt after a soft time limit. They
+        overlap when a task is redelivered while it still runs. Each run claims the
+        registration with a token of its own, and the newest wins. Only the run that
+        owns it writes the final status. An older run stops before its next batch of
+        files. Several runs leave the same rows as one: a run that follows another
+        resumes it, inserting only the files without a row. Link files are written
+        again.
         """
         token = self._registration_token = self._claim_registration()
         started = time.monotonic()
@@ -670,8 +676,9 @@ class PluginInstanceAppJob(PluginInstanceJob):
         )
 
     def give_up_registration(self, error_code):
-        """Cancel the instance, still registering files, with ``error_code``: its
-        registration cannot finish. A run that a newer one has taken over leaves the
+        """Cancel the instance, still registering files, with ``error_code``.
+
+        Its registration cannot finish. A run that a newer one has taken over leaves the
         instance to that one. Returns the ``StatusWrite``, or None when it left it.
         """
         token = self._registration_token
@@ -689,9 +696,11 @@ class PluginInstanceAppJob(PluginInstanceJob):
         return self.cancel_exec(error_code, "registeringFiles")
 
     def _claim_registration(self):
-        """Make this run the owner of the instance's registration, whose record keeps when
-        the first run started, and return the token that says so. A record there already
-        says that an earlier run started it, which this one resumes (``_resume``).
+        """Make this run the owner of the instance's registration, and return its token.
+
+        The registration's record keeps when the first run started. A record there
+        already says that an earlier run started it, which this one resumes
+        (``_resume``).
         """
         token = secrets.token_hex(16)
         (_, created) = PluginInstanceLock.objects.update_or_create(
@@ -701,8 +710,10 @@ class PluginInstanceAppJob(PluginInstanceJob):
         return token
 
     def _remote_job_status(self):
-        """How the remote says the plugin job ended, or None (with CODE02) when it does not
-        answer after REMOTE_STATUS_TRIES tries.
+        """Return how the remote says the plugin job ended.
+
+        Return None, with CODE02, when the remote does not answer after
+        REMOTE_STATUS_TRIES tries.
         """
         job_id = self.str_job_id
 
@@ -722,10 +733,12 @@ class PluginInstanceAppJob(PluginInstanceJob):
         return None
 
     def registration_overtaken(self):
-        """Whether a newer run or a cancel has taken this run's registration since its claim,
-        logged when so: the run then writes nothing more (no files, folders, links or
-        copies, and no attempt of its own again). Never for a registration that claimed
-        nothing (not through register_output).
+        """Tell whether a newer run or a cancel took over this run's registration.
+
+        It looks at what happened since the run's claim, and logs a true answer. An
+        overtaken run then writes nothing more: no files, folders, links or copies. It
+        makes no attempt of its own again either. The answer is always false for a
+        registration that claimed nothing (not through register_output).
         """
         if (
             self._registration_token is None
@@ -744,12 +757,14 @@ class PluginInstanceAppJob(PluginInstanceJob):
         return True
 
     def _end_registration(self, final, token):
-        """End the instance with ``final``, its size and error code and its remote cleanup
-        armed, if this run still owns the registration and the instance is still
-        registering files; the final status is then logged and the remote cleanup's first
-        job goes out. When a cancel won, its cleanup is armed again: it may have deleted
-        the output folder before this run inserted its files. Returns the ``StatusWrite``,
-        or None when a newer run owns the registration.
+        """End the instance with ``final``, if this run still owns the registration.
+
+        It does so only while the instance is still registering files. The end writes
+        its size and error code and arms its remote cleanup. The final status is then
+        logged and the remote cleanup's first job goes out. When a cancel won, its
+        cleanup is armed again: it may have deleted the output folder before this run
+        inserted its files. Returns the ``StatusWrite``, or None when a newer run owns
+        the registration.
         """
         fields = {"size": self.c_plugin_inst.size, **ARM_REMOTE_CLEANUP}
         if self.c_plugin_inst.error_code:
@@ -781,9 +796,10 @@ class PluginInstanceAppJob(PluginInstanceJob):
         return ended
 
     def register_output_files_on_success(self):
-        """Fetch output file data/metadata from pfcon, verify/unpack files in storage,
-        handle special path parameters and register all output files in the DB. Returns
-        the instance's final status.
+        """Fetch the output data from pfcon and register all output files in the DB.
+
+        It fetches the data or metadata, verifies or unpacks the files in storage and
+        handles the special path parameters. Returns the instance's final status.
         """
         pfcon_url = self.pfcon_client.url
         job_id = self.str_job_id
@@ -824,10 +840,11 @@ class PluginInstanceAppJob(PluginInstanceJob):
         return "finishedSuccessfully"
 
     def _receive_output(self, job_file_content):
-        """Record that the output data came back, and take what the remote sent: the job
-        JSON file of an in-network remote, which lists the files it wrote in storage, or
-        the zip file of another remote, whose files are uploaded to storage. Either way
-        the registration expects those files.
+        """Record that the output data came back, and take what the remote sent.
+
+        An in-network remote sends the job JSON file, which lists the files it wrote in
+        storage. Another remote sends a zip file, whose files are uploaded to storage.
+        Either way the registration expects those files.
         """
         self._data_fetched()
 
@@ -841,20 +858,18 @@ class PluginInstanceAppJob(PluginInstanceJob):
             self.unpack_zip_file(job_file_content)
 
     def _log_unreported_failure(self):
-        """Log the exception that stopped the registration of the output files, with its
-        traceback, unless the step that failed logged it with an error code of its own.
-        """
+        """Log the exception that stopped the registration, with its traceback."""
+        # unless the step that failed logged it with an error code of its own
         if not self.c_plugin_inst.error_code:
             logger.exception(
                 f"Error while registering the output files of job {self.str_job_id}"
             )
 
     def _data_fetched(self):
-        """Record in the instance's summary that its output data came back, as long as it
-        is still registering files.
-        """
+        """Record in the instance's summary that its output data came back."""
         summary = self.c_plugin_inst.summary
         summary["pullPath"]["status"] = True
+        # as long as it is still registering files
         self.c_plugin_inst.update_if_status("registeringFiles", summary=summary)
 
     def _get_job_json_data(self, job_id, job_output_path, timeout=500):
@@ -888,9 +903,11 @@ class PluginInstanceAppJob(PluginInstanceJob):
         return zip_content
 
     def register_output_files_on_error(self):
-        """Fetch output file data/metadata from pfcon, verify/unpack files in storage and
-        register all output files in the DB, as far as it goes. Returns the instance's
-        final status, 'finishedWithError'.
+        """Fetch the output data from pfcon and register the output files in the DB.
+
+        It fetches the data or metadata and verifies or unpacks the files in storage. It
+        registers all output files, as far as it goes. Returns the instance's final
+        status, 'finishedWithError'.
         """
         pfcon_url = self.pfcon_client.url
         job_id = self.str_job_id
@@ -932,29 +949,34 @@ class PluginInstanceAppJob(PluginInstanceJob):
         self.cancel_exec("CODE10", self.c_plugin_inst.status)
 
     def _register_output_files(self, assemble=None):
-        """Register the output files the registration expects (those the remote wrote or
-        sent), with their sizes, in batches of rows (core.registration), as one walk of
-        the output folder in storage finds them:
-            - CUBE's own link files, which have rows already, are left as they are;
-            - any other link file is refused and deleted (CODE07 when that fails): a
-              plugin may not write one, which a later job would follow. So is a link
-              file that an earlier run wrote but did not insert the row of, which this
-              run writes again (unless it has lost the registration to a newer run,
-              whose link file it may be: it then stops);
-            - on filesystem storage, anything that is neither a regular file nor a
-              folder (a symbolic link, a FIFO...) is refused and deleted the same way: a
-              link can point anywhere, another user's files included. A file expected
-              at its path, or under it, is skipped: it is not missing;
-            - objects the registration does not expect are not registered.
+        """Register the output files the registration expects, with their sizes.
+
+        Those are the files the remote wrote or sent. They go in batches of rows
+        (core.registration), as one walk of the output folder in storage finds them:
+
+        - CUBE's own link files, which have rows already, are left as they are.
+        - Any other link file is refused and deleted (CODE07 when that fails). A plugin
+          may not write one, which a later job would follow. A link file that an earlier
+          run wrote without inserting its row is refused too. This run writes it again.
+          A run that has lost the registration to a newer run stops instead: the link
+          file may be the newer run's.
+        - On filesystem storage, anything that is neither a regular file nor a folder is
+          refused and deleted the same way: a symbolic link, a FIFO... A link can point
+          anywhere, another user's files included. A file expected at its path, or under
+          it, is skipped: it is not missing.
+        - Objects the registration does not expect are not registered.
+
         When files are missing and the walk met names with commas, the objects are
-        renamed (sanitize_obj_names) and walked again at once, which finds them under
-        their new names. Files still missing are looked for again by walks a few seconds
-        apart (listing_tries: a listing of object storage, or of a network filesystem,
-        may lag the writes), for a minute after the first. Files missing after the last
-        walk fail the registration, with CODE14; a listing that fails ends it with
-        CODE15. Only once every file expected is found does ``assemble``, when given,
-        add what it takes from elsewhere in storage (``_assemble_output``): its copies
-        are registered in the same batches as the plugin's files, its link files in
+        renamed (sanitize_obj_names). They are walked again at once, which finds them
+        under their new names. Files still missing are looked for again by walks a few
+        seconds apart (listing_tries). A listing of object storage, or of a network
+        filesystem, may lag the writes. The walks go on for a minute after the first.
+        Files missing after the last walk fail the registration, with CODE14. A listing
+        that fails ends it with CODE15.
+
+        Only once every file expected is found does ``assemble``, when given, add what
+        it takes from elsewhere in storage (``_assemble_output``). Its copies are
+        registered in the same batches as the plugin's files. Its link files go in
         batches of their own. A run that resumes an earlier one inserts only the files
         without a row. The size of the files registered is added to the instance's.
         """
@@ -996,10 +1018,11 @@ class PluginInstanceAppJob(PluginInstanceJob):
             raise ValueError(err_msg)
 
     def _assemble_output(self, assemble, registrar, plugin_files):
-        """Run ``assemble`` with an ``OutputAssembly`` that adds to the output what it takes
-        from elsewhere in storage, never in place of a file the plugin wrote
-        (``plugin_files``): ``registrar`` registers its copies, and a
-        ``LinkFileRegistrar`` on the registrar's folders registers its link files, whose
+        """Run ``assemble`` with an ``OutputAssembly`` that adds to the output.
+
+        What it adds comes from elsewhere in storage, never in place of a file the
+        plugin wrote (``plugin_files``). ``registrar`` registers its copies. A
+        ``LinkFileRegistrar`` on the registrar's folders registers its link files. Their
         bytes are added to the instance's size.
         """
         output = self.c_plugin_inst.get_output_path()
@@ -1037,16 +1060,17 @@ class PluginInstanceAppJob(PluginInstanceJob):
         )
 
     def _assembles(self):
-        """Whether the registration adds to the output what is elsewhere in storage
-        (``_assemble``): for 'unextpath' parameters, or for a 'ts' plugin.
-        """
+        """Tell whether the output gets what is elsewhere in storage too."""
+        # what _assemble adds: for 'unextpath' parameters or for a 'ts' plugin
         return bool(self._unextpaths()) or self.c_plugin_inst.plugin.meta.type == "ts"
 
     def _assemble(self, assembly):
-        """Add to the output what is elsewhere in storage: for each path of the 'unextpath'
-        parameters a link file in the output folder, or a copy of each of its objects
-        (``copies_unextpath_objects``, ``OutputAssembly.copy_tree``); and for a 'ts'
-        plugin the objects of its input instances' outputs (``TopologicalMerge``).
+        """Add to the output what is elsewhere in storage.
+
+        Each path of the 'unextpath' parameters gets a link file in the output folder,
+        or a copy of each of its objects (``copies_unextpath_objects``,
+        ``OutputAssembly.copy_tree``). A 'ts' plugin gets the objects of its input
+        instances' outputs (``TopologicalMerge``).
         """
         unextpaths = self._unextpaths()
 
@@ -1067,7 +1091,7 @@ class PluginInstanceAppJob(PluginInstanceJob):
             ).run()
 
     def _unextpaths(self):
-        """The paths of the plugin's 'unextpath' parameters."""
+        """Return the paths of the plugin's 'unextpath' parameters."""
         unextpath_parameters_dict, _ = self.get_plugin_instance_path_parameters()
         return [
             path
@@ -1076,11 +1100,12 @@ class PluginInstanceAppJob(PluginInstanceJob):
         ]
 
     def _find_expected_files(self, output, registrar):
-        """Walk the output folder until it has found every file expected, or listing_tries
-        has no try left, or another run has taken the registration over
-        (_register_output_files says what a walk does, and when the objects are renamed
-        and walked again: on each try that met names to rename, since a later listing
-        may show more of them).
+        """Walk the output folder until it has found every file expected.
+
+        It also stops when listing_tries has no try left, or when another run has taken
+        the registration over. ``_register_output_files`` says what a walk does, and
+        when the objects are renamed and walked again. That happens on each try that met
+        names to rename, since a later listing may show more of them.
         """
         links = set(
             ChrisLinkFile.objects.filter(fname__startswith=output + "/")
@@ -1102,14 +1127,15 @@ class PluginInstanceAppJob(PluginInstanceJob):
                 return
 
     def _walk_output(self, output, registrar, links):
-        """One walk of the output folder: each expected file it finds goes to ``registrar``
-        and out of the files expected, a link file that is not CUBE's (``links``) is
-        refused, and so is what is neither a regular file nor a folder. The files
-        expected at or under such a path are no longer expected (``_skip_refused``),
-        but for a name that renaming gives a file the walk met. A run that another has
-        taken over, or a cancel, refuses no link file: it stops (``Stopped``), as the
-        link file may be the newer run's. Returns whether it met names that renaming
-        would change.
+        """Walk the output folder once, and tell whether it met names to rename.
+
+        Each expected file it finds goes to ``registrar`` and out of the files expected.
+        A link file that is not CUBE's (``links``) is refused, and so is what is neither
+        a regular file nor a folder. The files expected at or under such a path are no
+        longer expected (``_skip_refused``). The exception is a name that renaming gives
+        a file the walk met. A run that a newer run or a cancel took over refuses no
+        link file. It stops instead (``Stopped``), as the link file may be the newer
+        run's.
         """
         start, refused, renamed = len(output) + 1, set(), set()
 
@@ -1136,9 +1162,10 @@ class PluginInstanceAppJob(PluginInstanceJob):
         return bool(renamed)
 
     def _skip_refused(self, refused):
-        """Take out of the files expected those at a path in ``refused`` or under it: a
-        symbolic link to a folder hides what a file list names under it. One set lookup
-        per expected file and per folder above it.
+        """Take out of the files expected those at a path in ``refused`` or under it.
+
+        A symbolic link to a folder hides what a file list names under it. It costs one
+        set lookup per expected file and per folder above it.
         """
 
         def under(path):
@@ -1151,10 +1178,12 @@ class PluginInstanceAppJob(PluginInstanceJob):
         self._expected = {path for path in self._expected if not under(path)}
 
     def _listed(self, folder):
-        """The objects a walk of ``folder`` lists, and what it meets that is neither a
-        regular file nor a folder (``IrregularFile``, on filesystem storage only); a
-        listing that fails is logged and raised, with CODE15. An error in the caller's
-        handling of an object is the caller's: it never reaches this generator.
+        """Yield the objects a walk of ``folder`` lists.
+
+        It also yields what it meets that is neither a regular file nor a folder
+        (``IrregularFile``, on filesystem storage only). A listing that fails is logged
+        and raised, with CODE15. An error in the caller's handling of an object is the
+        caller's: it never reaches this generator.
         """
         try:
             yield from self.storage_manager.walk(folder, irregular=True)
@@ -1169,12 +1198,13 @@ class PluginInstanceAppJob(PluginInstanceJob):
             raise
 
     def _refuse(self, path, what):
-        """Delete what the plugin wrote at ``path`` in the output folder and may not write
-        (``what`` names it in the logs: a link file, a symbolic link...), which a later
-        job would read or follow. Deleting a symbolic link deletes the link, never what
-        it points to. One that cannot be deleted is a security relevant state: the
-        registration fails, with CODE07. One that another run of the registration
-        deleted is no failure (``delete_obj``).
+        """Delete what the plugin wrote at ``path`` but may not write.
+
+        The path is in the output folder, and a later job would read or follow what is
+        there. ``what`` names it in the logs: a link file, a symbolic link... Deleting a
+        symbolic link deletes the link, never what it points to. One that cannot be
+        deleted is a security relevant state: the registration fails, with CODE07. One
+        that another run of the registration deleted is no failure (``delete_obj``).
         """
         job_id = self.str_job_id
         logger.warning(

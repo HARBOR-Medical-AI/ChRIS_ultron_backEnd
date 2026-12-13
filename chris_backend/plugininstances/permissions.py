@@ -6,10 +6,10 @@ from rest_framework import permissions
 class IsOwnerOrChrisOrHasFeedPermissionReadOnlyOrPublicFeedReadOnly(
     permissions.BasePermission
 ):
-    """Custom permission to only allow owners of an object or superuser 'chris' to
-    modify/edit it (e.g. a plugin instance).
-    Read-only access is allowed to users that have been granted the object's feed
-    access permission or to any user if the object's feed is public.
+    """Let only the owner or superuser 'chris' change an object.
+
+    Other users may read it when its feed is public or shared with them. The object is
+    a plugin instance, or one with a ``plugin_inst``.
     """
 
     @override
@@ -28,9 +28,7 @@ class IsOwnerOrChrisOrHasFeedPermissionReadOnlyOrPublicFeedReadOnly(
 
 
 class IsNotDeleteFSPluginInstance(permissions.BasePermission):
-    """Custom permission to only allow deleting a plugin instance if it is not of type
-    'fs'.
-    """
+    """Refuse the deletion of a plugin instance of type 'fs'."""
 
     @override
     def has_object_permission(self, request, view, obj):

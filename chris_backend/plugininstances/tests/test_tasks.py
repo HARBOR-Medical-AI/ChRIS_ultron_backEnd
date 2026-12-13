@@ -117,7 +117,7 @@ class PluginInstanceTasksTests(TasksTests):
         ) as enqueue_mock:
             tasks.check_running_plugin_instances_exec_status()
 
-            # check that the check_plugin_instance_job_exec_status task was called with appropriate args
+            # check that check_plugin_instance_job_exec_status got the appropriate args
             enqueue_mock.assert_called_with(self.plg_inst.id, "PluginInstanceAppJob")
             self.assertEqual(self.plg_inst.status, "started")
 
@@ -127,10 +127,9 @@ class TasksAsyncTests(TransactionTestCase):
     def setUpClass(cls):
         logging.disable(logging.WARNING)
         super().setUpClass()
-        # the test runner routes every task to the default 'celery' queue that only
-        # the tests use (core/testrunner.py)
-        # purge any stale messages from the default queue before starting
-        # the worker, so leftover tasks from previous runs don't produce noise
+        # the test runner routes every task to the default 'celery' queue, which only
+        # the tests use (core/testrunner.py). Purge its stale messages before the worker
+        # starts, so leftover tasks from previous runs don't produce noise.
         try:
             with celery_app.connection_for_write() as conn:
                 conn.default_channel.queue_purge("celery")
@@ -148,9 +147,9 @@ class TasksAsyncTests(TransactionTestCase):
         logging.disable(logging.NOTSET)
 
     def tearDown(self):
-        # purge any unstarted Celery tasks then wait for in-flight tasks to finish
-        # before the TransactionTestCase DB truncation to prevent spurious errors
-        # from stale cleanup tasks finding missing DB records
+        # purge any unstarted Celery tasks, then wait for in-flight tasks to finish
+        # before the TransactionTestCase DB truncation. Else stale cleanup tasks find
+        # missing DB records and raise spurious errors.
         try:
             celery_app.control.purge()
         except Exception:

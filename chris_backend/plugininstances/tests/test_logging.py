@@ -1,7 +1,11 @@
-"""Tests for what the job classes log (HARBOR-planning #152): one line per registration
-rather than one per file, the line that says how each instance ended, pfcon's bodies and
-the job descriptions at DEBUG without the owner's token, and no log file in the benchmark
-settings.
+"""Tests for what the job classes log (HARBOR-planning #152).
+
+They check:
+
+- one line per registration rather than one per file
+- the line that says how each instance ended
+- pfcon's bodies and the job descriptions at DEBUG, without the owner's token
+- no log file in the benchmark settings
 """
 
 import json

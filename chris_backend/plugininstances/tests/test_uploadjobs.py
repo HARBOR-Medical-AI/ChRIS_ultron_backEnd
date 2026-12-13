@@ -453,9 +453,14 @@ class PluginInstanceUploadJobTests(TestCase):
 
     @tag("integration")
     def test_integration_upload_job_can_run_and_check_exec_status(self):
-        """Test whether the upload job can run and check execution status until the plugin
-        instance reaches 'finishedSuccessfully'. Runs the plugin app job first so that
-        pfcon has output data to upload.
+        """Test whether the upload job can run and check execution status.
+
+        It checks until the plugin instance reaches 'finishedSuccessfully'. The test
+        runs the plugin app job first, so that pfcon has output data to upload. When
+        that job finishes at pfcon its status check sets status='uploading', as
+        compute_requires_upload_job is true. It also enqueues the upload job. No worker
+        consumes the tests' queue here. So the test submits each job itself, as the task
+        that a status check enqueues would.
         """
         user_space_path = f"home/{self.username}/uploads/"
         with io.StringIO("Test file") as f:
@@ -476,11 +481,7 @@ class PluginInstanceUploadJobTests(TestCase):
             plugin_inst=pl_inst, plugin_param=pl_param, value=user_space_path
         )
 
-        # run the plugin app job; when it finishes at pfcon its status check sets
-        # status='uploading' (because compute_requires_upload_job=True) and enqueues the
-        # upload job
-        # no worker consumes the tests' queue here: the test submits each job itself, as
-        # the task that a status check enqueues would
+        # run the plugin app job, then the upload job (see the docstring)
         enqueue = mock.patch.object(PluginInstanceJob, "enqueue_run")
         enqueue.start()
         self.addCleanup(enqueue.stop)
@@ -521,8 +522,13 @@ class PluginInstanceUploadJobTests(TestCase):
 
     @tag("integration")
     def test_integration_upload_job_delete(self):
-        """Test whether the upload job can be deleted from the remote compute after
-        submission. Runs the plugin app job first so that pfcon has output data to upload.
+        """Test whether the upload job can be deleted from the remote compute.
+
+        It is deleted after submission. The test runs the plugin app job first, so that
+        pfcon has output data to upload. The app job's status check then moves the
+        instance to 'uploading', as compute_requires_upload_job is true. No worker
+        consumes the tests' queue here. So the test submits each job itself, as the task
+        that a status check enqueues would.
         """
         user_space_path = f"home/{self.username}/uploads/"
         with io.StringIO("Test file") as f:
@@ -543,10 +549,7 @@ class PluginInstanceUploadJobTests(TestCase):
             plugin_inst=pl_inst, plugin_param=pl_param, value=user_space_path
         )
 
-        # run the plugin app job; its status check moves it to 'uploading'
-        # (compute_requires_upload_job=True)
-        # no worker consumes the tests' queue here: the test submits each job itself, as
-        # the task that a status check enqueues would
+        # run the plugin app job, which moves to 'uploading' (see the docstring)
         enqueue = mock.patch.object(PluginInstanceJob, "enqueue_run")
         enqueue.start()
         self.addCleanup(enqueue.stop)

@@ -506,8 +506,9 @@ class PluginInstanceCopyJobTests(TestCase):
 
     @tag("integration")
     def test_integration_copy_job_can_run_and_check_exec_status(self):
-        """Test whether the copy job can run and check execution status until the copy
-        finishes and the app job is auto-started.
+        """Test whether the copy job can run and check execution status.
+
+        It checks until the copy finishes and the app job is auto-started.
         """
         # upload a file to the user's storage space
         user_space_path = f"home/{self.username}/uploads/"
@@ -605,8 +606,9 @@ class PluginInstanceCopyJobTests(TestCase):
 
     @tag("integration")
     def test_integration_copy_job_delete(self):
-        """Test whether the copy job can be deleted from the remote compute after it
-        finishes.
+        """Test whether the copy job can be deleted from the remote compute.
+
+        It is deleted after it finishes.
         """
         # upload a file to the user's storage space
         user_space_path = f"home/{self.username}/uploads/"

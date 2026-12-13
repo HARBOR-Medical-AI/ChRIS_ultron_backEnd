@@ -33,10 +33,26 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class StatusWrite:
-    """The outcome of a conditional write of a plugin instance: whether this caller made it
-    (true as a bool), and a status: when it won, the one it wrote, or for a write of other
-    fields the one the caller's object holds, which may be older than the row's; when it
-    lost, the one another writer left in the database row, None when the row is gone.
+    """The outcome of a conditional write of a plugin instance.
+
+    Several tasks and API requests can act on one instance at once. So only
+    PluginInstance.transition() writes the instance status, cancel() included. It is one
+    UPDATE conditional on the status the writer expects. What else a task writes is
+    conditional too: on the status (update_if_status()) or on the remote cleanup's own
+    status (move_remote_cleanup(), arm_remote_cleanup()). The retry counters
+    (increment()) are the exception. A writer that lost does not do what would have
+    followed.
+
+    ``won`` says whether this caller made the write, and the outcome is true as a bool
+    when it did. ``status`` depends on the outcome:
+
+    - When it won, the status it wrote. For a write of other fields it is the one the
+      caller's object holds, which may be older than the row's.
+    - When it lost, the status another writer left in the database row. It is None when
+      the row is gone.
+
+    When the write won, the caller's object has the values written. When it lost, the
+    object is left as it was.
     """
 
     won: bool
@@ -47,12 +63,11 @@ class StatusWrite:
 
 
 def _statuses(source, known=STATUSES):
-    """``source`` (a status or several) as a list, refusing a name that is not a status:
-    a typo would make a conditional write lose every time.
-    """
+    """Return a status or several as a list, refusing a name that is not a status."""
     sources = [source] if isinstance(source, str) else list(source)
 
     if not sources or set(sources) - known:
+        # a typo would make a conditional write lose every time
         raise ValueError(f"not a list of statuses: {source!r}")
     return sources
 
@@ -73,10 +88,9 @@ class PluginInstance(AsyncDeletableModel):
     MAX_COPY_RETRIES = 3
     MAX_UPLOAD_RETRIES = 3
     MAX_REMOTE_CLEANUP_RETRIES = 4
-    # how many more failures, past MAX_REMOTE_CLEANUP_RETRIES, a cancelled instance's
-    # remote cleanup counts before it gives up while the remote does not say that the
-    # plugin job has ended: about four hours at the periodic task's one check a minute,
-    # in each phase of the cleanup (PluginInstanceDeleteJob._give_up)
+    # failures past MAX_REMOTE_CLEANUP_RETRIES before a cancelled instance's remote
+    # cleanup gives up (PluginInstanceDeleteJob._give_up), while the remote does not say
+    # the job ended. About four hours per phase, at one periodic check a minute.
     MAX_REMOTE_CLEANUP_WAIT_RETRIES = 240
     # related objects PluginInstanceSerializer reads from other db tables
     SERIALIZER_RELATIONS = (
@@ -146,26 +160,24 @@ class PluginInstance(AsyncDeletableModel):
 
     @staticmethod
     def add_serializer_relations(plg_inst_qs, relations=SERIALIZER_RELATIONS):
-        """Custom static method to fetch in the same query the related objects that the
-        serializers read for every plugin instance in a queryset. Without it every
-        serialized instance costs one extra query per relation.
-        """
+        """Fetch in the same query the related objects the serializers read."""
+        # for every instance of the queryset, otherwise each costs a query per relation
         return plg_inst_qs.select_related(*relations)
 
     @staticmethod
     def prefetch_serializer_relations(plg_insts, relations=SERIALIZER_RELATIONS):
-        """Custom static method to fetch the related objects that the serializers read for
-        every plugin instance in a list of instances that is not a queryset (e.g. a
-        page of descendants), with one query per relation for the whole list.
-        """
+        """Fetch the related objects the serializers read for a list of instances."""
+        # a list that is not a queryset, such as a page of descendants: one query per
+        # relation for the whole list
         models.prefetch_related_objects(plg_insts, *relations)
 
     @staticmethod
     def filter_visible_to_user(plg_inst_qs, user):
-        """Custom static method to filter a queryset down to the plugin instances a user
-        can see: those in public feeds if the user is not authenticated, all of them for
-        the superuser 'chris' and otherwise those in public feeds or in feeds owned by
-        the user or shared with the user or one of the user's groups.
+        """Filter a queryset down to the plugin instances a user can see.
+
+        An unauthenticated user sees those in public feeds, and the superuser 'chris'
+        all of them. Any other user sees those in public feeds, in the user's feeds and
+        in feeds shared with the user or one of the user's groups.
         """
         if not user.is_authenticated:
             return plg_inst_qs.filter(feed__public=True)
@@ -173,9 +185,8 @@ class PluginInstance(AsyncDeletableModel):
         if user.username == "chris":
             return plg_inst_qs
 
-        # matching the feed against a subquery, instead of joining the feeds' sharing
-        # tables, does not repeat an instance for every user or group its feed is
-        # shared with
+        # a subquery on the feed, not a join of its sharing tables. A join would repeat
+        # an instance for every user or group the feed is shared with.
         lookup = (
             models.Q(public=True)
             | models.Q(owner=user)
@@ -186,9 +197,10 @@ class PluginInstance(AsyncDeletableModel):
 
     @override
     def save(self, *args, **kwargs):
-        """Overriden to save a new output folder to the DB the first time the instance
-        is saved. In addition, a new feed is saved for 'fs' instances. For 'ds' and
-        'ts' instances the feed of the previous instance is assigned.
+        """Save the instance, and a new output folder the first time it is saved.
+
+        In addition, a new feed is saved for 'fs' instances. For 'ds' and 'ts' instances
+        the feed of the previous instance is assigned.
         """
         if not hasattr(self, "feed"):
             plugin_type = self.plugin.meta.type
@@ -206,7 +218,7 @@ class PluginInstance(AsyncDeletableModel):
             super(PluginInstance, self).save(update_fields=["output_folder"])
 
     def _save_feed(self):
-        """Custom internal method to create and save a new feed to the DB."""
+        """Create and save a new feed to the DB."""
         feed = Feed()
         feed.name = self.title or self.plugin.meta.name
         feed.owner = self.owner
@@ -222,13 +234,18 @@ class PluginInstance(AsyncDeletableModel):
         return feed
 
     def _save_output_folder(self):
-        """Custom internal method to create and save a new output folder to the DB."""
-        # 'fs' plugins will output files to:
-        # SWIFT_CONTAINER_NAME/home/<username>/feeds/feed_<id>/<plugin_name>_
-        # <plugin_inst_id>/data
-        # 'ds' and 'ts' plugins will output files to:
-        # SWIFT_CONTAINER_NAME/home/<username>/feeds/feed_<id>/...
-        # /<previous_plugin_name>_<plugin_inst_id>/<plugin_name>_<plugin_inst_id>/data
+        """Create and save a new output folder to the DB.
+
+        'fs' plugins will output files to::
+
+            SWIFT_CONTAINER_NAME/home/<username>/feeds/feed_<id>/
+            <plugin_name>_<plugin_inst_id>/data
+
+        'ds' and 'ts' plugins will output files to::
+
+            SWIFT_CONTAINER_NAME/home/<username>/feeds/feed_<id>/.../
+            <previous_plugin_name>_<plugin_inst_id>/<plugin_name>_<plugin_inst_id>/data
+        """
         current = self
         path = "/{0}_{1}/data".format(current.plugin.meta.name, current.id)
         while not current.plugin.meta.type == "fs":
@@ -236,9 +253,7 @@ class PluginInstance(AsyncDeletableModel):
             path = "/{0}_{1}".format(current.plugin.meta.name, current.id) + path
 
         feed = current.feed
-        # username = self.owner.username
-        username = feed.owner.username  # use creator of the feed for shared
-        # feeds
+        username = feed.owner.username  # use creator of the feed for shared feeds
         output_path = "home/{0}/feeds/feed_{1}".format(username, feed.id) + path
 
         folder = ChrisFolder(path=output_path, owner=self.owner)
@@ -246,7 +261,7 @@ class PluginInstance(AsyncDeletableModel):
         return folder
 
     def _set_compute_defaults(self):
-        """Custom internal method to set compute-related defaults."""
+        """Set compute-related defaults."""
         if not self.cpu_limit:
             self.cpu_limit = CPUInt(self.plugin.min_cpu_limit)
         if not self.memory_limit:
@@ -269,16 +284,14 @@ class PluginInstance(AsyncDeletableModel):
         return self.output_folder
 
     def get_root_instance(self) -> "PluginInstance":
-        """Custom method to return the root plugin instance for this plugin instance."""
+        """Return the root plugin instance for this plugin instance."""
         current = self
         while not current.plugin.meta.type == "fs":
             current = current.get_previous()
         return current
 
     def get_descendant_instances(self):
-        """Custom method to return all the plugin instances that are a descendant of this
-        plugin instance.
-        """
+        """Return this plugin instance and every instance that descends from it."""
         descendant_instances = []
         queue = [self]
         while len(queue) > 0:
@@ -288,9 +301,7 @@ class PluginInstance(AsyncDeletableModel):
         return descendant_instances
 
     def get_parameter_instances(self):
-        """Custom method to get all the parameter instances associated with this plugin
-        instance regardless of their type.
-        """
+        """Return the parameter instances of this plugin instance, of every type."""
         parameter_instances: list[ParameterInstance] = []
         parameter_instances.extend(list(self.unextpath_param.all()))
         parameter_instances.extend(list(self.path_param.all()))
@@ -301,39 +312,36 @@ class PluginInstance(AsyncDeletableModel):
         return parameter_instances
 
     def get_output_path(self) -> str:
-        """Custom method to get the output directory for files generated by
-        the plugin instance object.
-        """
+        """Return the output directory for files generated by the plugin instance."""
         return str(self.get_output_folder().path)
 
-    # -- conditional writes ------------------------------------------------------------
-    # Several tasks and API requests can act on one instance at once. Therefore the
-    # instance status is only ever written by transition() (cancel() included): one
-    # UPDATE conditional on the status the writer expects. What else a task writes is
-    # conditional too, on the status (update_if_status()) or, for the remote cleanup, on
-    # the cleanup's own status (move_remote_cleanup(), arm_remote_cleanup()), but for the
-    # retry counters (increment()); a writer that lost does not do what would have
-    # followed.
+    # -- conditional writes (see StatusWrite) -----------------------------------------
 
     def transition(self, to, source, **fields):
-        """Move this instance to status ``to`` if the database has it in one of the statuses
-        ``source`` (one or a list), writing ``fields`` in the same UPDATE. Returns a
-        ``StatusWrite``: when it won, this object has the values written; when it lost, it
-        is left as it was and the result says what status the row has.
-        """
-        sources = _statuses(source)
+        """Move this instance to a new status if its row has an expected status."""
+        sources = _statuses(source)  # one status or a list
         _statuses(to)
+        # the other fields go in the same UPDATE: see StatusWrite for the outcome
         return self._write({"status__in": sources}, {"status": to, **fields})
 
     def cancel(self, source=None, job_id=None, **fields):
-        """Move this instance to 'cancelled' from the statuses ``source`` (the active
-        ones by default), writing ``fields``, with its remote cleanup armed in the same
-        UPDATE when the database row is in a status with a job in the remote compute
-        (``REMOTE_JOB_STATUSES``): the status a caller read may be stale by then.
-        The periodic task handle_remote_cleanup submits the cleanup's jobs. The cancel
-        that wins logs the final status, naming the instance's jobs ``job_id`` (read
-        from the ``ChrisInstance`` when not given, a query: a caller that cancels many
-        reads the prefix once). Returns the ``StatusWrite``.
+        """Move this instance to 'cancelled' from the statuses ``source``.
+
+        ``source`` defaults to the active statuses. The UPDATE writes ``fields``. It
+        also arms the remote cleanup when the row, not the status the caller read, is in
+        a status with a remote job (``REMOTE_JOB_STATUSES``). The periodic task
+        handle_remote_cleanup submits the cleanup's jobs.
+
+        The cancel that wins logs the final status with ``job_id``, the id of the
+        instance's jobs. When not given, it is read from the ``ChrisInstance``, which
+        costs a query. A caller that cancels many instances reads the prefix only once.
+        Return the ``StatusWrite``.
+
+        It first tries the remote statuses of ``source`` with the cleanup armed, then
+        the local ones. A loss with the row in the other half gives that half its turn.
+        A loss with the row in the half just tried means the row moved meanwhile. A
+        later round then tries that half again. Three rounds are enough because a row
+        only moves forward: from a local status to a remote one, then to a terminal one.
         """
         sources = _statuses(source or ACTIVE_STATUSES)
         remote = [s for s in sources if s in REMOTE_JOB_STATUSES]
@@ -345,10 +353,7 @@ class PluginInstance(AsyncDeletableModel):
         ]
         written = StatusWrite(False, self.status)
 
-        # a row moves forward only: out of a local status into a remote one, and out of
-        # that into a terminal one, so the third round finds it where it stays. A loss
-        # with the row still in one of ``sources`` means it moved between the UPDATE and
-        # the read of its status: the other half of ``sources`` gets its turn.
+        # three rounds, as the docstring says
         for _ in range(3):
             for statuses, armed in attempts:
                 written = self.transition("cancelled", statuses, **fields, **armed)
@@ -360,10 +365,11 @@ class PluginInstance(AsyncDeletableModel):
         return written
 
     def log_final_status(self, job_id=None):
-        """Log the terminal status, and the error code if any, that a write has just given
-        this instance: the line that tells how it ended, which only the writer that won
-        logs. ``job_id`` is the id of its jobs in the remote compute, read from the
-        ``ChrisInstance`` when not given.
+        """Log the terminal status that a write has just given this instance.
+
+        The line adds the error code if any. It tells how the instance ended, and only
+        the writer that won logs it. ``job_id`` is the id of its jobs in the remote
+        compute, read from the ``ChrisInstance`` when not given.
         """
         if job_id is None:
             job_id = ChrisInstance.load().job_id_prefix + str(self.id)
@@ -375,18 +381,17 @@ class PluginInstance(AsyncDeletableModel):
         )
 
     def update_if_status(self, source, **fields):
-        """Write ``fields``, which may not include the status, if the database has this
-        instance in one of the statuses ``source``. Returns a ``StatusWrite`` as
-        ``transition`` does.
-        """
+        """Write fields other than the status, if the row is in an expected status."""
         if "status" in fields:
             raise ValueError("only transition() writes the status")
         return self._write({"status__in": _statuses(source)}, fields)
 
     def move_remote_cleanup(self, to, source, **fields):
-        """Move this instance's ``remote_cleanup_status`` to ``to`` if the database has it in
-        one of ``source`` (one or a list), writing ``fields`` (not the status) in the same
-        UPDATE. Returns whether it moved; when it did, this object has the values written.
+        """Move ``remote_cleanup_status`` to ``to`` if the row has one of ``source``.
+
+        ``source`` is one status or a list. The same UPDATE writes ``fields``, which
+        must not include the status. Return whether it moved. When it did, this object
+        has the values written.
         """
         sources = _statuses(source, REMOTE_CLEANUP_STATUSES)
         _statuses(to, REMOTE_CLEANUP_STATUSES)
@@ -400,9 +405,11 @@ class PluginInstance(AsyncDeletableModel):
         )
 
     def arm_remote_cleanup(self, rearm=False):
-        """Start this instance's remote cleanup, if it has ended (a terminal status) and its
-        cleanup has not started, or with ``rearm`` has ended too. Returns whether it
-        started it.
+        """Start the remote cleanup of this instance if it has ended.
+
+        It starts the cleanup only when the instance is in a terminal status and the
+        cleanup has not started yet. With ``rearm`` a cleanup that has ended starts
+        again too. Return whether this call started it.
         """
         sources = ["notStarted", "complete", "failed"] if rearm else ["notStarted"]
         return bool(
@@ -413,16 +420,15 @@ class PluginInstance(AsyncDeletableModel):
         )
 
     def increment(self, field):
-        """Add one to the counter ``field`` in the database and return its new value, which
-        this object then has too.
-        """
+        """Add one to a counter in the database and return its new value."""
         type(self).objects.filter(pk=self.pk).update(**{field: F(field) + 1})
         self.refresh_from_db(fields=[field])
         return getattr(self, field)
 
     def _write(self, condition, values):
-        """UPDATE this instance's database row with ``values`` where ``condition`` holds and
-        mirror them into this object when it did.
+        """UPDATE this instance's row with ``values`` where ``condition`` holds.
+
+        When it did, mirror the values into this object.
         """
         written = type(self).objects.filter(pk=self.pk, **condition).update(**values)
 
@@ -511,9 +517,7 @@ class PluginInstanceFilter(FilterSet):
         ]
 
     def filter_by_root_id(self, queryset, name, value):
-        """Custom method to return the plugin instances in a queryset with a common root
-        plugin instance.
-        """
+        """Return the plugin instances of a queryset under a common root instance."""
         root_queryset = queryset.filter(pk=value)
         # check whether the root id value is in the DB
         if not root_queryset.exists():
@@ -522,9 +526,7 @@ class PluginInstanceFilter(FilterSet):
         return queryset.filter(pk__in=[inst.id for inst in descendants])
 
     def filter_by_previous_id(self, queryset, name, value):
-        """Custom method to return the plugin instances in a queryset with a common previous
-        plugin instance.
-        """
+        """Return the plugin instances of a queryset with a common previous instance."""
         previous_queryset = queryset.filter(pk=value)
         # check whether the previous id value is in the DB
         if not previous_queryset.exists():
@@ -533,16 +535,16 @@ class PluginInstanceFilter(FilterSet):
         return queryset.filter(previous=previous)
 
     def filter_by_active_status(self, queryset, name, value):
-        """Custom method to return the plugin instances in a queryset with an
-        "active" status.
-        """
+        """Return the plugin instances of a queryset with an "active" status."""
         statuses = ACTIVE_STATUSES if value else INACTIVE_STATUSES
         return queryset.filter(status__in=statuses)
 
 
 class PluginInstanceLock(models.Model):
-    """The registration of a plugin instance's output files: when it first started, and
-    the token of the run that owns it, the newest (PluginInstanceAppJob.register_output).
+    """The registration of a plugin instance's output files.
+
+    It records when the registration first started. It also keeps the token of the
+    newest run, which owns the registration (PluginInstanceAppJob.register_output).
     """
 
     plugin_inst = models.OneToOneField(
@@ -656,9 +658,8 @@ class BoolParameter(models.Model):
 
 
 class PathParameter(models.Model):
-    value = models.CharField(
-        max_length=16000
-    )  # this string can be a list of long paths
+    # the value can be a list of long paths
+    value = models.CharField(max_length=16000)
     plugin_inst = models.ForeignKey(
         PluginInstance, on_delete=models.CASCADE, related_name="path_param"
     )
@@ -678,9 +679,8 @@ class PathParameter(models.Model):
 
 
 class UnextpathParameter(models.Model):
-    value = models.CharField(
-        max_length=16000
-    )  # this string can be a list of long paths
+    # the value can be a list of long paths
+    value = models.CharField(max_length=16000)
     plugin_inst = models.ForeignKey(
         PluginInstance, on_delete=models.CASCADE, related_name="unextpath_param"
     )

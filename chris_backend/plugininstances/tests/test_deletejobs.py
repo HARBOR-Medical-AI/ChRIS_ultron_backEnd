@@ -179,8 +179,8 @@ class PluginInstanceDeleteJobTests(TestCase):
         pl_inst.remote_cleanup_status = "deletingData"
         pl_inst.save(update_fields=["remote_cleanup_status"])
         delete_job = deletejobs.PluginInstanceDeleteJob(pl_inst)
-        # with no data of the job's left pfcon creates no container: today's code then
-        # polled a job that does not exist, and submitted it again every minute
+        # with no data of the job's left pfcon creates no container. The code once
+        # polled that missing job, and submitted it again every minute.
         delete_job.pfcon_client.submit_job = mock.Mock(
             return_value={
                 "compute": {
@@ -956,8 +956,9 @@ class PluginInstanceDeleteJobTests(TestCase):
 
     @tag("integration")
     def test_integration_delete_job_can_run_and_check_exec_status(self):
-        """Test whether the delete job can run and check execution status until cleanup
-        completes.
+        """Test whether the delete job can run and check execution status.
+
+        It checks the status until the cleanup completes.
         """
         # upload a file to the user's storage space and run through the full
         # copy job + app job flow until finishedSuccessfully
@@ -1044,8 +1045,9 @@ class PluginInstanceDeleteJobTests(TestCase):
 
     @tag("integration")
     def test_integration_delete_job_delete(self):
-        """Test whether the delete job can be deleted from the remote compute after it
-        finishes.
+        """Test whether the delete job can be deleted from the remote compute.
+
+        It is deleted after it finishes.
         """
         # run through the full copy job + app job flow until finishedSuccessfully
         user_space_path = f"home/{self.username}/uploads/"
@@ -1092,10 +1094,11 @@ class PluginInstanceDeleteJobTests(TestCase):
         self.storage_manager.delete_obj(user_space_path + "test.txt")
 
     def _run_to_finished_successfully(self, pl_inst):
-        """Helper method to run through the full copy job + app job flow until the
-        plugin instance reaches 'finishedSuccessfully' status. No worker consumes the
-        tests' queue here, so it submits each job itself, as the task that a status check
-        enqueues would.
+        """Run through the full copy job + app job flow until the instance finishes.
+
+        The plugin instance must reach 'finishedSuccessfully' status. No worker consumes
+        the tests' queue here. So this helper submits each job itself, as the task that
+        a status check enqueues would.
         """
         with (
             mock.patch.object(PluginInstanceJob, "enqueue_run"),
@@ -1145,8 +1148,8 @@ class PluginInstanceDeleteJobTests(TestCase):
                     b_checkAgain = False
                 currentLoop += 1
 
-            # if compute_requires_upload_job=True the app job transitions to 'uploading';
-            # run the upload job and poll it until finishedSuccessfully
+            # if compute_requires_upload_job is true the app job transitions to
+            # 'uploading'. Run the upload job and poll it until finishedSuccessfully.
             if pl_inst.status == "uploading":
                 upload_job = PluginInstanceUploadJob(pl_inst)
                 upload_job.run()
@@ -1164,8 +1167,9 @@ class PluginInstanceDeleteJobTests(TestCase):
 
 
 class RemoteCleanupGiveUpTests(PluginInstanceFixture, TestCase):
-    """How the remote cleanup of an instance ends past its retries
-    (``PluginInstanceDeleteJob._give_up``), its remote not asked for real.
+    """How the remote cleanup of an instance ends past its retries.
+
+    That is ``PluginInstanceDeleteJob._give_up``, its remote not asked for real.
     """
 
     LOGGER = "plugininstances.services.deletejobs"
@@ -1181,8 +1185,9 @@ class RemoteCleanupGiveUpTests(PluginInstanceFixture, TestCase):
         return PluginInstance.objects.get(pk=inst.pk)
 
     def job(self, inst, answer):
-        """A delete job of ``inst`` whose status requests get ``answer``, and that neither
-        cleans the output nor grants permissions for real.
+        """Make a delete job of ``inst`` whose status requests get ``answer``.
+
+        It neither cleans the output nor grants permissions for real.
         """
         job = deletejobs.PluginInstanceDeleteJob(inst)
         job._cleanup_plugin_instance_output_dir = mock.Mock()

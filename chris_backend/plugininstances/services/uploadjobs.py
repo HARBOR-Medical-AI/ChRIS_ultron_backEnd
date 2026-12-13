@@ -1,6 +1,7 @@
-"""Upload job manager module that provides the interface for submitting and
-checking the execution status of upload jobs running in a remote compute
-environment (ChRIS / pfcon interface) as well as deleting them when finished.
+"""Manage the upload jobs of plugin instances in a remote compute environment.
+
+It submits them, checks their execution status and deletes them (ChRIS / pfcon
+interface).
 """
 
 import logging
@@ -20,9 +21,7 @@ logger = logging.getLogger(__name__)
 
 
 class PluginInstanceUploadJob(PluginInstanceJob):
-    """``PluginInstanceUploadJob`` provides a concrete implementation for managing a remote
-    upload job related to a plugin instance.
-    """
+    """Manage the remote upload job of a plugin instance."""
 
     status = "uploading"
 
@@ -71,10 +70,11 @@ class PluginInstanceUploadJob(PluginInstanceJob):
 
     @override
     def check_exec_status(self):
-        """Check a plugin instance upload job's execution status. If the associated job's
-        execution time exceeds the maximum set for the remote compute environment then
-        the job is cancelled. Otherwise the job's execution status is fetched from the
-        remote.
+        """Check a plugin instance upload job's execution status.
+
+        If the associated job's execution time exceeds the maximum set for the remote
+        compute environment then the job is cancelled. Otherwise the job's execution
+        status is fetched from the remote.
         """
         if self.c_plugin_inst.status == "uploading":
             job_id = self.str_job_id
@@ -98,9 +98,8 @@ class PluginInstanceUploadJob(PluginInstanceJob):
                     f"[CODE02,{job_id}]: Error getting upload job status at pfcon "
                     f"url -->{pfcon_url}<--, detail: {str(e)}"
                 )
-                return (
-                    self.c_plugin_inst.status
-                )  # return, periodic task will retry later
+                # the periodic task will retry later
+                return self.c_plugin_inst.status
 
             status = d_resp["compute"]["status"]
             logger.info(
@@ -133,9 +132,7 @@ class PluginInstanceUploadJob(PluginInstanceJob):
 
     @override
     def delete(self):
-        """Delete a plugin instance upload job from the remote compute. It connects to the
-        remote service to delete the job.
-        """
+        """Delete a plugin instance upload job from the remote compute."""
         pfcon_url = self.pfcon_client.url
         job_id = self.str_job_id
         logger.info(f"Deleting upload job {job_id} from pfcon at url -->{pfcon_url}<--")
@@ -157,10 +154,11 @@ class PluginInstanceUploadJob(PluginInstanceJob):
 
     @override
     def handle_finished_successfully_status(self):
-        """Handle the 'finishedSuccessfully' status returned by the remote compute: the task
-        that moves the instance on, to 'registeringFiles', has a task of its own register
-        the files the upload job fetched (the registration asks the remote how the plugin
-        job ended).
+        """Handle the 'finishedSuccessfully' status returned by the remote compute.
+
+        The task that moves the instance on to 'registeringFiles' has a task of its own
+        register the files. These are the files the upload job fetched. The registration
+        asks the remote how the plugin job ended.
         """
         # the sweep of stuck registrations counts from end_date, so it starts here
         if self.c_plugin_inst.transition(
