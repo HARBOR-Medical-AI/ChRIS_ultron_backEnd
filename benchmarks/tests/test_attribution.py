@@ -1,7 +1,13 @@
-"""Tests for the bottleneck-attribution instrumentation: broker queue depths,
-pg_stat_statements snapshots, pg_stat_activity connection states, the Postgres server's
-settings and cumulative counters, the db container's cgroup counters, and the environment
-manifest that records the settings.
+"""Tests for the bottleneck-attribution instrumentation.
+
+They cover:
+
+- broker queue depths;
+- pg_stat_statements snapshots;
+- pg_stat_activity connection states;
+- the Postgres server's settings and cumulative counters;
+- the db container's cgroup counters;
+- the environment manifest that records the settings.
 """
 
 import json
@@ -47,7 +53,7 @@ from benchmarks.pg_stats import (
 from benchmarks.stats_sampler import StatsSampler
 
 
-# -- RESP framing ------------------------------------------------------------------------
+# -- RESP framing ----------------------------------------------------------------------
 
 
 def test_encode_command_resp_framing():
@@ -72,8 +78,9 @@ def test_broker_unreachable_degrades_to_empty():
 
 
 def test_depths_send_the_llens_together_on_one_connection():
-    """A one-connection-at-a-time RESP server: the PING of the constructor, then one
-    connection carrying an LLEN per queue.
+    """Check that ``depths()`` sends every LLEN on one connection and reads each reply.
+
+    The server takes one connection at a time: the constructor's PING, then the LLENs.
     """
     server = socket.create_server(("127.0.0.1", 0))
     received = []
@@ -105,8 +112,9 @@ def test_depths_send_the_llens_together_on_one_connection():
 
 
 def _one_reply_server(reply):
-    """A RESP server that answers the constructor's PING, then sends ``reply`` to whatever
-    comes next and closes.
+    """Start a RESP server that answers the constructor's PING.
+
+    It then sends ``reply`` to whatever comes next and closes.
     """
     server = socket.create_server(("127.0.0.1", 0))
 
@@ -300,7 +308,7 @@ def test_queue_rollup_peak_and_mean():
     assert roll["periodic"]["depth_peak"] == 1
 
 
-# -- psql output parsing -------------------------------------------------------------------
+# -- psql output parsing ---------------------------------------------------------------
 
 
 def test_parse_psql_rows_types_and_shape():
@@ -343,7 +351,8 @@ def test_snapshot_keeps_every_statement_by_default():
 
 
 def test_statement_columns_follow_the_select_list():
-    # parse_psql_rows names the columns by position, so the SQL must select them in order
+    # parse_psql_rows names the columns by position, so the SQL must select them in
+    # order
     select_list = STATEMENTS_SQL.split(" FROM pg_stat_statements")[0]
     positions = [
         re.search(rf"\b{column}\b", select_list).start() for column in STATEMENT_COLUMNS
@@ -385,7 +394,7 @@ def test_connection_states_is_empty_when_psql_cannot_run():
     assert connection_states(DownDocker()) == []
 
 
-# -- server settings and counters ------------------------------------------------------------
+# -- server settings and counters ------------------------------------------------------
 
 
 class JsonDocker(FakeDbDocker):
@@ -697,7 +706,7 @@ def test_max_deltas_keeps_only_the_container_counters_after_a_reset():
     }
 
 
-# -- container cgroup counters ---------------------------------------------------------------
+# -- container cgroup counters ---------------------------------------------------------
 
 
 def test_parse_cgroup_counters_sums_devices_and_keeps_known_keys():
@@ -810,11 +819,11 @@ def test_service_limits_reads_a_cpu_quota_when_nano_cpus_is_unset():
     assert client.service_limits()["db"]["cpus"] == 1.5
 
 
-# -- environment manifest ----------------------------------------------------------------------
+# -- environment manifest --------------------------------------------------------------
 
 
 class ManifestDocker(JsonDocker):
-    """The Docker calls ``collect_environment`` makes, with one container per service."""
+    """The Docker calls ``collect_environment`` makes, one container per service."""
 
     def info(self):
         return {"NCPU": 16}
@@ -898,12 +907,14 @@ def test_the_envelope_masks_the_passwords_redis_py_reads_from_the_url():
         assert masked == expected
 
 
-# -- against the stack's own Postgres --------------------------------------------------------
+# -- against the stack's own Postgres --------------------------------------------------
 
 
 def test_the_queries_run_on_the_benchmark_stacks_postgres():
-    """The SQL and the cgroup command against the running ``db`` service; skipped without
-    one (``just bench-test`` after ``just bench-start`` runs it).
+    """Check that the SQL and the cgroup command give every key the harness reads.
+
+    Skipped without a running ``db``: ``just bench-test`` after ``just bench-start``
+    runs it.
     """
     docker = DockerClient(project=os.environ.get("COMPOSE_PROJECT_NAME") or None)
 

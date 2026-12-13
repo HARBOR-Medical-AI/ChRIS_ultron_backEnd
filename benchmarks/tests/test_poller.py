@@ -1,5 +1,6 @@
-"""T
-ests for benchmarks.poller — status polling to completion and ProgressProbe.
+"""Tests for benchmarks.poller.
+
+They cover status polling to completion and ProgressProbe.
 """
 
 from benchmarks.models import InstanceRef, PluginRole
@@ -109,7 +110,7 @@ def test_progress_probe_keeps_no_progress_at_bay():
     assert res.timed_out and not res.no_progress
 
 
-# -- ProgressProbe -----------------------------------------------------------------------
+# -- ProgressProbe ---------------------------------------------------------------------
 
 
 def test_probe_work_statuses_count_as_progress():

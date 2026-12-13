@@ -1,10 +1,13 @@
 """Environment / hardware manifest collection.
 
-Auto-collects what it can (Docker engine info gives the *host* CPU/mem, image ids,
-versions and each service container's resource limits), reads the effective settings
-from the Postgres server, and reads the envelope knobs + git provenance from environment
-variables the ``justfile`` injects. Manual hardware fields are left as explicit
-placeholders for the generated report.
+The module collects what it can by itself. Docker gives the *host* CPU/mem and
+versions, and each service container's image id and resource limits. The module also
+reads the effective settings from the Postgres server and records all of them.
+The report lists ``POSTGRES_SETTINGS`` and every setting a configuration file or the
+command line sets. That way a new line in the configuration needs no change here. The
+envelope knobs + git provenance come from environment variables the ``justfile``
+injects. Manual hardware fields are left as explicit placeholders for the generated
+report.
 """
 
 from __future__ import annotations
@@ -44,10 +47,9 @@ ENVELOPE_KEYS = (
     "CUBE_CELERY_REGISTER_FAST_MAX_FILES",
 )
 
-#: Postgres settings recorded with every run whatever their source: the server version
-#: and config file, what governs memory, WAL, checkpoints, IO and the planner, and the
-#: instrumentation. Every setting a configuration file or the command line sets is
-#: recorded as well, so a new line in the configuration needs no change here.
+#: the Postgres settings report.md lists whatever their source. Some describe the
+#: server: its version, config file and instrumentation. The others govern memory and
+#: WAL, checkpoints, IO and the planner.
 POSTGRES_SETTINGS = (
     "server_version",
     "config_file",
@@ -83,9 +85,8 @@ POSTGRES_SETTINGS = (
 
 
 def envelope(env: os._Environ | dict) -> dict:
-    """The envelope knobs as the environment sets them, with any password in a URL masked: the
-    manifests are archived in the repository.
-    """
+    """Return the envelope knobs as the environment sets them, URL passwords masked."""
+    # the manifests are archived in the repository
     return {k: _without_password(env.get(k)) for k in ENVELOPE_KEYS}
 
 
@@ -114,7 +115,7 @@ def _url_without_password(value):
 
 
 def postgres_settings(docker: DockerClient) -> dict:
-    """The Postgres server's effective settings (see ``pg_stats.server_settings``)."""
+    """Read the Postgres server's effective settings (``pg_stats.server_settings``)."""
     return server_settings(docker, POSTGRES_SETTINGS)
 
 
@@ -167,7 +168,7 @@ def collect_environment(
         "envelope": envelope(env),
         # the CPU/memory knobs as the engine applied them, not as the env vars asked
         "limits": docker.service_limits(),
-        # the Celery services' command lines (concurrency, queues) as the engine ran them
+        # the Celery services' command lines as the engine ran them: concurrency, queues
         "commands": docker.service_commands(),
         "postgres": postgres_settings(docker),
         "noise_floor": None,  # filled by measure_noise_floor()
@@ -180,7 +181,7 @@ def collect_environment(
 
 
 def measure_noise_floor(api: ChrisApi, samples: int = 20) -> dict:
-    """Idle API latency, to quantify the measurement noise floor."""
+    """Measure the idle API latency, the measurement's noise floor."""
     latencies: list[float] = []
 
     for _ in range(samples):

@@ -1,6 +1,11 @@
-"""Tests for the evidence of lost status updates and duplicate job submissions
-(HARBOR-planning #152): the instances' parents and feeds, the cancellations only a lost
-update explains, the status-queue bound, and what the services' logs show.
+"""Tests for the evidence of lost status updates and duplicate job submissions.
+
+See HARBOR-planning #152. The tests cover:
+
+- the instances' parents and feeds;
+- the cancellations only a lost update explains;
+- the status-queue bound;
+- what the services' logs show.
 """
 
 import itertools
@@ -80,7 +85,7 @@ def _result(timelines=(), logs=None, params=None):
     )
 
 
-# -- topology width and the status-queue bound -------------------------------------------
+# -- topology width and the status-queue bound -----------------------------------------
 
 
 def test_the_width_is_the_most_nodes_at_one_depth():
@@ -97,7 +102,7 @@ def test_the_status_queue_bound_is_the_feeds_times_the_width():
     assert status_queue_bound(_params("linear", depth=0)) is None
 
 
-# -- instances know their feed and parents -----------------------------------------------
+# -- instances know their feed and parents ---------------------------------------------
 
 
 class _CreateApi:
@@ -135,7 +140,7 @@ def test_built_instances_carry_their_parents_and_timelines_their_feed_too():
     assert (merge.feed_id, merge.parent_ids) == (7, (2, 3))
 
 
-# -- cancellations only a lost update explains -------------------------------------------
+# -- cancellations only a lost update explains -----------------------------------------
 
 
 def test_a_child_cancelled_while_waiting_under_parents_that_finished_is_an_orphan():
@@ -271,7 +276,7 @@ def test_an_orphan_cancel_is_a_hard_failure_named_for_its_cause():
     assert apply_orphan_cancels(clean, [5, 6]).verdict is Verdict.FAIL
 
 
-# -- the services' logs ------------------------------------------------------------------
+# -- the services' logs ----------------------------------------------------------------
 
 
 class _LoggingContainer:
@@ -461,7 +466,7 @@ def test_a_scenario_reads_the_logs_from_its_own_start(monkeypatch, tmp_path):
     assert ("logs", result.started_at) in events
 
 
-# -- the level row and the report --------------------------------------------------------
+# -- the level row and the report ------------------------------------------------------
 
 
 def test_the_level_row_adds_up_the_evidence_of_its_repeats():
@@ -702,7 +707,7 @@ def test_the_levels_csv_has_the_evidence_columns():
     assert InstanceRef(1, 2, "k", PluginRole.FS).parent_ids == ()
 
 
-# -- the Celery services' command lines ----------------------------------------------------
+# -- the Celery services' command lines ------------------------------------------------
 
 
 def test_the_celery_services_command_lines_are_recorded_as_the_engine_ran_them():

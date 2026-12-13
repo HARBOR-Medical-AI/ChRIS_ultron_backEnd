@@ -1,13 +1,19 @@
 """Render Locust control-plane CSVs into a human-readable RED report (pure transform).
 
-The data-plane equivalent is ``report.py``; this is its control-plane counterpart. It reads
-the CSVs Locust writes with ``--csv`` (``read_u<N>_stats.csv`` saturation sweep,
-``write_*_stats.csv`` per-endpoint, ``*_failures.csv``) and emits a Markdown summary —
-RED = Rate, Errors, Duration percentiles. When the steps have ``*_recovery.json`` files
-(written by the locustfile), it also says whether the API was healthy before each step
-and whether it recovered after it.
+The data-plane equivalent is ``report.py``; this is its control-plane counterpart. It
+reads the CSVs Locust writes with ``--csv``:
 
-    python -m benchmarks.locust_report <csv_dir> [out.md]      # default out: <csv_dir>/report.md
+- ``read_u<N>_stats.csv``: the saturation sweep;
+- ``write_*_stats.csv``: per-endpoint;
+- ``*_failures.csv``.
+
+It emits a Markdown summary of RED: Rate, Errors, Duration percentiles. The locustfile
+writes ``*_recovery.json`` files for the steps. When they are there, the report also
+says whether the API was healthy before each step and whether it recovered after it.
+
+    python -m benchmarks.locust_report <csv_dir> [out.md]
+
+The default ``out.md`` is ``<csv_dir>/report.md``.
 """
 
 from __future__ import annotations
@@ -47,7 +53,10 @@ def _users(path: str) -> int:
 
 
 def _recovery(stats_path: str) -> dict | None:
-    """The step's ``<prefix>_recovery.json`` next to its ``<prefix>_stats.csv``, if any."""
+    """Load a step's recovery file, ``<prefix>_recovery.json``, if there is one.
+
+    It sits next to the step's ``<prefix>_stats.csv``.
+    """
     try:
         with open(stats_path[: -len("_stats.csv")] + "_recovery.json") as fh:
             loaded: dict = json.load(fh)
@@ -57,7 +66,7 @@ def _recovery(stats_path: str) -> dict | None:
 
 
 def _health_cells(rec: dict | None) -> list[str]:
-    """ "Healthy before" and "Recovered" cells of a step."""
+    """Return a step's "Healthy before" and "Recovered" cells."""
     if rec is None:
         return ["?", "?"]
 
@@ -118,8 +127,9 @@ def render(csv_dir: str) -> str:
                 "",
             ]
 
-    # every non-sweep *_stats.csv (the recipe's default `run`, write runs, ad-hoc) rendered
-    # as a per-endpoint table so a plain `just bench-locust …` still produces a real report
+    # every non-sweep *_stats.csv is rendered as a per-endpoint table: the recipe's
+    # default `run`, write runs, ad-hoc. A plain `just bench-locust …` thus still
+    # produces a real report.
     labels = {
         "write_clean_u10": "Write-path run (u=10, healthy stack)",
         "write_u10": "Write-path run (u=10)",

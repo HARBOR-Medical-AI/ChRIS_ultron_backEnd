@@ -1,5 +1,6 @@
-"""Tests for benchmarks.config — matrix/tier loading, the workload fingerprint and the
-workload-plugin pin.
+"""Tests for benchmarks.config.
+
+They cover matrix/tier loading, the workload fingerprint and the workload-plugin pin.
 """
 
 import hashlib
@@ -163,8 +164,10 @@ def test_committed_pin_names_the_workload_plugins_by_digest():
 
 
 def _pulled_refs(text):
-    """The references `just bench-pull-plugins` reads from a pin, as its sed and tr do: each
-    line without its comment and trailing space, what follows `dock_image:`, unquoted.
+    """Return the references `just bench-pull-plugins` reads from a pin.
+
+    It reads them as its sed and tr do. From each line without its comment and trailing
+    space, it takes what follows `dock_image:`, unquoted.
     """
     refs = []
 
@@ -188,8 +191,8 @@ def test_the_pull_recipe_reads_a_reference_past_comments_quotes_and_crlf():
 
 
 def test_committed_pin_keeps_to_what_chrisomatic_and_the_pull_recipe_read():
-    # BaseLoader reads more than chrisomatic's StrictYAML does (flow style, anchors, any
-    # key), and `just bench-pull-plugins` reads the references line by line
+    # BaseLoader reads more than chrisomatic's StrictYAML does: flow style, anchors, any
+    # key. And `just bench-pull-plugins` reads the references line by line.
     text = DEFAULT_PINS.read_text()
     code = [line.split("#", 1)[0] for line in text.splitlines()]
     doc = yaml.load(text, Loader=yaml.BaseLoader)

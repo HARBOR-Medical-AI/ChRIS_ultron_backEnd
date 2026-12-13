@@ -1,12 +1,14 @@
 """Background resource sampler.
 
-Reads every service and plugin-job container at a fixed rate, with one-shot stats reads
-(a few milliseconds each) made concurrently, and, when a ``BrokerClient`` is given, the
-Celery queue depths on a timer of their own, emitting samples into the ``MetricSink``. A
-container's CPU is over the time since its previous reading (since the one before when
-that window was too short for a figure), so at the default one-second tick it has the
-~1 s window of Docker's own figure. Used as a context manager
-so its lifetime is bound to a scenario:
+Reads every service and plugin-job container at a fixed rate. The one-shot stats reads
+(a few milliseconds each) are made concurrently. When a ``BrokerClient`` is given, it
+also reads the Celery queue depths on a timer of their own. The samples go into the
+``MetricSink``.
+
+A container's CPU is over the time since its previous reading. When that window was
+too short for a figure, it is over the time since the one before. At the default
+one-second tick it thus has the ~1 s window of Docker's own figure. Used as a context
+manager so its lifetime is bound to a scenario:
 
     with StatsSampler(docker, sink, broker=broker) as sampler:
         ...run and poll the scenario...
@@ -39,7 +41,7 @@ from .models import QueueSample, SamplerSummary
 METHOD = "one-shot reads, CPU between consecutive readings"
 
 #: the share of a tick, from its start, that its reads may take before they count as
-#: failed; the rest is left so that the next tick is not late
+#: failed. The rest is left so that the next tick is not late.
 READ_BUDGET = 0.8
 
 
@@ -49,9 +51,10 @@ def sampler_record(
     workers: int,
     queues: tuple[str, ...] = (),
 ) -> dict:
-    """The sampler's settings as ``environment.json`` records them, with the Celery queues it
-    read: a run whose queues were named otherwise (CUBE's renamed them, HARBOR-planning
-    #152) differs in it.
+    """Return the sampler's settings as ``environment.json`` records them.
+
+    They include the Celery queues it read, so a run whose queues had other names gets
+    other settings. CUBE renamed its queues in HARBOR-planning #152.
     """
     return {
         "method": METHOD,
@@ -63,22 +66,22 @@ def sampler_record(
 
 
 def next_slot(due: float, now: float, interval: float) -> tuple[float, int]:
-    """When the tick after one due at ``due`` that ended at ``now`` is due, and how many
-    ticks that skips: a tick that overran skips the slots it covered rather than running
-    them back to back.
-    """
+    """Return when the tick after an ended one is due, and how many ticks that skips."""
     due += interval
 
     if now <= due:
         return due, 0
 
+    # a tick that overran skips the slots it covered rather than running them back to
+    # back
     skipped = int((now - due) // interval) + 1
     return due + skipped * interval, skipped
 
 
 class FixedRate:
-    """Runs ``tick`` every ``interval`` seconds, start to start, in a thread of its own,
-    counting the ticks, the skipped ones, the longest and those that raised.
+    """Run ``tick`` every ``interval`` seconds, start to start, in a thread of its own.
+
+    It counts the ticks, the skipped ones, the longest and those that raised.
     """
 
     def __init__(
@@ -102,8 +105,11 @@ class FixedRate:
         self._thread.start()
 
     def stop(self, *, final_tick: bool | Callable[[], bool] = False) -> None:
-        """Stop, waiting for a running tick to end, then run one more in the calling thread
-        when ``final_tick`` is true, or (a callable) returns true once that tick ended.
+        """Stop, waiting for a running tick to end.
+
+        One more tick then runs in the calling thread when ``final_tick`` is true. A
+        callable ``final_tick`` is called once the running tick ended, and the extra
+        tick runs if it returns true.
         """
         self._stop.set()
 
@@ -182,11 +188,13 @@ class StatsSampler:
         return self
 
     def stop(self) -> None:
-        """Stop both timers, the resources after a closing tick so that the counters'
-        window reaches the end of the workload (none when the last tick, which a running
-        one is waited for to be, could not list the containers: the engine is not
-        answering); nothing is recorded after this returns, and reads still hung on the
-        engine are abandoned.
+        """Stop both timers.
+
+        The resources timer stops after a closing tick, so that the counters' window
+        reaches the end of the workload. A tick still running is waited for first. The
+        closing tick is skipped when the last tick could not list the containers: the
+        engine is not answering. Nothing is recorded after this returns. Reads still
+        hung on the engine are abandoned.
         """
         if self._queues is not None:
             self._queues.stop()
@@ -236,9 +244,9 @@ class StatsSampler:
             return
         self._listed = True
 
-        # the reads run in the pool and the tick waits for them READ_BUDGET of a tick at
-        # most, a container whose read is still running being left out (counted) until it
-        # ends; the samples are made and recorded here, in order
+        # the reads run in the pool, and the tick waits for them READ_BUDGET of a tick
+        # at most. A container whose read is still running is left out (counted) until
+        # it ends. The samples are made and recorded here, in order.
         self._reading = {cid: f for cid, f in self._reading.items() if not f.done()}
         self._busy += sum(ref.id in self._reading for ref in refs)
         refs = [ref for ref in refs if ref.id not in self._reading]
@@ -269,11 +277,10 @@ class StatsSampler:
                 del seen[cid]
 
     def _read(self, ref: ContainerRef) -> tuple[float | None, StatsRead]:
-        """A container's start time (an inspect the first time it is seen, and again until
-        one succeeds) and a read.
-        """
+        """Return a container's start time and a read of its stats."""
         started = self._started.get(ref.id)
 
+        # an inspect the first time it is seen, and again until one succeeds
         if started is None:
             started = self._docker.started_at(ref.id)
         return started, self._docker.read_stats(ref.id)
@@ -293,8 +300,8 @@ class StatsSampler:
             self._failed += 1
             return
 
-        # a restart keeps the id and starts the counters again from zero: the start time
-        # is inspected again so that the rollups do not count across it
+        # a restart keeps the id and starts the counters again from zero. The start
+        # time is inspected again so that the rollups do not count across it.
         baseline = self._baseline.get(ref.id)
 
         if baseline is not None and counters_went_back(read.frame, baseline):
@@ -313,8 +320,8 @@ class StatsSampler:
         self._sink.record_resource(sample)
         self._last[ref.id] = read.frame
 
-        # a window too short for a CPU figure keeps its start for the next reading, so
-        # that the CPU it covered is in that reading's figure
+        # a window too short for a CPU figure keeps its start, so the next reading's
+        # figure includes the CPU it covered
         if not short_window(read.frame, baseline, started, self._since):
             self._baseline[ref.id] = read.frame
 

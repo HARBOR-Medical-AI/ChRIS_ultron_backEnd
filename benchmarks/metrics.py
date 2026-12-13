@@ -1,8 +1,9 @@
 """Metric aggregation (pure math) and the thread-safe ``MetricSink``.
 
-Adapters (``chris_api``, ``stats_sampler``) emit ``RequestRecord`` / ``ResourceSample``
-events into a ``MetricSink``; the pure functions here roll those — plus the poller's
-``StatusTimeline``s — into RED, makespan/phase, and USE summaries. No I/O.
+Adapters (``chris_api``, ``stats_sampler``) emit ``RequestRecord`` and
+``ResourceSample`` events into a ``MetricSink``. The pure functions here roll those
+into RED, makespan/phase and USE summaries, together with the poller's
+``StatusTimeline``s. No I/O.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ from .models import (
 
 
 def percentile(values: list[float], p: float) -> float:
-    """Linear-interpolated percentile (p in [0, 100]). 0.0 for empty input."""
+    """Return the linear-interpolated percentile (p in [0, 100]), 0.0 for no values."""
     if not values:
         return 0.0
 
@@ -90,7 +91,7 @@ class MetricSink:
 def red_rollup(
     records: Iterable[RequestRecord], exclude_classes: Iterable[str] = ("poll",)
 ) -> dict:
-    """Rate/Errors/Duration per endpoint class, plus an overall summary.
+    """Roll up Rate/Errors/Duration per endpoint class, plus an overall summary.
 
     ``poll`` requests (the harness's own observation traffic) are excluded from the
     workload view by default so they don't pollute latency percentiles.
@@ -138,7 +139,7 @@ def _timespan(records: list[RequestRecord]) -> float:
 
 
 def phase_durations(timeline: StatusTimeline) -> dict[str, float]:
-    """Seconds spent in each active phase, from first-seen timestamps."""
+    """Return the seconds spent in each active phase, from first-seen timestamps."""
     seen = timeline.first_seen
     ordered = [(s, seen[s]) for s in PHASE_ORDER if s in seen]
 
@@ -172,8 +173,10 @@ def instance_makespan(timeline: StatusTimeline) -> Optional[float]:
 
 
 def timelines_rollup(timelines: list[StatusTimeline]) -> dict:
-    """Per-phase distribution, makespan distribution, final-status counts, and a
-    max-concurrency (Little's Law) estimate across instances.
+    """Roll up the timelines across instances.
+
+    The rollup holds the per-phase and makespan distributions and the final-status
+    counts. It also holds a max-concurrency (Little's Law) estimate.
     """
     phase_samples: dict[str, list[float]] = defaultdict(list)
     makespans: list[float] = []
@@ -227,22 +230,24 @@ _NOT_STARTED = frozenset({"created", "waiting", "cancelled"})
 
 
 def cancel_evidence(timelines: list[StatusTimeline]) -> dict:
-    """The ids of two kinds of cancellation that only a lost update explains (HARBOR-planning
-    #152), each sorted:
+    """Return the ids of two kinds of cancellation that only a lost update explains.
 
-    * ``orphan_cancels``: instances cancelled, with no error code of their own and no job
-      ever submitted, before they were seen to run, although every parent finished
-      successfully. CUBE's cancellation of a waiting child does that when it read a parent
-      as cancelled or failed: a parent's status that a stale write moved back to finished
-      afterwards. A child that ran and failed between two scans is not counted: a copy or
-      submission that failed carries the code of its failure, and a registration that
-      failed without one leaves the pfcon responses of its jobs (``submitted``).
-    * ``masked_cancels``: instances seen cancelled that then showed another status, a
-      cancellation a stale write undid, whether or not a later one cancelled them again
-      (``started``, ``cancelled``, ``started``, ``cancelled`` is one). An instance seen
-      cancelled last alone (a descendant of a cancelled one, relabelled whatever its
-      status) is not counted. A timeline without its ``history`` (an older record) is
-      read in the order its statuses were first seen.
+    See HARBOR-planning #152. Each list is sorted.
+
+    * ``orphan_cancels``: instances cancelled before they were seen to run, although
+      every parent finished successfully. They have no error code of their own and no
+      job ever submitted. CUBE's cancellation of a waiting child does that when it read
+      a parent as cancelled or failed. A stale write then moved that parent's status
+      back to finished. A child that ran and failed between two scans is not counted,
+      because it leaves a trace. A failed copy or submission carries the code of its
+      failure. A registration that failed without one leaves the pfcon responses of its
+      jobs (``submitted``).
+    * ``masked_cancels``: instances seen cancelled that then showed another status. A
+      stale write undid the cancellation, whether or not a later one cancelled them
+      again. ``started`` → ``cancelled`` → ``started`` → ``cancelled`` thus counts
+      once. An instance seen cancelled last alone is not counted: a descendant of a
+      cancelled one, relabelled whatever its status. A timeline without its ``history``
+      (an older record) is read in the order its statuses were first seen.
     """
     by_id = {tl.instance_id: tl for tl in timelines}
     orphans, masked = [], []
@@ -279,7 +284,7 @@ def cancel_evidence(timelines: list[StatusTimeline]) -> dict:
 
 
 def _timelines_span(timelines: list[StatusTimeline]) -> float:
-    """Wall-clock span from the first observed status to the last terminal status."""
+    """Return the span from the first observed status to the last terminal one."""
     starts = [min(tl.first_seen.values()) for tl in timelines if tl.first_seen]
     ends = [e for e in (terminal_ts(tl) for tl in timelines) if e is not None]
 
@@ -289,8 +294,9 @@ def _timelines_span(timelines: list[StatusTimeline]) -> float:
 
 
 def max_concurrent_active(timelines: list[StatusTimeline]) -> int:
-    """Peak number of simultaneously-active instances, by sweeping
-    (created -> terminal) intervals.
+    """Return the peak number of simultaneously-active instances.
+
+    It sweeps the (created -> terminal) intervals.
     """
     events: list[tuple[float, int]] = []
 
@@ -312,25 +318,25 @@ def max_concurrent_active(timelines: list[StatusTimeline]) -> int:
     return peak
 
 
-# --- broker queues ----------------------------------------------------------------------
+# --- broker queues --------------------------------------------------------------------
 
 #: how long CUBE keeps a status check's message alive (CUBE_CELERY_PENDING_TTL, its
-#: default in chris_backend/core/tasks.py): an older one stays in the queue until a worker
-#: pops it and drops it, beside the check published again in its place
+#: default in chris_backend/core/tasks.py). An older one stays in the queue until a
+#: worker pops it and drops it, beside the check published again in its place.
 PENDING_TTL_S = 60.0
 
-#: how close to its expiry a check counts as expired already: its marker is set a moment
-#: before its message is stamped, and the sampler rounds the wait to 0.1 s, so the check
-#: published in its place may already be beside it
+#: how close to its expiry a check counts as expired already, since the check
+#: published in its place may already be beside it. Its marker is set a moment before
+#: its message is stamped, and the sampler rounds the wait to 0.1 s.
 FRESH_MARGIN_S = 0.5
 
 
 def pending_ttl_s(env: Optional[Mapping[str, str]] = None) -> float:
-    """The status checks' lifetime in the run: CUBE_CELERY_PENDING_TTL as the envelope sets it
-    for both the stack and the harness, else its default.
-    """
+    """Return the status checks' lifetime in the run."""
     env = os.environ if env is None else env
     try:
+        # CUBE_CELERY_PENDING_TTL as the envelope sets it for both the stack and the
+        # harness, else its default
         return float(env.get("CUBE_CELERY_PENDING_TTL") or PENDING_TTL_S)
     except ValueError:
         return PENDING_TTL_S
@@ -339,14 +345,19 @@ def pending_ttl_s(env: Optional[Mapping[str, str]] = None) -> float:
 def queue_rollup(
     samples: list[QueueSample], pending_ttl: float = PENDING_TTL_S
 ) -> dict:
-    """Peak/mean depth per Celery queue — sustained growth means the workers are the
-    bottleneck for that queue's task class. The ``status`` queue, whose oldest message's
-    wait the sampler reads, also gets ``depth_peak_fresh``: its peak over the samples in
-    which no message was within FRESH_MARGIN_S of outliving ``pending_ttl`` (the run's
-    CUBE_CELERY_PENDING_TTL: empty, or the oldest younger), to compare
-    with the bound of one pending check per instance, which expired checks still in the
-    list exceed. It is 0 when the queue was empty at every sample, and left out when the
-    queue held messages but no wait could be read (messages without CUBE's stamp).
+    """Roll up the peak and mean depth per Celery queue.
+
+    Sustained growth means the workers are the bottleneck for that queue's task class.
+
+    The sampler reads the wait of the ``status`` queue's oldest message, so that queue
+    also gets ``depth_peak_fresh``. That is its peak over the samples in which no
+    message was within FRESH_MARGIN_S of outliving ``pending_ttl``. In such a sample
+    the queue is empty, or its oldest message is younger than ``pending_ttl`` less
+    FRESH_MARGIN_S. ``pending_ttl`` is the run's CUBE_CELERY_PENDING_TTL. The fresh
+    peak is there to compare with the bound of one pending check per instance, which
+    expired checks still in the list exceed. It is 0 when the queue was empty at every
+    sample. It is left out when the queue held messages but no wait could be read
+    (messages without CUBE's stamp).
     """
     by_queue: dict[str, list[QueueSample]] = defaultdict(list)
 
@@ -382,9 +393,15 @@ def queue_rollup(
 
 
 def resource_rollup(samples: list[ResourceSample]) -> dict:
-    """Peak/mean CPU% over the readings that have a CPU window (``None`` without one),
-    peak memory with and without the page cache, the block I/O and CPU throttling in the
-    scenario's window, and peak pids, per container.
+    """Roll up the readings of each container.
+
+    Per container, the rollup holds:
+
+    - peak and mean CPU% over the readings that have a CPU window (``None`` without
+      one);
+    - peak memory with and without the page cache;
+    - the block I/O and CPU throttling in the scenario's window;
+    - peak pids.
     """
     by_container: dict[str, list[ResourceSample]] = defaultdict(list)
 
@@ -416,11 +433,13 @@ def resource_rollup(samples: list[ResourceSample]) -> dict:
 
 
 def counter_increase(samples: list[ResourceSample], counter: str) -> int:
-    """How much a counter that runs from the container's start grew over time-ordered
-    ``samples``: the sum of its increases between consecutive readings of one start. A
-    pair across a restart (the sampler inspects the start time again after one) is left
-    out, so that the counter's climb from zero after it is not counted from the value
-    before it; a fall is never counted.
+    """Return how much a counter that runs from the container's start grew.
+
+    The ``samples`` are time-ordered. The growth is the sum of the counter's increases
+    between consecutive readings of one start. A pair across a restart is left out, so
+    the counter's climb from zero is not counted from the value before it. The sampler
+    reads the start time again after a restart, which tells the readings apart. A fall
+    is never counted.
     """
     total = 0.0
 

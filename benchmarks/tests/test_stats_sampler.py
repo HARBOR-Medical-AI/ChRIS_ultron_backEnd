@@ -21,7 +21,7 @@ from benchmarks.stats_sampler import (
 from benchmarks.tests._frames import frame
 
 
-# -- the fixed-rate loop ---------------------------------------------------------------------
+# -- the fixed-rate loop ---------------------------------------------------------------
 
 
 def test_next_slot_runs_on_time_or_skips_the_slots_an_overrun_covered():
@@ -43,8 +43,8 @@ def test_fixed_rate_ticks_start_to_start():
     ticker.stop()
     gaps = sorted(b - a for a, b in zip(starts, starts[1:]))
 
-    # the 40 ms each tick takes does not stretch the period: the slots run or are skipped
-    # (a busy host can hold a tick back) but are never pushed back
+    # the 40 ms each tick takes does not stretch the period. The slots run or are
+    # skipped (a busy host can hold a tick back) but are never pushed back.
     assert 7 <= ticker.ticks + ticker.skipped <= 9
     assert 0.09 <= gaps[len(gaps) // 2] <= 0.115, gaps
 
@@ -84,13 +84,14 @@ def test_a_final_tick_given_as_a_callable_is_decided_after_the_running_tick():
     assert ticker.ticks == 2
 
 
-# -- the sampler's ticks -----------------------------------------------------------------------
+# -- the sampler's ticks ---------------------------------------------------------------
 
 
 class ScriptedDocker:
-    """A stack whose listings, start times and reads a test scripts: ``listings`` gives each
-    tick's containers, each read of a container returns the next of its ``reads``, and
-    each takes ``delay`` seconds (``delays`` per container).
+    """A stack whose listings, start times and reads a test scripts.
+
+    ``listings`` gives each tick's containers. Each read of a container returns the next
+    of its ``reads``. Each takes ``delay`` seconds (``delays`` per container).
     """
 
     available = True
@@ -123,7 +124,7 @@ class ScriptedDocker:
 
 
 def _ticking(docker, sink, since=150.0):
-    """A sampler whose ticks the test runs itself."""
+    """Build a sampler whose ticks the test runs itself."""
     sampler = StatsSampler(docker, sink)
     sampler._since = since
     sampler._pool = ThreadPoolExecutor(4)
@@ -166,8 +167,9 @@ def test_each_tick_reads_every_container_and_counts_what_went_wrong():
     for sample in sink.resources():
         by[sample.container].append(sample.cpu_pct)
 
-    # the service's CPU from its second reading on, the job's since it started (0.75 s of
-    # CPU in its first 0.5 s), then over the second between its readings
+    # the service has a CPU figure from its second reading on. The job has its CPU
+    # since its start (0.75 s in its first 0.5 s), then over the second between its
+    # readings.
     assert by == {
         "db": [None, 100.0],
         "chris-jid-7": [150.0, 100.0],
@@ -181,8 +183,9 @@ def test_each_tick_reads_every_container_and_counts_what_went_wrong():
 
 
 class Restarting(ScriptedDocker):
-    """A stack whose ``db1`` restarts in place (same id) at 200.5: an inspect from then on
-    gives the new start time.
+    """A stack whose ``db1`` restarts in place (same id) at 200.5.
+
+    An inspect from then on gives the new start time.
     """
 
     def started_at(self, container_id):
@@ -240,8 +243,8 @@ def test_a_window_too_short_for_a_figure_leaves_its_cpu_to_the_next_reading():
         sampler._sample_containers()
 
     samples = sink.resources()
-    # the reading after the short window has the burst, over the 1.7 s since 201.3; the
-    # throttling is counted once, over the window just before each reading
+    # the reading after the short window has the burst, over the 1.7 s since 201.3. The
+    # throttling is counted once, over the window just before each reading.
     assert [s.cpu_pct for s in samples] == [None, 0.0, None, 82.35]
     assert [s.cpu_throttled_s for s in samples] == [None, 0.0, 0.3, 0.0]
 
@@ -310,7 +313,8 @@ def test_the_reads_of_a_tick_run_together():
     with StatsSampler(docker, sink, interval=10.0, workers=8) as sampler:
         pass
 
-    # two ticks (the first and the closing one) of eight 0.1 s reads, each well under 0.8 s
+    # two ticks (the first and the closing one) of eight 0.1 s reads, each well under
+    # 0.8 s
     assert sampler.summary().max_tick_s < 0.4
     assert len(sink.resources()) == 16
 
@@ -339,7 +343,8 @@ def test_a_hung_read_holds_neither_the_ticks_nor_the_stop():
     # the ticks it held the container out of are counted too
     assert summary.busy_skips == len(db_reads) - 1
     assert summary.max_tick_s < 0.3
-    # the hung read was submitted once, not at every tick, and stop() did not wait for it
+    # the hung read was submitted once, not at every tick, and stop() did not wait for
+    # it
     assert stopped_in < 1.0
     hung_reads = [s for s in sink.resources() if s.container == "pfcon"]
     assert not hung_reads
@@ -386,7 +391,7 @@ def test_an_unreadable_frame_is_a_failed_read_and_the_tick_goes_on():
     assert (summary.reads, summary.failed_reads, summary.list_failures) == (4, 2, 0)
 
 
-# -- the sampler's lifetime ------------------------------------------------------------------
+# -- the sampler's lifetime ------------------------------------------------------------
 
 
 class SlowBroker:
@@ -415,8 +420,8 @@ def test_queue_depths_keep_their_cadence_while_container_reads_are_slow():
     summary = sampler.summary()
     assert summary.queue_ticks >= 10
     assert len(sink.queues()) == summary.queue_ticks
-    # the reads, slower than a tick, missed it rather than holding the ticks back: waiting
-    # for each 0.15 s read would leave about two ticks in the 0.3 s
+    # the reads, slower than a tick, missed it rather than holding the ticks back.
+    # Waiting for each 0.15 s read would leave about two ticks in the 0.3 s.
     assert summary.failed_reads >= 1 and summary.ticks >= 5
 
 
@@ -516,12 +521,15 @@ def test_sampler_record_names_the_method_and_its_settings():
     assert record["queues"] == ["submit", "status"]
 
 
-# -- against the stack -------------------------------------------------------------------------
+# -- against the stack -----------------------------------------------------------------
 
 
 def test_the_sampler_reads_every_running_service_each_second():
-    """Against the running stack's containers; skipped without one (``just bench-test``
-    after ``just bench-start`` runs it).
+    """Check that the sampler reads every running service about once a second.
+
+    Each has a CPU figure from its second reading on. No tick is late and no read or
+    listing fails. Skipped without a stack: ``just bench-test`` after
+    ``just bench-start`` runs it.
     """
     docker = DockerClient(
         project=os.environ.get("COMPOSE_PROJECT_NAME") or None,

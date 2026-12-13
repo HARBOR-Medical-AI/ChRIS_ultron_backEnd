@@ -1,14 +1,14 @@
 """Celery queue-depth sampling against the Redis-protocol broker (Dragonfly).
 
-Queue depth is the earliest place backpressure shows: a growing ``status`` list means
-status checks are produced faster than the worker slots consume them, long before
-CPU graphs make that obvious. Celery queues are plain Redis lists named after the
-queue so a depth sample is one ``LLEN`` per queue.
+Queue depth is the earliest place backpressure shows. A growing ``status`` list means
+status checks are produced faster than the worker slots consume them. That shows long
+before CPU graphs make it obvious. Celery queues are plain Redis lists named after the
+queue, so a depth sample is one ``LLEN`` per queue.
 
 Implemented over a raw socket (the RESP protocol is three lines of framing) to avoid
-adding a redis dependency to the harness. Degrades to unavailable — never raises out
-of ``depths()`` or ``oldest_wait()`` — so the rest of the harness runs without a broker,
-same as ``DockerClient`` without a socket.
+adding a redis dependency to the harness. It degrades to unavailable and never raises
+out of ``depths()`` or ``oldest_wait()``, so the harness runs without a broker.
+``DockerClient`` does the same without a socket.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ PUBLISHED_AT_HEADER = "cube_published_at"
 
 
 def encode_command(*args: str) -> bytes:
-    """RESP array of bulk strings, e.g. LLEN status."""
+    """Encode a command as a RESP array of bulk strings, e.g. LLEN status."""
     out = f"*{len(args)}\r\n".encode()
     for arg in args:
         data = arg.encode()
@@ -48,8 +48,10 @@ def encode_command(*args: str) -> bytes:
 
 
 def read_reply(stream: BinaryIO) -> "int | str | bytes | None":
-    """Read one reply from ``stream``: a single-line one (``parse_reply``) or a bulk string,
-    its bytes (``None`` for a nil one, which LINDEX gives past the end of a list).
+    """Read one reply from ``stream``.
+
+    A single-line reply goes through ``parse_reply``. A bulk string gives its bytes, or
+    ``None`` for a nil one. LINDEX gives a nil one past the end of a list.
     """
     line = stream.readline()
 
@@ -106,8 +108,9 @@ class BrokerClient:
         return self.unavailable_reason is None
 
     def depths(self) -> dict[str, int]:
-        """Current depth per queue, the LLENs sent together on one connection; {} when the
-        broker is unreachable.
+        """Return the current depth per queue; {} when the broker is unreachable.
+
+        The LLENs go together on one connection.
         """
         if not self.available:
             return {}
@@ -123,11 +126,13 @@ class BrokerClient:
             return {}
 
     def oldest_wait(self, queue: str, now: float) -> Optional[float]:
-        """How long the message a worker would take next from ``queue`` (the end of its list
-        that BRPOP pops, the oldest) has waited at the epoch time ``now``, from the stamp
-        CUBE puts in its headers; 0.0 when the queue is empty (a worker took its last
-        message since its depth was read: nothing waits), ``None`` when the message has no
-        stamp (oxidicom's) or the broker cannot tell.
+        """Return how long the message a worker would take next has waited.
+
+        The message is the oldest in ``queue``: the end of its list that BRPOP pops.
+        The wait is at the epoch time ``now``, from the stamp CUBE puts in its headers.
+        It is 0.0 when the queue is empty: a worker took its last message since its
+        depth was read, so nothing waits. It is ``None`` when the message has no stamp
+        (oxidicom's) or the broker cannot tell.
         """
         if not self.available:
             return None

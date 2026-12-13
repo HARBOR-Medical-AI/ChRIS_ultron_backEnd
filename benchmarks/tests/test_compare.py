@@ -1,4 +1,7 @@
-"""Tests for benchmarks.compare — run comparability, deltas, trends, and the CI gate."""
+"""Tests for benchmarks.compare.
+
+They cover run comparability, deltas, trends and the CI gate.
+"""
 
 from pathlib import Path
 
@@ -22,7 +25,7 @@ from benchmarks.results import ResultsStore
 POLICY = DeltaPolicy()  # 20% relative, 2s makespan floor, 50ms latency floor
 
 
-# -- fixtures ----------------------------------------------------------------------------
+# -- fixtures --------------------------------------------------------------------------
 
 
 def _env(**over):
@@ -71,7 +74,7 @@ def _run(run_id, levels, breaking_points=(), env=None):
     )
 
 
-# -- comparability -----------------------------------------------------------------------
+# -- comparability ---------------------------------------------------------------------
 
 
 def test_identical_environments_are_comparable():
@@ -281,7 +284,7 @@ def test_runs_sampled_differently_are_a_caution():
     assert not check_comparability(_env(sampler=SAMPLER), _env(sampler=SAMPLER)).diffs
 
 
-# -- delta classification ------------------------------------------------------------------
+# -- delta classification --------------------------------------------------------------
 
 
 def test_sub_floor_change_is_unchanged_despite_large_percent():
@@ -311,7 +314,7 @@ def test_missing_values_flag_as_only_one_run():
     assert classify_delta("makespan_median_s", 5.0, None, POLICY).flag == "—"
 
 
-# -- level joins & verdicts ------------------------------------------------------------------
+# -- level joins & verdicts ------------------------------------------------------------
 
 
 def test_verdict_flip_flags_regardless_of_metrics():
@@ -325,8 +328,8 @@ def test_verdict_flip_flags_regardless_of_metrics():
 
 def test_verdict_improvement_dominates_metric_regression():
     # pinned behavior: FAIL->PASS makes the level IMPROVED even though makespan
-    # regressed past both thresholds — broken->working dominates, and the gate
-    # must not fire (the metric rows still show the regression to the reader)
+    # regressed past both thresholds. Broken->working dominates, and the gate must
+    # not fire (the metric rows still show the regression to the reader).
     base = [_lvl(verdict="FAIL", makespan=10.0)]
     cand = [_lvl(verdict="PASS", makespan=50.0)]
     deltas = compare_levels(base, cand, POLICY)
@@ -344,7 +347,7 @@ def test_asymmetric_ladders_flag_as_only_one_run():
     assert flag_counts(deltas)["—"] == 1
 
 
-# -- breaking-point shifts --------------------------------------------------------------------
+# -- breaking-point shifts -------------------------------------------------------------
 
 
 def _bp(topology="linear", axis="depth", level=8):
@@ -388,7 +391,7 @@ def test_gate_fires_on_breaking_point_shift_alone():
     assert has_regressions(comparison)
 
 
-# -- rendering ---------------------------------------------------------------------------
+# -- rendering -------------------------------------------------------------------------
 
 
 def test_render_markdown_headline_and_banner():
@@ -484,7 +487,7 @@ def test_trend_tables_find_a_renamed_service_under_its_old_name_in_older_runs_on
     assert rows[0] == [8, 7.5, 0.0, None]
 
 
-# -- CLI ---------------------------------------------------------------------------------
+# -- CLI -------------------------------------------------------------------------------
 
 
 def _write_run(root, run_id, levels, breaking_points=(), env=None):
@@ -769,7 +772,7 @@ def test_render_markdown_echoes_policy_thresholds():
     assert "Flag thresholds" in md and "60%" in md
 
 
-# -- workload plugins --------------------------------------------------------------------
+# -- workload plugins ------------------------------------------------------------------
 
 DIGEST_REF = "fnndsc/pl-topologicalcopy@sha256:35cb"
 REFERENCE, DIGESTS = "workload_plugins.ts.dock_image", "workload_plugins.ts.digests"

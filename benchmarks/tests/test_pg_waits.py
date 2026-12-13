@@ -1,5 +1,7 @@
-"""Tests for benchmarks.pg_waits — the wait-event samples of the database's backends, taken
-by one long-lived psql session, and their rollup per window.
+"""Tests for benchmarks.pg_waits.
+
+They cover the wait-event samples of the database's backends, taken by one long-lived
+psql session, and their rollup per window.
 """
 
 import json
@@ -126,10 +128,11 @@ def test_the_query_leaves_its_own_session_and_idle_backends_out():
 
 
 class _Docker:
-    """Stands in for DockerClient: a db container whose psql session prints ``chunks``, then
-    (``watches``) prints psql's last words once a ``pg_terminate_backend`` ends it, or
-    (``hangs``) never ends; ``refuse`` and ``unreachable`` are what starting the session
-    and ending it raise.
+    """Stand-in for DockerClient with a db container.
+
+    Its psql session prints ``chunks``. Then, with ``watches``, it prints psql's last
+    words once a ``pg_terminate_backend`` ends it. With ``hangs`` it never ends.
+    ``refuse`` and ``unreachable`` are what starting the session and ending it raise.
     """
 
     def __init__(

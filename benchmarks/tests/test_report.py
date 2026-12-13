@@ -448,7 +448,7 @@ def test_render_levels_csv_header_and_rows():
     assert '"a,b"' in lines[2]  # criteria with comma is quoted
 
 
-# -- sampling ----------------------------------------------------------------------------
+# -- sampling --------------------------------------------------------------------------
 
 SAMPLER = {
     "method": "one-shot reads, CPU between consecutive readings",

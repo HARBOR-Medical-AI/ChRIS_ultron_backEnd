@@ -1,4 +1,4 @@
-"""Tests for the locustfile's step-health hooks: the recovery record and the exit code."""
+"""Tests for the locustfile's step-health hooks: the recovery record and exit code."""
 
 import json
 import os
@@ -22,7 +22,7 @@ class FakeRunner:
 
 
 class FakeWorkerRunner(WorkerRunner):
-    """A runner of a ``--processes`` worker that connects to nothing and owns no greenlets."""
+    """A runner of a ``--processes`` worker: no connections, no greenlets."""
 
     def __init__(self):
         self.greenlet = None

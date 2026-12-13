@@ -1,10 +1,13 @@
-"""Docker one-shot stats frames for the sampler's tests, shaped as Docker 29 returns them."""
+"""Docker one-shot stats frames for the sampler's tests.
+
+They are shaped as Docker 29 returns them.
+"""
 
 from datetime import datetime, timezone
 
 
 def iso(t: float) -> str:
-    """Epoch seconds as Docker writes a timestamp, to the nanosecond."""
+    """Format epoch seconds as Docker writes a timestamp, to the nanosecond."""
     return (
         datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")
         + "000Z"
@@ -24,9 +27,10 @@ def frame(
     written: int = 0,
     pids: int = 3,
 ) -> dict:
-    """A one-shot frame read at ``t`` of a container that has used ``cpu_ns`` of CPU since
-    it started; the host's CPU time runs at ``online`` CPUs, and a one-shot precpu has
-    no host CPU time.
+    """Build a one-shot frame read at ``t`` of a container.
+
+    The container has used ``cpu_ns`` of CPU since it started. The host's CPU time runs
+    at ``online`` CPUs. A one-shot precpu has no host CPU time.
     """
     return {
         "read": iso(t),

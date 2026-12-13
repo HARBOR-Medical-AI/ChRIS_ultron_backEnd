@@ -5,7 +5,7 @@ status is *first seen* (resolution = poll cadence). It returns a :class:`PollRes
 facts only — the PASS/DEGRADED/FAIL decision is made later by ``classifier``.
 
 ``no_progress`` means "no evidence of forward motion within the window". Status
-transitions are the primary evidence; an optional injected *progress probe* supplies
+transitions are the primary evidence. An optional injected *progress probe* supplies
 secondary evidence for long single-phase work that would otherwise trip the window
 (see :class:`ProgressProbe`).
 """
@@ -28,9 +28,10 @@ from .models import (
 
 
 class ProgressProbe:
-    """Secondary evidence that a scenario is progressing when no status transition has
-    been seen — a single long phase (e.g. ``registeringFiles`` for 10k files, or a
-    ``sleepLength`` longer than the window) must not be misread as a stall.
+    """Secondary evidence of progress when no status transition has been seen.
+
+    A single long phase must not be misread as a stall: e.g. ``registeringFiles`` for
+    10k files, or a ``sleepLength`` longer than the window.
 
     * ``registeringFiles`` / ``uploading`` / ``copying`` — CUBE-internal work states
       with no API-visible increment (output files land in one ``bulk_create``), so
@@ -149,8 +150,10 @@ def poll_to_completion(
 
 
 def _scan(api: ChrisApi, feed_ids: list[int]) -> dict[int, tuple[str, str, bool]]:
-    """Each instance of the feeds with its status, its error code (blank for none), and
-    whether a pfcon response is recorded for it (its ``raw``): a job of its went out.
+    """Return the status, error code and submission of each instance of the feeds.
+
+    The error code is blank for none. Submitted means a pfcon response is recorded for
+    it (its ``raw``): a job of its went out.
     """
     observed: dict[int, tuple[str, str, bool]] = {}
 

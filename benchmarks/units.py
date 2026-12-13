@@ -51,14 +51,12 @@ def parse_size(size: str | int | float) -> int:
 
 
 def to_dbg_params(file_count: int, file_size: str | int) -> dict:
-    """Map (file_count, file_size) to dbg-bigfiles ``{total, size}`` byte strings.
-
-    dbg-bigfiles writes files ``while current_total < total``, so ``total =
-    file_count * size`` yields exactly ``file_count`` files.
-    """
+    """Map a file count and size to the total and size byte strings of dbg-bigfiles."""
     if file_count < 1:
         raise ValueError("file_count must be >= 1")
 
     per = parse_size(file_size)
+    # dbg-bigfiles writes files while current_total < total, so a total of file_count *
+    # size yields exactly file_count files
     total = per * file_count
     return {"total": f"{total}B", "size": f"{per}B"}

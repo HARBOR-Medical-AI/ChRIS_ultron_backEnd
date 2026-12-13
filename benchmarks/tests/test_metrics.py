@@ -199,7 +199,8 @@ def test_resource_rollup_skips_readings_without_a_cpu_window():
 
 
 def test_a_restart_starts_the_counters_again_without_counting_the_reset():
-    # 100 -> 400 bytes written, a restart (a new start time, counters back to 0), 0 -> 50
+    # 100 -> 400 bytes written, then a restart: a new start time and counters back to 0.
+    # Then 0 -> 50.
     samples = [
         _db(0, written=100),
         _db(1, written=400),
@@ -214,8 +215,8 @@ def test_a_restart_starts_the_counters_again_without_counting_the_reset():
 
 
 def test_a_counter_counts_only_what_it_grew_within_one_start():
-    # a restart whose first reading is above the old start's last, and a fall within one
-    # start, which a counter that runs from the container's start cannot make
+    # a restart whose first reading is above the old start's last, and a fall within
+    # one start. A counter that runs from the container's start cannot make that fall.
     across = [
         _db(0, written=100),
         _db(1, written=400),

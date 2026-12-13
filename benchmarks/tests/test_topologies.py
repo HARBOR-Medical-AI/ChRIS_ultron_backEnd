@@ -125,9 +125,9 @@ def test_build_dispatch():
 
 
 def _names(file_count, layer):
-    # a path shaped like a merge input's at ``layer`` (the filters read only its end):
-    # dbg-bigfiles' name, prefixed by a simpledsapp branch, under folders of the merges
-    # before it
+    # a path shaped like a merge input's at ``layer``; the filters read only its end.
+    # It is dbg-bigfiles' name, prefixed by a simpledsapp branch, under folders of the
+    # merges before it.
     folders = "/".join(f"merge{i}/data/l{i}b0_/data" for i in range(layer))
     return [
         f"home/bench/feeds/feed_1/{folders}/l{layer}b0_file-{n}.dat"

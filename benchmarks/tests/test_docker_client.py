@@ -1,5 +1,7 @@
-"""Tests for benchmarks.docker_client — the image record of a workload plugin, and the
-stats reads and samples of the resource sampler.
+"""Tests for benchmarks.docker_client.
+
+They cover the image record of a workload plugin, and the stats reads and samples of
+the resource sampler.
 """
 
 from datetime import datetime, timezone
@@ -106,7 +108,7 @@ def test_image_info_records_the_image_a_reference_resolves_to():
     assert record["image_id"] == "sha256:3329"
 
 
-# -- stats reads and samples ---------------------------------------------------------------
+# -- stats reads and samples -----------------------------------------------------------
 
 SERVICE = ContainerRef("c1", "db", "service", started_at=100.0)
 
@@ -272,7 +274,7 @@ def test_read_stats_tells_a_vanished_container_from_a_failed_read():
 
 
 class ListingApi:
-    """The low-level API the listing and the inspect use, answering from canned containers."""
+    """The low-level API the listing and the inspect use, with canned containers."""
 
     def __init__(self, by_filter, states=None):
         self._by_filter = by_filter

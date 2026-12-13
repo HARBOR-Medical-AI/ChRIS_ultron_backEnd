@@ -1,5 +1,6 @@
-"""Tests for benchmarks.recovery — health and quiescence waits, and API recovery after a
-Locust step.
+"""Tests for benchmarks.recovery.
+
+They cover the health and quiescence waits, and API recovery after a Locust step.
 """
 
 import json
@@ -82,11 +83,11 @@ def test_quiescence_checks_at_least_once_even_with_zero_timeout():
     )
 
 
-# -- API recovery after a Locust step -------------------------------------------------------
+# -- API recovery after a Locust step --------------------------------------------------
 
 
 class FakeClock:
-    """A clock that only moves when someone sleeps, or when a burst takes ``burst_s``."""
+    """A clock that moves only when someone sleeps, or a burst takes ``burst_s``."""
 
     def __init__(self, burst_s=0.5):
         self.now = 1000.0
@@ -100,7 +101,7 @@ class FakeClock:
 
 
 def bursts(clock, *statuses):
-    """A probe that returns the given bursts in turn (the last one forever)."""
+    """Build a probe that returns the given bursts in turn (the last one forever)."""
     seq = list(statuses)
 
     def probe():
@@ -155,7 +156,7 @@ def test_probe_recovery_gives_up_after_the_window():
     )
 
     assert not result["recovered"] and result["seconds"] is None
-    # rounds at 0, 5.5, 11, 16.5 and 22 s
+    # five rounds 5.5 s apart, from 0 to 22 s
     assert len(result["rounds"]) == 5
 
 

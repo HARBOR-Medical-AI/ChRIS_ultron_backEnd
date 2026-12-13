@@ -1,8 +1,9 @@
 """Render the run summary into a ticket-ready ``report.md`` (pure transform).
 
 Reads the aggregated ``summary`` dict plus the per-level rows the runner appended to
-``levels.jsonl`` and emits Markdown: the environment manifest, the breaking-point table,
-and per-axis approach-to-failure curves (also available as tidy CSV).
+``levels.jsonl``. It emits Markdown: the environment manifest, the breaking-point
+table, and per-axis approach-to-failure curves. The curves are also available as tidy
+CSV.
 """
 
 from __future__ import annotations
@@ -146,10 +147,14 @@ def _approach_curves(levels: list[dict]) -> list[str]:
 
 
 def _evidence_note(rows: list[dict]) -> list[str]:
-    """The levels that show a lost update or a duplicate job submission, the status checks
-    queued beyond the bound one pending check per running instance gives, and the Celery
-    workers' log volume at the highest level reached (HARBOR-planning #152). Nothing for
-    runs that predate these measurements.
+    """Note what the rows show of the HARBOR-planning #152 evidence.
+
+    - the levels that show a lost update or a duplicate job submission;
+    - the status checks queued beyond the bound that one pending check per running
+      instance gives;
+    - the Celery workers' log volume at the highest level reached.
+
+    Nothing for runs that predate these measurements.
     """
     out = []
     shown = (
@@ -214,9 +219,10 @@ _SAMPLER_TROUBLE = tuple(
 
 
 def _sampler_note(rows: list[dict]) -> list[str]:
-    """How the resources and queues were sampled at the highest level reached, and a warning
-    naming every level whose sampling fell behind or failed: the peaks above are only as
-    good as the readings behind them.
+    """Note how the resources and queues were sampled at the highest level reached.
+
+    It also warns of every level whose sampling fell behind or failed. The peaks above
+    are only as good as the readings behind them.
     """
     last = (rows[-1] if rows else {}).get("sampler") or {}
 
@@ -260,7 +266,7 @@ def _sampler_note(rows: list[dict]) -> list[str]:
 
 
 def _run_db_counters(db_counters: dict) -> list[str]:
-    """Postgres over the whole run, cleanups included."""
+    """Summarize Postgres over the whole run, cleanups included."""
     run = db_counters.get("run")
 
     if not run:
@@ -269,8 +275,9 @@ def _run_db_counters(db_counters: dict) -> list[str]:
 
 
 def _db_counters_note(rows: list[dict]) -> list[str]:
-    """Postgres at the highest level reached, per window: checkpoints, WAL, temp files and
-    what the db container wrote.
+    """Summarize Postgres at the highest level reached, per window.
+
+    It covers checkpoints and WAL, temp files and what the db container wrote.
     """
     last = rows[-1] if rows else {}
     windows = last.get("db_counters") or {}
@@ -286,8 +293,10 @@ def _db_counters_note(rows: list[dict]) -> list[str]:
 
 
 def _counters_summary(delta: dict) -> str:
-    """One line of counters. ``num_timed`` also counts the timed checkpoints an idle server
-    skips, so the line leads with the checkpoints actually done.
+    """Return one line of counters.
+
+    ``num_timed`` also counts the timed checkpoints an idle server skips, so the line
+    leads with the checkpoints actually done.
     """
     if delta.get("reset"):
         parts = [
@@ -324,8 +333,10 @@ def _counters_summary(delta: dict) -> str:
 
 
 def _peak_cpu_note(rows: list[dict]) -> list[str]:
-    """Highlight which service was hottest at the highest level reached. Ephemeral
-    plugin-job containers are collapsed into one aggregate so the line stays readable.
+    """Highlight which service was hottest at the highest level reached.
+
+    Ephemeral plugin-job containers are collapsed into one aggregate so the line stays
+    readable.
     """
     last = rows[-1] if rows else {}
     peak = last.get("peak_cpu_pct", {})
@@ -345,9 +356,11 @@ def _peak_cpu_note(rows: list[dict]) -> list[str]:
 
 
 def _peak_io_note(rows: list[dict]) -> list[str]:
-    """Highlight the heaviest disk writer at the highest level reached — the USE
-    saturation signal (e.g. db WAL or the storage volume). Block I/O is measured, not
-    capped, so a disk-bound breaking point is visible here without an envelope limit.
+    """Highlight the heaviest disk writer at the highest level reached.
+
+    It is the USE saturation signal (e.g. db WAL or the storage volume). Block I/O is
+    measured, not capped, so a disk-bound breaking point is visible here without an
+    envelope limit.
     """
     last = rows[-1] if rows else {}
     writes = {k: v for k, v in (last.get("peak_write_bytes") or {}).items() if v}
@@ -377,21 +390,19 @@ def _human_bytes(n: int | None) -> str:
 
 
 def record_digests(record: dict | None) -> list[str]:
-    """The digests of an image record (``docker_client.image_record``), their ``sha256:…``
-    parts only and sorted: on overlay2 a RepoDigest can carry another repository's name for
-    the same image.
-    """
+    """Return an image record's digests, the ``sha256:…`` parts only, sorted."""
+    # record is a docker_client.image_record. Only the sha256 part counts: on overlay2
+    # a RepoDigest can carry another repository's name for the same image.
     return sorted(
         {d.rpartition("@")[2] for d in (record or {}).get("repo_digests") or []}
     )
 
 
 def _short_digests(image: dict | None) -> str | None:
-    """An image record's digests, shortened (``None`` for an unrecorded image, so the table
-    shows an em dash; "none" for an image without any, a local build on overlay2).
-    """
+    """Shorten an image record's digests for a table."""
     if not image:
-        return None
+        return None  # an unrecorded image: the table shows an em dash
+    # "none" for an image without any: a local build on overlay2
     return ", ".join(d[:19] for d in record_digests(image)) or "none"
 
 
@@ -471,7 +482,7 @@ def _sampler_cell(sampler: dict) -> str:
 
 
 def _limits_section(limits: dict) -> list[str]:
-    """The resource limits each service container ran with; nothing for older runs."""
+    """Tabulate each service container's resource limits; nothing for older runs."""
     if not limits:
         return []
 
@@ -497,8 +508,9 @@ def _limits_section(limits: dict) -> list[str]:
 
 
 def _postgres_section(postgres: dict) -> list[str]:
-    """The key settings the Postgres server ran with (``environment.json`` has all of
-    them); nothing for runs that predate recording them.
+    """Tabulate the key settings the Postgres server ran with.
+
+    ``environment.json`` has all of them. Nothing for runs that predate recording them.
     """
     settings = postgres.get("settings") or {}
 
@@ -526,12 +538,14 @@ def _postgres_section(postgres: dict) -> list[str]:
     return out
 
 
-# -- helpers (shared with ``compare``) ---------------------------------------------------
+# -- helpers (shared with ``compare``) -------------------------------------------------
 
 
 def markdown_table(headers: list[str], rows: list[list]) -> list[str]:
-    """A GFM table as a list of lines; ``None`` cells render as an em dash, and pipes
-    and newlines in cell values are escaped so they cannot break the table.
+    """Return a GFM table as a list of lines.
+
+    ``None`` cells render as an em dash. Pipes and newlines in cell values are escaped
+    so they cannot break the table.
     """
 
     def cell(value: object) -> str:
@@ -550,7 +564,7 @@ def markdown_table(headers: list[str], rows: list[list]) -> list[str]:
 
 
 def csv_cell(value: object) -> str:
-    """One RFC 4180 CSV cell; lists join with '; ', embedded quotes are doubled."""
+    """Render one RFC 4180 CSV cell: lists join with '; ', quotes are doubled."""
     if isinstance(value, (list, tuple)):
         value = "; ".join(str(v) for v in value)
 
@@ -587,7 +601,7 @@ def _group_by_axis(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Re-render report.md + levels.csv from a results run directory (for `bench-report`)."""
+    """Re-render a run directory's report.md and levels.csv (for `bench-report`)."""
     ap = argparse.ArgumentParser(description="Re-render a benchmark report")
     ap.add_argument("run_dir", help="path to results/<run_id>")
     args = ap.parse_args(argv)

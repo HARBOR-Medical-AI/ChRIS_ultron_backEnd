@@ -10,7 +10,7 @@
       queue_depths.jsonl
       status_samples.jsonl
       scenarios/<scenario_id>/{scenario.json, pg_stats.json, pg_waits.jsonl}
-      scenarios/<scenario_id>/{failure.json, logs/}   # on the level's failing repeat only
+      scenarios/<scenario_id>/{failure.json, logs/} # on the level's failing repeat only
 
 Both the runner (writes) and ``report``/``compare`` (reads) go through this module so
 the layout is defined in exactly one place. ``ResultsStore`` is the write side;
@@ -95,31 +95,31 @@ class ResultsStore:
         return path
 
 
-# -- roots & run discovery ---------------------------------------------------------------
+# -- roots & run discovery -------------------------------------------------------------
 
 
 def default_results_root() -> Path:
-    """The live results root, honoring the ``BENCH_RESULTS_DIR`` override that the
-    benchmark compose sets inside the container.
-    """
+    """Return the live results root."""
+    # honor the BENCH_RESULTS_DIR the benchmark compose sets inside the container
     return Path(
         os.environ.get("BENCH_RESULTS_DIR", str(Path(__file__).with_name("results")))
     )
 
 
 def history_root() -> Path:
-    """The committed archive of milestone runs (populated by ``just bench-archive``)."""
+    """Return the committed archive of milestone runs (from ``just bench-archive``)."""
     return Path(__file__).with_name("history")
 
 
 def is_run_dir(path: str | Path) -> bool:
-    """A run directory is any directory containing a ``summary.json``."""
+    """Check whether a path is a run directory: any directory with a summary.json."""
     return (Path(path) / "summary.json").is_file()
 
 
 def resolve_run(token: str, roots: tuple[Path, ...] | None = None) -> Path:
-    """Resolve a run-directory path or a bare run id against the given roots
-    (default: live results, then the committed history archive).
+    """Resolve a run-directory path or a bare run id against the given roots.
+
+    The default roots are the live results, then the committed history archive.
     """
     if roots is None:
         roots = (default_results_root(), history_root())
@@ -135,13 +135,15 @@ def resolve_run(token: str, roots: tuple[Path, ...] | None = None) -> Path:
     )
 
 
-# -- read-only loading ------------------------------------------------------------------
+# -- read-only loading -----------------------------------------------------------------
 
 
 def load_run(run_dir: str | Path) -> RunData:
-    """Load a persisted run. ``summary.json`` is required; environment and levels
-    degrade to empty defaults so older or partial runs still load (the comparator
-    reports their missing provenance as warnings rather than crashing).
+    """Load a persisted run.
+
+    ``summary.json`` is required. Environment and levels degrade to empty defaults so
+    older or partial runs still load. The comparator reports their missing provenance
+    as warnings rather than crashing.
     """
     path = Path(run_dir)
     summary_path = path / "summary.json"
@@ -179,8 +181,10 @@ def load_run(run_dir: str | Path) -> RunData:
 
 
 def find_runs(*roots: str | Path) -> list[Path]:
-    """Run directories (those containing a ``summary.json``) under the given roots,
-    newest first — run ids are UTC timestamps, so name order is time order.
+    """Find the run directories under the given roots, newest first.
+
+    A run directory contains a ``summary.json``. Run ids are UTC timestamps, so name
+    order is time order.
     """
     runs: list[Path] = []
 

@@ -27,7 +27,7 @@ class FeedBuild:
 
 
 def _params_for(node: NodeSpec, key_to_id: dict[str, int]) -> dict:
-    """Plugin params plus parent linkage for one node."""
+    """Return a node's plugin params plus its parent linkage."""
     params = dict(node.params)
 
     if node.role is PluginRole.DS:

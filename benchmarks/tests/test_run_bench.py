@@ -1,4 +1,7 @@
-"""Tests for benchmarks.run_bench — scenario params, tier filtering, level rollup, plugin resolution."""
+"""Tests for benchmarks.run_bench.
+
+They cover scenario params, tier filtering, level rollup and plugin resolution.
+"""
 
 import json
 from dataclasses import replace
@@ -391,7 +394,7 @@ def test_level_row_without_db_counters_has_an_empty_block():
     assert row["db_counters"] == {}
 
 
-# -- Postgres counter windows and run totals ------------------------------------------------
+# -- Postgres counter windows and run totals -------------------------------------------
 
 IN_WINDOW = ResourceSample(
     t=1.0, container="db", kind="service", cpu_pct=40.0, mem_bytes=1, mem_limit_bytes=2
@@ -407,8 +410,10 @@ AFTER_WINDOW = ResourceSample(
 
 
 class _Sampler:
-    """Stands in for StatsSampler, recording when the resource samples start and stop, the
-    Docker client it is given, and one sample, at its exit.
+    """Stand-in for StatsSampler.
+
+    It records when the resource samples start and stop, and the Docker client it is
+    given. It records one sample at its exit.
     """
 
     def __init__(self, events):
@@ -432,8 +437,10 @@ class _Sampler:
 
 
 class _Waits:
-    """Stands in for WaitSampler, recording when the wait events start and stop being
-    sampled, the Docker client it is given and the windows it rolls up.
+    """Stand-in for WaitSampler.
+
+    It records when the wait events start and stop being sampled. It also records the
+    Docker client it is given and the windows it rolls up.
     """
 
     samples = [
@@ -469,7 +476,10 @@ SNAPSHOT = {"at": 0.0, "server_start": "s", "wal_bytes": 0}
 
 
 def _scenario_runner(monkeypatch, tmp_path, *, cleanup):
-    """A runner whose adapters are fakes that record, in order, what ``run_scenario`` does."""
+    """Build a runner whose adapters are fakes.
+
+    The fakes record, in order, what ``run_scenario`` does.
+    """
     events = []
     snapshots = iter(
         [
@@ -669,10 +679,12 @@ def test_a_failed_scenario_that_keeps_its_feeds_leaves_the_next_unchecked(
 
 
 def _quiescing_runner(*readings):
-    """A runner whose cleanup is the real one, with no wait (``quiesce_timeout_s`` 0),
-    reading CUBE's feed and instance counts (``ChrisApi.totals``) from ``readings`` in
-    turn, each (feeds, instances) or None for a request that failed (the last again
-    once they run out), and a feed deletion that CUBE accepts.
+    """Build a runner whose cleanup is the real one, with no wait.
+
+    ``quiesce_timeout_s`` is 0. It reads CUBE's feed and instance counts
+    (``ChrisApi.totals``) from ``readings`` in turn. Each reading is (feeds, instances),
+    or None for a request that failed. The last one repeats once they run out. CUBE
+    accepts its feed deletions.
     """
     runner = BenchmarkRunner.__new__(BenchmarkRunner)
     tier = load_tier("smoke")
@@ -708,7 +720,7 @@ def test_a_cleanup_that_does_not_quiesce_leaves_cube_unsettled():
 
 def test_cube_settles_only_back_at_the_counts_of_the_last_settled_scenario():
     # an earlier scenario's feed (5 instances) went on being deleted after its cleanup
-    # gave up, and is gone; this scenario's (1 feed, 2 instances) is not yet
+    # gave up, and is gone. This scenario's (1 feed, 2 instances) is not yet.
     runner = _quiescing_runner((1, 2))
     runner.settled, runner.quiet_counts = False, {"feeds": 0, "instances": 0}
     before = {"feeds": 1, "instances": 5}  # the earlier feed was still counted
@@ -1048,10 +1060,11 @@ def test_committed_pin_pins_every_workload_plugin():
 
 
 def _connect(monkeypatch, tmp_path, registered, images=None, missing=()):
-    """A runner over fakes of everything __init__ connects to: ``registered`` (name ->
-    get_plugin result; a missing name is a plugin CUBE does not have) as CUBE's workload
-    plugins, and ``images`` (reference -> image_info result) as what Docker has, or Docker
-    unavailable when None.
+    """Build a runner over fakes of everything __init__ connects to.
+
+    ``registered`` gives CUBE's workload plugins: name -> get_plugin result. A missing
+    name is a plugin CUBE does not have. ``images`` gives what Docker has: reference ->
+    image_info result. Docker is unavailable when it is None.
     """
 
     def get_plugin(name):
