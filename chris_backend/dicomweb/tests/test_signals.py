@@ -7,20 +7,21 @@ from dicomweb.models import PACSStudy, PACSInstance
 
 
 class StudyCounterSignalTests(TestCase):
-    """
-    The denormalized PACSStudy counters must always equal the actual number of
+    """The denormalized PACSStudy counters must always equal the actual number of
     related rows (the whole point of the denormalization is to avoid joins).
     """
 
     def setUp(self):
-        self.owner = User.objects.get(username='chris')
-        Group.objects.get_or_create(name='pacs_users')
+        self.owner = User.objects.get(username="chris")
+        Group.objects.get_or_create(name="pacs_users")
 
         self.pacs_folder, _ = ChrisFolder.objects.get_or_create(
-            path='SERVICES/PACS/SIGPACS', owner=self.owner)
-        self.pacs = PACS.objects.create(folder=self.pacs_folder, identifier='SIGPACS')
+            path="SERVICES/PACS/SIGPACS", owner=self.owner
+        )
+        self.pacs = PACS.objects.create(folder=self.pacs_folder, identifier="SIGPACS")
         self.study = PACSStudy.objects.create(
-            pacs=self.pacs, StudyInstanceUID='1.sig.study', PatientID='P1')
+            pacs=self.pacs, StudyInstanceUID="1.sig.study", PatientID="P1"
+        )
 
     def _refreshed_study(self):
         self.study.refresh_from_db()
@@ -28,20 +29,31 @@ class StudyCounterSignalTests(TestCase):
 
     def _make_series(self, idx, study):
         folder = ChrisFolder.objects.create(
-            path=f'{self.pacs_folder.path}/P1/study/series{idx}', owner=self.owner)
+            path=f"{self.pacs_folder.path}/P1/study/series{idx}", owner=self.owner
+        )
         return PACSSeries.objects.create(
-            PatientID='P1', PatientName='Sig^Test', PatientSex='O',
-            StudyDate='2026-01-01', StudyInstanceUID='1.sig.study',
-            SeriesInstanceUID=f'1.sig.series{idx}', pacs=self.pacs,
-            folder=folder, study=study)
+            PatientID="P1",
+            PatientName="Sig^Test",
+            PatientSex="O",
+            StudyDate="2026-01-01",
+            StudyInstanceUID="1.sig.study",
+            SeriesInstanceUID=f"1.sig.series{idx}",
+            pacs=self.pacs,
+            folder=folder,
+            study=study,
+        )
 
     def _make_instance(self, series, j):
         pacs_file = PACSFile(owner=self.owner, parent_folder=series.folder)
-        pacs_file.fname.name = f'{series.folder.path}/{j:03d}.dcm'
+        pacs_file.fname.name = f"{series.folder.path}/{j:03d}.dcm"
         pacs_file.save()
         return PACSInstance.objects.create(
-            series=series, pacs_file=pacs_file, SOPClassUID='test.class',
-            SOPInstanceUID=f'{series.SeriesInstanceUID}.{j}', InstanceNumber=j)
+            series=series,
+            pacs_file=pacs_file,
+            SOPClassUID="test.class",
+            SOPInstanceUID=f"{series.SeriesInstanceUID}.{j}",
+            InstanceNumber=j,
+        )
 
     # --- series counter ---------------------------------------------------
 

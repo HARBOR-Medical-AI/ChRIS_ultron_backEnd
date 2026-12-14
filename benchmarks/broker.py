@@ -1,5 +1,4 @@
-"""
-Celery queue-depth sampling against the Redis-protocol broker (Dragonfly).
+"""Celery queue-depth sampling against the Redis-protocol broker (Dragonfly).
 
 Queue depth is the earliest place backpressure shows: a growing ``status`` list means
 status checks are produced faster than the worker slots consume them, long before
@@ -20,8 +19,16 @@ from typing import Optional
 
 
 #: CUBE's Celery queues (chris_backend/core/celery.py QUEUES)
-CELERY_QUEUES = ("submit", "status", "register", "register_large", "delete", "cleanup",
-                 "pacs", "periodic")
+CELERY_QUEUES = (
+    "submit",
+    "status",
+    "register",
+    "register_large",
+    "delete",
+    "cleanup",
+    "pacs",
+    "periodic",
+)
 
 #: the queue of the status checks, at most one pending per running instance
 STATUS_QUEUE = "status"
@@ -32,9 +39,7 @@ PUBLISHED_AT_HEADER = "cube_published_at"
 
 
 def encode_command(*args: str) -> bytes:
-    """
-    RESP array of bulk strings, e.g. LLEN status.
-    """
+    """RESP array of bulk strings, e.g. LLEN status."""
     out = f"*{len(args)}\r\n".encode()
     for arg in args:
         data = arg.encode()
@@ -43,8 +48,7 @@ def encode_command(*args: str) -> bytes:
 
 
 def read_reply(stream) -> "int | str | bytes | None":
-    """
-    Read one reply from ``stream``: a single-line one (``parse_reply``) or a bulk string,
+    """Read one reply from ``stream``: a single-line one (``parse_reply``) or a bulk string,
     its bytes (``None`` for a nil one, which LINDEX gives past the end of a list).
     """
     line = stream.readline()
@@ -63,26 +67,28 @@ def read_reply(stream) -> "int | str | bytes | None":
 
 
 def parse_reply(line: bytes) -> "int | str":
-    """
-    Parse a single-line RESP reply (integer or simple string).
-    """
+    """Parse a single-line RESP reply (integer or simple string)."""
     line = line.strip()
 
     if line.startswith(b":"):
         return int(line[1:])
-    
+
     if line.startswith(b"+"):
         return line[1:].decode()
     raise ValueError(f"unexpected RESP reply: {line!r}")
 
 
 class BrokerClient:
-    """
-    Best-effort LLEN sampler for the Celery queues.
-    """
+    """Best-effort LLEN sampler for the Celery queues."""
 
-    def __init__(self, host: str = "chris-broker", port: int = 6379, *,
-                 queues: tuple[str, ...] = CELERY_QUEUES, timeout: float = 2.0):
+    def __init__(
+        self,
+        host: str = "chris-broker",
+        port: int = 6379,
+        *,
+        queues: tuple[str, ...] = CELERY_QUEUES,
+        timeout: float = 2.0,
+    ):
         self.host = host
         self.port = port
         self.queues = queues
@@ -100,8 +106,7 @@ class BrokerClient:
         return self.unavailable_reason is None
 
     def depths(self) -> dict[str, int]:
-        """
-        Current depth per queue, the LLENs sent together on one connection; {} when the
+        """Current depth per queue, the LLENs sent together on one connection; {} when the
         broker is unreachable.
         """
         if not self.available:
@@ -113,8 +118,7 @@ class BrokerClient:
             return {}
 
     def oldest_wait(self, queue: str, now: float) -> Optional[float]:
-        """
-        How long the message a worker would take next from ``queue`` (the end of its list
+        """How long the message a worker would take next from ``queue`` (the end of its list
         that BRPOP pops, the oldest) has waited at the epoch time ``now``, from the stamp
         CUBE puts in its headers; 0.0 when the queue is empty (a worker took its last
         message since its depth was read: nothing waits), ``None`` when the message has no
@@ -137,11 +141,10 @@ class BrokerClient:
         return self._pipeline([args])[0]
 
     def _pipeline(self, commands: list[tuple[str, ...]]) -> list:
-        """
-        Send ``commands`` at once on one connection and read their replies.
-        """
-        with socket.create_connection((self.host, self.port),
-                                      timeout=self.timeout) as sock:
+        """Send ``commands`` at once on one connection and read their replies."""
+        with socket.create_connection(
+            (self.host, self.port), timeout=self.timeout
+        ) as sock:
             sock.sendall(b"".join(encode_command(*args) for args in commands))
             stream = sock.makefile("rb")
             return [read_reply(stream) for _ in commands]

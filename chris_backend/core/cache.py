@@ -1,5 +1,4 @@
-"""
-The shared cache and the coordination helpers built on it.
+"""The shared cache and the coordination helpers built on it.
 
 ``CACHES['default']`` is Django's ``RedisCache`` on a Redis-protocol server of its own
 (``chris-cache`` in the compose stacks, a Dragonfly) apart from the Celery broker's: it
@@ -59,17 +58,22 @@ MAX_SOCKET_TIMEOUT = 5.0
 
 # The scripts return integers only and stay within Lua 5.1 (real Redis) as well as the
 # 5.4 that Dragonfly runs. Dragonfly runs a script only on the keys it declares.
-_RELEASE_LOCK = Script(None, b"""
+_RELEASE_LOCK = Script(
+    None,
+    b"""
 if redis.call('GET', KEYS[1]) == ARGV[1] then
   return redis.call('DEL', KEYS[1])
 end
 return 0
-""")
+""",
+)
 
 # A sorted set of leases scored by their expiry in server milliseconds: drop the expired
 # ones, admit when fewer than the ceiling (ARGV[1]) are left and keep the set as long as
 # its longest lease.
-_ACQUIRE_SLOT = Script(None, b"""
+_ACQUIRE_SLOT = Script(
+    None,
+    b"""
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
@@ -80,7 +84,8 @@ redis.call('ZADD', KEYS[1], now + tonumber(ARGV[2]), ARGV[3])
 local last = redis.call('ZRANGE', KEYS[1], -1, -1, 'WITHSCORES')
 redis.call('PEXPIREAT', KEYS[1], last[2])
 return 1
-""")
+""",
+)
 
 # both of them, for the start-up check to load whatever replaces the names above in a test
 _SCRIPTS = (_RELEASE_LOCK, _ACQUIRE_SLOT)
@@ -93,13 +98,12 @@ _SKIPPED = object()
 _FAILED = object()
 
 # the operation a kept release replays, by its kind, as the live call names it
-_RELEASE_OPS = {'lock': 'release_lock', 'slot': 'release_slot', 'mark': 'clear_mark'}
+_RELEASE_OPS = {"lock": "release_lock", "slot": "release_slot", "mark": "clear_mark"}
 
 
 @dataclass(frozen=True)
 class Lease:
-    """
-    A lock or slot this process acquired.
+    """A lock or slot this process acquired.
 
     ``degraded`` is true when the cache did not answer the acquire or refused it so
     the caller goes ahead without the guarantee. ``token`` is None when the acquire
@@ -107,6 +111,7 @@ class Lease:
     release removes the lease by its token which also covers a write the server applied
     after its reply timed out.
     """
+
     kind: str  # 'lock' or 'slot'
     key: str
     token: int | None
@@ -114,8 +119,7 @@ class Lease:
 
 
 def acquire_lock(name, ttl):
-    """
-    Take the lock ``name`` for ``ttl`` seconds (at most, ``release_lock`` frees it
+    """Take the lock ``name`` for ``ttl`` seconds (at most, ``release_lock`` frees it
     sooner).
 
     Returns a ``Lease`` or None when another holder has the lock. When the cache does
@@ -123,51 +127,49 @@ def acquire_lock(name, ttl):
     as if it held the lock.
     """
     px = _milliseconds(ttl)
-    key = _cache().make_key(f'lock:{name}')
+    key = _cache().make_key(f"lock:{name}")
     token = _new_token()
-    reply = _call('acquire_lock', lambda client: client.set(key, token, nx=True, px=px))
-    return _lease('lock', key, token, reply)
+    reply = _call("acquire_lock", lambda client: client.set(key, token, nx=True, px=px))
+    return _lease("lock", key, token, reply)
 
 
 def release_lock(lease):
-    """
-    Release a lock ``acquire_lock`` returned unless it has expired and changed hands
+    """Release a lock ``acquire_lock`` returned unless it has expired and changed hands
     since.
 
     Returns whether this call freed the lock.
     """
-    return _release(lease, 'lock')
+    return _release(lease, "lock")
 
 
 def mark_once(key, ttl, token=None):
-    """
-    Whether this is the first call for ``key`` in the last ``ttl`` seconds (since a
+    """Whether this is the first call for ``key`` in the last ``ttl`` seconds (since a
     ``clear_mark``). True when the cache does not answer or refuses the command. With a
     ``token`` (a string) the mark is that token's: ``clear_mark`` clears it only with it.
     """
     px = _milliseconds(ttl)
-    cache_key = _cache().make_key(f'mark:{key}')
+    cache_key = _cache().make_key(f"mark:{key}")
     value = 1 if token is None else token
-    reply = _call('mark_once', lambda client: client.set(cache_key, value, nx=True, px=px))
+    reply = _call(
+        "mark_once", lambda client: client.set(cache_key, value, nx=True, px=px)
+    )
     return reply is _SKIPPED or reply is _FAILED or bool(reply)
 
 
 def clear_mark(key, token=None):
-    """
-    Let the next ``mark_once`` for ``key`` return true; with a ``token``, only if the mark
+    """Let the next ``mark_once`` for ``key`` return true; with a ``token``, only if the mark
     is still the one ``mark_once`` set with it, and not a later caller's.
 
     A clear without a token that an outage kept for later is replayed without one, so it
     can end a window that another caller opened once the cache answered again: that
     caller's work then runs twice at worst. One with a token is replayed with it.
     """
-    clear = ('mark', _cache().make_key(f'mark:{key}'), token)
-    _call('clear_mark', lambda client: _apply(client, *clear), defer=clear)
+    clear = ("mark", _cache().make_key(f"mark:{key}"), token)
+    _call("clear_mark", lambda client: _apply(client, *clear), defer=clear)
 
 
 def acquire_slot(name, ceiling, ttl):
-    """
-    Take one of the ``ceiling`` slots of ``name`` for ``ttl`` seconds (at most,
+    """Take one of the ``ceiling`` slots of ``name`` for ``ttl`` seconds (at most,
     ``release_slot`` frees it sooner).
 
     Returns a ``Lease``, or None when all of them are taken. When the cache does not
@@ -175,31 +177,32 @@ def acquire_slot(name, ceiling, ttl):
     without the bound.
     """
     if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling < 1:
-        raise ValueError(f'ceiling must be a positive integer, not {ceiling!r}')
+        raise ValueError(f"ceiling must be a positive integer, not {ceiling!r}")
 
     px = _milliseconds(ttl)
-    key = _cache().make_key(f'slots:{name}')
+    key = _cache().make_key(f"slots:{name}")
     token = _new_token()
 
-    reply = _call('acquire_slot', lambda client: _ACQUIRE_SLOT(
-        keys=[key], args=[ceiling, px, token], client=client))
-    return _lease('slot', key, token, reply)
+    reply = _call(
+        "acquire_slot",
+        lambda client: _ACQUIRE_SLOT(
+            keys=[key], args=[ceiling, px, token], client=client
+        ),
+    )
+    return _lease("slot", key, token, reply)
 
 
 def release_slot(lease):
-    """
-    Release a slot ``acquire_slot`` returned. Returns whether this call freed it.
-    """
-    return _release(lease, 'slot')
+    """Release a slot ``acquire_slot`` returned. Returns whether this call freed it."""
+    return _release(lease, "slot")
 
 
 #: the query-string parameters of a cache URL that redis-py takes as credentials
-CREDENTIAL_PARAMETERS = ('username', 'password', 'ssl_password')
+CREDENTIAL_PARAMETERS = ("username", "password", "ssl_password")
 
 
 def split_credentials(location):
-    """
-    A cache ``LOCATION`` (one URL or several, split at ``;`` and ``,`` as ``RedisCache``
+    """A cache ``LOCATION`` (one URL or several, split at ``;`` and ``,`` as ``RedisCache``
     splits them) without its credentials, and those credentials as the ``OPTIONS`` that
     redis-py takes them from when the URL has none: ``username`` and ``password`` from the
     URL's user part, and the credentials redis-py also reads from its query string, read
@@ -213,56 +216,60 @@ def split_credentials(location):
     """
     servers, found = [], set()
 
-    for server in re.split('[;,]', location):
+    for server in re.split("[;,]", location):
         try:
             parts = urlsplit(server)
         except ValueError:
             # Python's message quotes the URL's network location, password included
             raise ImproperlyConfigured(
                 "CACHES['default'] LOCATION is no URL CUBE can parse (percent-encode the "
-                "characters of its credentials)") from None
+                "characters of its credentials)"
+            ) from None
 
         query = parse_qsl(parts.query, keep_blank_values=True)
-        credentials = {name: unquote(values[0])
-                       for name, values in parse_qs(parts.query).items()
-                       if name in CREDENTIAL_PARAMETERS}
+        credentials = {
+            name: unquote(values[0])
+            for name, values in parse_qs(parts.query).items()
+            if name in CREDENTIAL_PARAMETERS
+        }
 
         # the user part wins over the query string, as in redis-py
         if parts.username:
-            credentials['username'] = unquote(parts.username)
+            credentials["username"] = unquote(parts.username)
         if parts.password:
-            credentials['password'] = unquote(parts.password)
+            credentials["password"] = unquote(parts.password)
 
         found.add(tuple(sorted(credentials.items())))
         rest = [(k, v) for k, v in query if k not in CREDENTIAL_PARAMETERS]
 
-        if '@' in parts.netloc or len(rest) < len(query):
+        if "@" in parts.netloc or len(rest) < len(query):
             # by hand: urlunsplit drops the // of a unix:// URL whose netloc is now empty
-            server = (f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}{parts.path}"
-                      f"{'?' + urlencode(rest) if rest else ''}"
-                      f"{'#' + parts.fragment if parts.fragment else ''}")
+            server = (
+                f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}{parts.path}"
+                f"{'?' + urlencode(rest) if rest else ''}"
+                f"{'#' + parts.fragment if parts.fragment else ''}"
+            )
         servers.append(server)
 
     if len(found) > 1:
         raise ImproperlyConfigured(
             "CACHES['default'] LOCATION names servers with different credentials: one "
-            "OPTIONS gives them all the same ones")
+            "OPTIONS gives them all the same ones"
+        )
 
-    return ','.join(servers), dict(found.pop())
+    return ",".join(servers), dict(found.pop())
 
 
 def set_location(cache_settings, location):
-    """
-    Point ``cache_settings`` (an entry of ``CACHES``) at ``location``, with the URL's
+    """Point ``cache_settings`` (an entry of ``CACHES``) at ``location``, with the URL's
     credentials moved into its ``OPTIONS`` (``split_credentials``).
     """
-    cache_settings['LOCATION'], credentials = split_credentials(location)
-    cache_settings['OPTIONS'] = {**cache_settings.get('OPTIONS', {}), **credentials}
+    cache_settings["LOCATION"], credentials = split_credentials(location)
+    cache_settings["OPTIONS"] = {**cache_settings.get("OPTIONS", {}), **credentials}
 
 
 def verify_cache_connection(cache_settings, broker_url=None):
-    """
-    Check ``CACHES['default']`` at start-up like ``verify_storage_connection`` checks the
+    """Check ``CACHES['default']`` at start-up like ``verify_storage_connection`` checks the
     storage.
 
     Raises ``ImproperlyConfigured`` when the configuration is wrong: another backend than
@@ -277,7 +284,7 @@ def verify_cache_connection(cache_settings, broker_url=None):
     speak), but a TLS-only Dragonfly answers the password of a plain-text URL with an
     error, which raises. Says nothing otherwise.
     """
-    backend = cache_settings.get('BACKEND', '')
+    backend = cache_settings.get("BACKEND", "")
 
     try:
         backend_class = import_string(backend)
@@ -285,18 +292,22 @@ def verify_cache_connection(cache_settings, broker_url=None):
         raise ImproperlyConfigured(f"CACHES['default'] BACKEND {backend!r}: {e}")
 
     if not (isinstance(backend_class, type) and issubclass(backend_class, RedisCache)):
-        raise ImproperlyConfigured(f"CACHES['default'] BACKEND is {backend}: core.cache "
-                                   f"needs django.core.cache.backends.redis.RedisCache")
+        raise ImproperlyConfigured(
+            f"CACHES['default'] BACKEND is {backend}: core.cache "
+            f"needs django.core.cache.backends.redis.RedisCache"
+        )
 
-    location = cache_settings.get('LOCATION', '')
+    location = cache_settings.get("LOCATION", "")
 
     # split as RedisCache does; the helpers write to the first server
-    servers = (location if isinstance(location, (list, tuple))
-               else re.split('[;,]', location))
+    servers = (
+        location if isinstance(location, (list, tuple)) else re.split("[;,]", location)
+    )
 
     if not servers or not all(servers):
         raise ImproperlyConfigured(
-            "CACHES['default'] LOCATION names no server, or an empty one")
+            "CACHES['default'] LOCATION names no server, or an empty one"
+        )
 
     try:
         params = redis.connection.parse_url(servers[0])
@@ -304,36 +315,43 @@ def verify_cache_connection(cache_settings, broker_url=None):
         # not chained: redis-py's error can quote part of a password
         raise ImproperlyConfigured(
             "CACHES['default'] LOCATION is no Redis URL redis-py can parse (a / # ? or @ "
-            "in its credentials must be percent-encoded)") from None
+            "in its credentials must be percent-encoded)"
+        ) from None
 
-    if 'db' not in params:
+    if "db" not in params:
         # names no server: a / # or , in the credentials ends the URL's host early, so
         # what would be named here can be part of a password
         raise ImproperlyConfigured(
             "CACHES['default'] LOCATION names no logical database, e.g. "
             "redis://chris-cache:6379/0 (a / # ? or @ in its credentials must be "
-            "percent-encoded)")
+            "percent-encoded)"
+        )
 
     where = _describe(params)
 
     # the settings' OPTIONS hold the retries at 0 under retry_on_timeout, but a retry here
     # replaces them, and redis-py parses retry_on_error into a list of characters with
     # which a failed call raises TypeError
-    if ('retry' in params or params.get('retry_on_timeout')
-            or params.get('retry_on_error')):
+    if (
+        "retry" in params
+        or params.get("retry_on_timeout")
+        or params.get("retry_on_error")
+    ):
         raise ImproperlyConfigured(
             f"CACHES['default'] LOCATION ({where}) asks for retries: a SET NX retried "
             f"after its reply was lost finds its own key, and the helpers would wait out "
-            f"a TTL")
+            f"a TTL"
+        )
 
     # a query string overrides the settings' bounded timeouts
-    for name in ('socket_timeout', 'socket_connect_timeout'):
+    for name in ("socket_timeout", "socket_connect_timeout"):
         if name in params and not 0 < params[name] <= MAX_SOCKET_TIMEOUT:
             raise ImproperlyConfigured(
                 f"CACHES['default'] LOCATION ({where}) sets {name}={params[name]}: the "
-                f"helpers need a timeout above 0 and at most {MAX_SOCKET_TIMEOUT} s")
+                f"helpers need a timeout above 0 and at most {MAX_SOCKET_TIMEOUT} s"
+            )
 
-    if broker_url and broker_url.startswith(('redis://', 'rediss://', 'unix://')):
+    if broker_url and broker_url.startswith(("redis://", "rediss://", "unix://")):
         try:
             broker = redis.connection.parse_url(broker_url)
         except ValueError:
@@ -344,9 +362,10 @@ def verify_cache_connection(cache_settings, broker_url=None):
                 f"CACHES['default'] LOCATION ({where}) is on the Celery broker's "
                 f"server: one server has one memory limit and eviction policy, so a "
                 f"full cache would refuse the broker's writes, evicting would drop its "
-                f"queues, and clearing its database would delete them")
+                f"queues, and clearing its database would delete them"
+            )
 
-    options = cache_settings.get('OPTIONS', {})
+    options = cache_settings.get("OPTIONS", {})
     client = RedisCacheClient(servers, **options)
     connection = client.get_client(write=True)
 
@@ -361,10 +380,13 @@ def verify_cache_connection(cache_settings, broker_url=None):
         raise ImproperlyConfigured(f"CACHES['default'] ({where}): {e}")
     except _UNREACHABLE as e:
         # logged before LOGGING is configured, so the message says what it is about
-        logger.warning('CUBE shared cache: %s does not answer (%s); starting without it, '
-                       'and the helpers in core.cache go ahead without it until it does. '
-                       'If it is up check redis:// against rediss:// and its TLS options',
-                       where, e)
+        logger.warning(
+            "CUBE shared cache: %s does not answer (%s); starting without it, "
+            "and the helpers in core.cache go ahead without it until it does. "
+            "If it is up check redis:// against rediss:// and its TLS options",
+            where,
+            e,
+        )
     except (redis.exceptions.RedisError, TypeError) as e:
         # what redis-py makes of a query string it cannot use (?nonsense=1 or
         # ?ssl_cert_reqs=bad), or of a server that does not speak its protocol
@@ -375,8 +397,7 @@ def verify_cache_connection(cache_settings, broker_url=None):
 
 
 def _check_scripts(client, make_key, where):
-    """
-    Load both scripts and run them once, as the helpers would, on keys of the check's own
+    """Load both scripts and run them once, as the helpers would, on keys of the check's own
     that expire within a second and sit among the helpers' keys: a server that refuses
     them (an ACL without SCRIPT LOAD, SCRIPT EXISTS, which a replay's pipeline asks,
     EVALSHA, TIME or the helpers' keys, a provider that blocks scripts) stops start-up
@@ -387,7 +408,7 @@ def _check_scripts(client, make_key, where):
     even when full, since a script that has written may go on writing and the first write
     here only deletes.
     """
-    key = make_key(f'core.cache:start-up-check:{_new_token()}')
+    key = make_key(f"core.cache:start-up-check:{_new_token()}")
     token = _new_token()
 
     try:
@@ -395,7 +416,7 @@ def _check_scripts(client, make_key, where):
             client.script_load(script.script)
             client.script_exists(script.sha)
         _ACQUIRE_SLOT(keys=[key], args=[1, 1000, token], client=client)
-        _RELEASE_LOCK(keys=[f'{key}:lock'], args=[token], client=client)
+        _RELEASE_LOCK(keys=[f"{key}:lock"], args=[token], client=client)
         client.zrem(key, token)
     except redis.exceptions.ResponseError as e:
         # a script refused between its ZADD and PEXPIREAT leaves a key that never expires
@@ -405,26 +426,30 @@ def _check_scripts(client, make_key, where):
         if not _out_of_memory(e):
             raise ImproperlyConfigured(
                 f"CACHES['default'] ({where}) refuses the scripts the helpers in "
-                f"core.cache run: {e}")
+                f"core.cache run: {e}"
+            )
 
-        logger.warning('CUBE shared cache: %s is full (%s); starting all the same, and '
-                       'the helpers go ahead without it while it refuses writes',
-                       where, e)
+        logger.warning(
+            "CUBE shared cache: %s is full (%s); starting all the same, and "
+            "the helpers go ahead without it while it refuses writes",
+            where,
+            e,
+        )
 
 
 def _out_of_memory(error):
-    """
-    Whether an error reply refused a write for want of memory: Dragonfly answers
+    """Whether an error reply refused a write for want of memory: Dragonfly answers
     ``-ERR Out of memory``, a plain ``ResponseError`` (inside the script's error when a
     script ran the write); redis-py raises Redis's ``-OOM`` as ``OutOfMemoryError``.
     """
-    return (isinstance(error, redis.exceptions.OutOfMemoryError)
-            or 'out of memory' in str(error).lower())
+    return (
+        isinstance(error, redis.exceptions.OutOfMemoryError)
+        or "out of memory" in str(error).lower()
+    )
 
 
 class _CacheHealth:
-    """
-    What this process knows about the shared cache. When the cache stops answering the
+    """What this process knows about the shared cache. When the cache stops answering the
     helpers skip it for RETRY_AFTER seconds. Then one call tries it while the others go on
     skipping it until that call's outcome is known (or another RETRY_AFTER has passed), so
     a hung cache costs one socket timeout per pause rather than one per caller. The
@@ -456,8 +481,7 @@ class _CacheHealth:
         self._refusals_logged = {}
 
     def available(self):
-        """
-        Whether a call may try the cache: any call while it answers, one call per
+        """Whether a call may try the cache: any call while it answers, one call per
         RETRY_AFTER while it does not.
         """
         if self._down_since is None:
@@ -481,8 +505,7 @@ class _CacheHealth:
             self._failed_open += 1
 
     def failed(self, op, error):
-        """
-        A call found the cache not answering: the first of an outage says so, and then one
+        """A call found the cache not answering: the first of an outage says so, and then one
         every REPEAT_WARNING_AFTER while it lasts (only one call per RETRY_AFTER tries the
         cache meanwhile, so this sees the outage at that pace whatever the load).
         """
@@ -500,13 +523,21 @@ class _CacheHealth:
             outage, failed_open = now - self._down_since, self._failed_open
 
         if first:
-            logger.warning('The shared cache does not answer (%s during %s): CUBE goes '
-                           'ahead without its locks, markers and slots until it does',
-                           error, op)
+            logger.warning(
+                "The shared cache does not answer (%s during %s): CUBE goes "
+                "ahead without its locks, markers and slots until it does",
+                error,
+                op,
+            )
         elif repeat:
-            logger.warning('The shared cache still does not answer after %.0f s (%s '
-                           'during %s): %d calls went ahead without it so far',
-                           outage, error, op, failed_open)
+            logger.warning(
+                "The shared cache still does not answer after %.0f s (%s "
+                "during %s): %d calls went ahead without it so far",
+                outage,
+                error,
+                op,
+                failed_open,
+            )
 
     def succeeded(self, started):
         if self._down_since is None:
@@ -522,12 +553,15 @@ class _CacheHealth:
             self._down_since = None
             self._failed_open = 0
 
-        logger.info('The shared cache answers again after %.1f s; calls that went ahead '
-                    'without it: %d', outage, failed_open)
+        logger.info(
+            "The shared cache answers again after %.1f s; calls that went ahead "
+            "without it: %d",
+            outage,
+            failed_open,
+        )
 
     def refused(self, op, error, started=None):
-        """
-        The cache answered with an error (for example out of memory or a key of another
+        """The cache answered with an error (for example out of memory or a key of another
         type): the call went ahead without it but the cache is not down, so a call that
         ``started`` after the last failure ends an outage as an answer would.
         """
@@ -541,8 +575,9 @@ class _CacheHealth:
                 self._refusals_logged[op] = now
 
         if log:
-            logger.error('The shared cache refused %s (%s); it went ahead without it',
-                         op, error)
+            logger.error(
+                "The shared cache refused %s (%s); it went ahead without it", op, error
+            )
 
         if started is not None:
             self.succeeded(started)
@@ -551,8 +586,7 @@ class _CacheHealth:
         self._pending.append(release)
 
     def replay(self, client):
-        """
-        Apply up to REPLAY_BATCH of the releases and clears that could not reach the
+        """Apply up to REPLAY_BATCH of the releases and clears that could not reach the
         cache, oldest first and in one pipeline, before the call that found the cache
         answering again; the next calls send the rest. Raises when the cache stops
         answering again, keeping them all for later: a release sent twice finds its token
@@ -602,29 +636,30 @@ os.register_at_fork(after_in_child=_health.reset)
 
 @receiver(setting_changed)
 def _reset_on_new_cache_settings(setting, **kwargs):
-    if setting == 'CACHES':
+    if setting == "CACHES":
         _health.reset()
 
 
 def _cache():
     # looked up on every call: Django keeps a cache per asgiref context (per thread, and
     # per request under ASGI) and replaces them all when the settings change
-    return caches['default']
+    return caches["default"]
 
 
 def _client():
     cache = _cache()
     if not isinstance(cache, RedisCache):
-        raise ImproperlyConfigured(f"core.cache needs CACHES['default'] to be Django's "
-                                   f"RedisCache, not {type(cache).__name__}")
+        raise ImproperlyConfigured(
+            f"core.cache needs CACHES['default'] to be Django's "
+            f"RedisCache, not {type(cache).__name__}"
+        )
     # Django has no public accessor for the redis-py client of its RedisCache;
     # its own tests use this one
     return cache._cache.get_client(write=True)
 
 
 def _call(op, command, defer=None):
-    """
-    Run ``command(client)`` on the shared cache and return its reply or ``_SKIPPED`` when
+    """Run ``command(client)`` on the shared cache and return its reply or ``_SKIPPED`` when
     the cache is not tried and ``_FAILED`` when it does not answer or refuses. ``defer``
     is a release to replay later when it cannot reach the cache now.
     """
@@ -654,22 +689,21 @@ def _call(op, command, defer=None):
 
 
 def _apply(client, kind, key, token):
-    """
-    Release a lock or slot by its token, or clear a mark (with a token, only while the
+    """Release a lock or slot by its token, or clear a mark (with a token, only while the
     mark is still that token's), on a client or a pipeline. A client returns how many it
     freed, 0 or 1.
     """
-    if kind == 'lock' or (kind == 'mark' and token is not None):
+    if kind == "lock" or (kind == "mark" and token is not None):
         # the compare-and-delete of a lock's release
         return _RELEASE_LOCK(keys=[key], args=[token], client=client)
 
-    if kind == 'slot':
+    if kind == "slot":
         return client.zrem(key, token)
 
-    if kind == 'mark':
+    if kind == "mark":
         return client.delete(key)
 
-    raise ValueError(f'unknown release kind {kind!r}')
+    raise ValueError(f"unknown release kind {kind!r}")
 
 
 def _lease(kind, key, token, reply):
@@ -684,48 +718,54 @@ def _lease(kind, key, token, reply):
 
 def _release(lease, kind):
     if not isinstance(lease, Lease) or lease.kind != kind:
-        raise TypeError(f'release_{kind} takes a Lease from acquire_{kind} not {lease!r}')
+        raise TypeError(
+            f"release_{kind} takes a Lease from acquire_{kind} not {lease!r}"
+        )
 
     if lease.token is None:
         return False
 
     release = (kind, lease.key, lease.token)
-    reply = _call(_RELEASE_OPS[kind], lambda client: _apply(client, *release),
-                  defer=release)
+    reply = _call(
+        _RELEASE_OPS[kind], lambda client: _apply(client, *release), defer=release
+    )
 
     return reply == 1
 
 
 def _milliseconds(ttl):
-    """
-    ``ttl`` seconds as whole milliseconds, rounded up. Raises for anything but a number of
+    """``ttl`` seconds as whole milliseconds, rounded up. Raises for anything but a number of
     seconds in (0, MAX_TTL], before any I/O, so that a caller's mistake never fails open.
     """
-    if (isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or
-            not 0 < ttl <= MAX_TTL):
-        raise ValueError(f'ttl must be a number of seconds in (0, {MAX_TTL}] not {ttl!r}')
+    if (
+        isinstance(ttl, bool)
+        or not isinstance(ttl, (int, float))
+        or not 0 < ttl <= MAX_TTL
+    ):
+        raise ValueError(
+            f"ttl must be a number of seconds in (0, {MAX_TTL}] not {ttl!r}"
+        )
 
     return math.ceil(ttl * 1000)
 
 
 def _new_token():
     # an int is stored as its digits, which the release script compares
-    return secrets.randbelow(2 ** 62) + 1
+    return secrets.randbelow(2**62) + 1
 
 
 def _describe(params):
-    """
-    Where a parsed Redis URL points, without its credentials.
-    """
-    host, port = params.get('host', 'localhost'), params.get('port', 6379)
-    server = params.get('path') or f'{host}:{port}'
+    """Where a parsed Redis URL points, without its credentials."""
+    host, port = params.get("host", "localhost"), params.get("port", 6379)
+    server = params.get("path") or f"{host}:{port}"
     return f"{server}/{params['db']}"
 
 
 def _server(params):
-    """
-    The server a parsed Redis URL names: its socket path, or its host, as DNS compares
+    """The server a parsed Redis URL names: its socket path, or its host, as DNS compares
     names, and its port.
     """
-    return params.get('path') or (params.get('host', 'localhost').lower().rstrip('.'),
-                                  int(params.get('port', 6379)))
+    return params.get("path") or (
+        params.get("host", "localhost").lower().rstrip("."),
+        int(params.get("port", 6379)),
+    )

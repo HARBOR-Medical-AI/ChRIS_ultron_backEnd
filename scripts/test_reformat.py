@@ -1,6 +1,4 @@
-"""
-Tests for scripts/reformat.py, run in the dev image by ``just scripts-test``.
-"""
+"""Tests for scripts/reformat.py, run in the dev image by ``just scripts-test``."""
 
 import io
 import unittest
@@ -17,24 +15,27 @@ UGLY = "x = {  1:2 }\ny = {  3:4 }\n"
 
 
 class ChangedLinesTests(unittest.TestCase):
-
     def test_hunks_give_the_lines_they_add_and_a_deletion_none(self):
-        diff = (b"diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n"
-                b"@@ -1 +1 @@\n-a\n+b\n"
-                b"@@ -3,0 +4,2 @@ def f():\n+c\n+d\n"
-                b"@@ -7,2 +8,0 @@\n-e\n-f\n"
-                b"@@ -9,1 +9,1 @@\n- @@ -1 +1 @@ in a line of the file\n+x\n")
+        diff = (
+            b"diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n"
+            b"@@ -1 +1 @@\n-a\n+b\n"
+            b"@@ -3,0 +4,2 @@ def f():\n+c\n+d\n"
+            b"@@ -7,2 +8,0 @@\n-e\n-f\n"
+            b"@@ -9,1 +9,1 @@\n- @@ -1 +1 @@ in a line of the file\n+x\n"
+        )
 
         self.assertEqual(reformat.changed_lines(diff), [(1, 1), (4, 5), (9, 9)])
 
     def test_ranges_that_touch_are_made_one(self):
-        self.assertEqual(reformat.merged([(5, 6), (1, 2), (3, 3), (9, 9)]),
-                         [(1, 3), (5, 6), (9, 9)])
+        self.assertEqual(
+            reformat.merged([(5, 6), (1, 2), (3, 3), (9, 9)]), [(1, 3), (5, 6), (9, 9)]
+        )
 
 
 class FormatRangesTests(unittest.TestCase):
-
-    def test_the_last_range_goes_first_and_one_above_stops_where_a_call_widened_it(self):
+    def test_the_last_range_goes_first_and_one_above_stops_where_a_call_widened_it(
+        self,
+    ):
         text = b"".join(b"line %d\n" % n for n in range(1, 11))
         calls = []
 
@@ -65,7 +66,6 @@ class FormatRangesTests(unittest.TestCase):
 
 
 class ReformatTests(RepositoryTestCase):
-
     def main(self, *argv):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
@@ -98,7 +98,9 @@ class ReformatTests(RepositoryTestCase):
 
         status, out, err = self.main("format")
 
-        self.assertEqual((self.root / "pkg/c.py").read_text(), "x = {1: 2}\ny = {3: 4}\n")
+        self.assertEqual(
+            (self.root / "pkg/c.py").read_text(), "x = {1: 2}\ny = {3: 4}\n"
+        )
         self.assertEqual(status, 0, out + err)
 
     def test_deleted_lines_alone_leave_the_file_as_it_is(self):
@@ -184,16 +186,21 @@ class ReformatTests(RepositoryTestCase):
         with mock.patch.object(reformat, "MAX_PASSES", 1):
             status, out, err = self.main("format")
 
-        self.assertIn("a.py: Ruff's format of the changed lines did not settle in 1 passes",
-                      err)
+        self.assertIn(
+            "a.py: Ruff's format of the changed lines did not settle in 1 passes", err
+        )
         self.assertEqual((self.root / "a.py").read_text(), changed)
         self.assertEqual(status, 2, out + err)
 
     def test_the_files_of_a_checkout_nested_in_this_one_are_left_out(self):
         # a worktree as the container sees it: its .git names a path it does not have
         self.branch({"a.py": UGLY})
-        self.write({"worktree/.git": "gitdir: /nowhere/.git/worktrees/agent\n",
-                    "worktree/b.py": UGLY})
+        self.write(
+            {
+                "worktree/.git": "gitdir: /nowhere/.git/worktrees/agent\n",
+                "worktree/b.py": UGLY,
+            }
+        )
 
         status, out, err = self.main("check")
 

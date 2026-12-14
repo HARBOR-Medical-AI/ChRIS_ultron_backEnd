@@ -6,54 +6,102 @@ import django.db.models.deletion
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('auth', '0012_alter_user_first_name_max_length'),
+        ("auth", "0012_alter_user_first_name_max_length"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
-        ('feeds', '0001_initial'),
+        ("feeds", "0001_initial"),
     ]
 
     operations = [
         migrations.RemoveField(
-            model_name='feed',
-            name='owner',
+            model_name="feed",
+            name="owner",
         ),
         migrations.CreateModel(
-            name='FeedUserPermission',
+            name="FeedUserPermission",
             fields=[
-                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('feed', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to='feeds.feed')),
-                ('user', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to=settings.AUTH_USER_MODEL)),
+                (
+                    "id",
+                    models.BigAutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
+                (
+                    "feed",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE, to="feeds.feed"
+                    ),
+                ),
+                (
+                    "user",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE,
+                        to=settings.AUTH_USER_MODEL,
+                    ),
+                ),
             ],
             options={
-                'unique_together': {('feed', 'user')},
+                "unique_together": {("feed", "user")},
             },
         ),
         migrations.CreateModel(
-            name='FeedGroupPermission',
+            name="FeedGroupPermission",
             fields=[
-                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('feed', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to='feeds.feed')),
-                ('group', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to='auth.group')),
+                (
+                    "id",
+                    models.BigAutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
+                (
+                    "feed",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE, to="feeds.feed"
+                    ),
+                ),
+                (
+                    "group",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE, to="auth.group"
+                    ),
+                ),
             ],
             options={
-                'unique_together': {('feed', 'group')},
+                "unique_together": {("feed", "group")},
             },
         ),
         migrations.AddField(
-            model_name='feed',
-            name='shared_groups',
-            field=models.ManyToManyField(related_name='shared_feeds', through='feeds.FeedGroupPermission', to='auth.group'),
+            model_name="feed",
+            name="shared_groups",
+            field=models.ManyToManyField(
+                related_name="shared_feeds",
+                through="feeds.FeedGroupPermission",
+                to="auth.group",
+            ),
         ),
         migrations.AddField(
-            model_name='feed',
-            name='shared_users',
-            field=models.ManyToManyField(related_name='shared_feeds', through='feeds.FeedUserPermission', to=settings.AUTH_USER_MODEL),
+            model_name="feed",
+            name="shared_users",
+            field=models.ManyToManyField(
+                related_name="shared_feeds",
+                through="feeds.FeedUserPermission",
+                to=settings.AUTH_USER_MODEL,
+            ),
         ),
         migrations.AddField(
-            model_name='feed',
-            name='owner',
-            field=models.ForeignKey(default=1, on_delete=django.db.models.deletion.CASCADE, to=settings.AUTH_USER_MODEL),
+            model_name="feed",
+            name="owner",
+            field=models.ForeignKey(
+                default=1,
+                on_delete=django.db.models.deletion.CASCADE,
+                to=settings.AUTH_USER_MODEL,
+            ),
             preserve_default=False,
         ),
     ]

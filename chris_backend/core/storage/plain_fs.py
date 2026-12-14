@@ -1,4 +1,3 @@
-
 import errno
 from itertools import islice
 import os
@@ -7,8 +6,13 @@ import shutil
 import stat
 from typing import Union, List, Dict, AnyStr, Iterator, Optional, Set, Tuple
 
-from core.storage.storagemanager import (StorageManager, StorageObject, IrregularFile,
-                                         sanitized_name, sanitized_path)
+from core.storage.storagemanager import (
+    StorageManager,
+    StorageObject,
+    IrregularFile,
+    sanitized_name,
+    sanitized_path,
+)
 
 #: what an ``lstat`` raises when nothing is at the path: a name missing or too long, or
 #: something on the way that is not a folder
@@ -16,8 +20,7 @@ _ABSENT = frozenset({errno.ENOENT, errno.ENOTDIR, errno.ENAMETOOLONG, errno.ELOO
 
 
 def _raise_unless_missing(function, path, error):
-    """
-    The ``onexc`` handler of ``shutil.rmtree``: an error that says that what it deletes
+    """The ``onexc`` handler of ``shutil.rmtree``: an error that says that what it deletes
     is gone already (another task deleted it) is ignored, any other is raised.
     """
     if not isinstance(error, FileNotFoundError):
@@ -25,8 +28,7 @@ def _raise_unless_missing(function, path, error):
 
 
 def _lstat(path) -> Optional[os.stat_result]:
-    """
-    The ``lstat`` of what is at ``path`` (a symbolic link's own) or None when nothing is
+    """The ``lstat`` of what is at ``path`` (a symbolic link's own) or None when nothing is
     there (``_ABSENT``).
     """
     try:
@@ -38,8 +40,7 @@ def _lstat(path) -> Optional[os.stat_result]:
 
 
 def _mode(path) -> Optional[int]:
-    """
-    The type and permissions (``st_mode``) of what is at ``path``, a symbolic link's own
+    """The type and permissions (``st_mode``) of what is at ``path``, a symbolic link's own
     (``lstat``), or None when nothing is there (``_ABSENT``).
     """
     info = _lstat(path)
@@ -47,8 +48,7 @@ def _mode(path) -> Optional[int]:
 
 
 def _irregular_names(folder, names):
-    """
-    The names in ``folder`` that ``shutil.copytree`` leaves out (its ``ignore``): what is
+    """The names in ``folder`` that ``shutil.copytree`` leaves out (its ``ignore``): what is
     neither a regular file nor a folder, a symbolic link say, which is no object.
     """
     ignored = set()
@@ -60,8 +60,7 @@ def _irregular_names(folder, names):
 
 
 class FilesystemManager(StorageManager):
-    """
-    The simplest manager, something everyone has.
+    """The simplest manager, something everyone has.
 
     ``FilesystemManager`` is for storing files on disk as-is, no magic involved.
     More technically, ``FilesystemManager`` methods adapt method calls of ``pathlib`` to
@@ -96,11 +95,14 @@ class FilesystemManager(StorageManager):
         if named is None:
             return []
 
-        if self.obj_exists(path.strip('/')):
-            return [path.strip('/')]
+        if self.obj_exists(path.strip("/")):
+            return [path.strip("/")]
 
-        files = (name for name, entry in self.__entries(path.strip('/'))
-                 if entry.is_file(follow_symlinks=False))
+        files = (
+            name
+            for name, entry in self.__entries(path.strip("/"))
+            if entry.is_file(follow_symlinks=False)
+        )
         return list(islice(files, limit))
 
     def tree(self, path: str) -> Iterator[StorageObject]:
@@ -124,11 +126,12 @@ class FilesystemManager(StorageManager):
                     size = entry.stat(follow_symlinks=False).st_size
                 except FileNotFoundError:  # deleted since its folder was read
                     continue
-                yield StorageObject(path, size) if regular else IrregularFile(path, size)
+                yield (
+                    StorageObject(path, size) if regular else IrregularFile(path, size)
+                )
 
     def __entries(self, folder: str) -> Iterator[Tuple[str, os.DirEntry]]:
-        """
-        The entries under ``folder`` other than directories (regular files, symbolic
+        """The entries under ``folder`` other than directories (regular files, symbolic
         links whatever they point to, FIFOs...), with their paths relative to the base,
         read lazily one directory at a time: unlike ``rglob``, which reads each directory
         whole, it stops reading once its caller has enough. Nothing for a folder with a
@@ -141,8 +144,10 @@ class FilesystemManager(StorageManager):
 
         top = self.__resolve(folder)
         relative = top.relative_to(self.__base).as_posix()
-        prefix = '' if relative == '.' else relative + '/'
-        start = len(str(top)) + 1  # an entry's path is its directory's, a slash, its name
+        prefix = "" if relative == "." else relative + "/"
+        start = (
+            len(str(top)) + 1
+        )  # an entry's path is its directory's, a slash, its name
         dirs = [str(top)]
 
         while dirs:
@@ -159,24 +164,20 @@ class FilesystemManager(StorageManager):
 
     @staticmethod
     def __check_inside(path: str) -> None:
-        """
-        Raise ValueError for a path that would leave the base: absolute, or with a '..'
+        """Raise ValueError for a path that would leave the base: absolute, or with a '..'
         name in it. The string is searched, and split only when it holds '..': every
         operation checks its paths, and parsing them as ``PurePosixPath`` would take over
         three times as long.
         """
-        if path.startswith('/') or ('..' in path and '..' in path.split('/')):
+        if path.startswith("/") or (".." in path and ".." in path.split("/")):
             raise ValueError(f"The path '{path}' leaves the storage.")
 
     def __resolve(self, path: str) -> Path:
-        """
-        ``path`` under the base (``__checked``).
-        """
+        """``path`` under the base (``__checked``)."""
         return Path(self.__checked(path))
 
     def __checked(self, path: str) -> str:
-        """
-        ``path`` under the base, as a string. One that would leave the base
+        """``path`` under the base, as a string. One that would leave the base
         (``__check_inside``), or whose folder has a symbolic link at it or above it,
         raises ValueError. The folders are checked once each in the life of the manager
         (``__unlinked_folders``): a set lookup per path, and an ``lstat`` per folder not
@@ -184,14 +185,13 @@ class FilesystemManager(StorageManager):
         destination is checked by ``__make_folders`` instead.
         """
         self.__check_inside(path)
-        folder = path.rpartition('/')[0]
+        folder = path.rpartition("/")[0]
         if folder and folder not in self.__unlinked_folders:
             self.__check_folder(folder, path)
         return f"{self.__base_name}/{path}"
 
     def __check_folder(self, folder: str, path: str) -> None:
-        """
-        Raise ValueError for ``path`` when a name in its ``folder`` is a symbolic link:
+        """Raise ValueError for ``path`` when a name in its ``folder`` is a symbolic link:
         only the folders below the nearest one known to have none are looked at, top
         down, and those found are known from then on. One that is not there is not:
         nothing under it is there either, and it is looked at again once it is.
@@ -199,10 +199,10 @@ class FilesystemManager(StorageManager):
         known, unknown = self.__unlinked_folders, []
         while folder and folder not in known:
             unknown.append(folder)
-            folder = folder.rpartition('/')[0]
+            folder = folder.rpartition("/")[0]
 
         for name in reversed(unknown):
-            mode = _mode(f'{self.__base_name}/{name}')
+            mode = _mode(f"{self.__base_name}/{name}")
             if mode is None:
                 return
             if stat.S_ISLNK(mode):
@@ -210,8 +210,7 @@ class FilesystemManager(StorageManager):
             known.add(name)
 
     def __make_folders(self, folder: str, path: str) -> None:
-        """
-        Make ``folder`` (the folder of ``path``) and every folder above it that is not
+        """Make ``folder`` (the folder of ``path``) and every folder above it that is not
         known yet (``__unlinked_folders``), top down, with one ``mkdir`` each. When one is
         there already, an ``lstat`` checks it: a symbolic link raises ValueError, anything
         but a folder ``FileExistsError``. Every folder made or found is known from then
@@ -236,8 +235,7 @@ class FilesystemManager(StorageManager):
             known.add(name)
 
     def __unlinked(self, path: str) -> Path:
-        """
-        ``path`` under the base, where something is to be stored: one with a symbolic
+        """``path`` under the base, where something is to be stored: one with a symbolic
         link at it or above it (``crosses_link``) raises ValueError.
         """
         if self.crosses_link(path):
@@ -245,28 +243,26 @@ class FilesystemManager(StorageManager):
         return self.__resolve(path)
 
     def __named(self, path: str) -> Optional[Path]:
-        """
-        What ``path`` names under the base, as the operations on paths take a path (see
+        """What ``path`` names under the base, as the operations on paths take a path (see
         ``StorageManager``): None, nothing, for the empty path, for a path that ends with
         a slash but is not a directory, and for a path with a symbolic link at it or
         above it (``crosses_link``): what a link points to is none of the storage's.
         """
-        relative = path.strip('/')
+        relative = path.strip("/")
         if not relative or self.crosses_link(relative):
             return None
 
         named = self.__resolve(relative)
-        if path.endswith('/') and not named.is_dir():
+        if path.endswith("/") and not named.is_dir():
             return None
         return named
 
     def crosses_link(self, path: str) -> bool:
-        """
-        See ``StorageManager.crosses_link``. One ``lstat`` per name in ``path``, stopping
+        """See ``StorageManager.crosses_link``. One ``lstat`` per name in ``path``, stopping
         at the first that is not there: listings and the operations on paths check once
         a call, the operations on one object once a folder (``__resolve``).
         """
-        relative = path.strip('/')
+        relative = path.strip("/")
         if not relative:
             return False
 
@@ -274,13 +270,12 @@ class FilesystemManager(StorageManager):
         return self.__link_on(relative)
 
     def __link_on(self, relative: str) -> bool:
-        """
-        Whether a name in ``relative`` (under the base) is a symbolic link. The paths are
+        """Whether a name in ``relative`` (under the base) is a symbolic link. The paths are
         strings: joining ``Path`` objects parses the whole path again at each name.
         """
         current = self.__base_name
-        for name in relative.split('/'):
-            current = f'{current}/{name}'
+        for name in relative.split("/"):
+            current = f"{current}/{name}"
             mode = _mode(current)
 
             if mode is None:
@@ -296,8 +291,7 @@ class FilesystemManager(StorageManager):
         return mode is not None and (stat.S_ISREG(mode) or stat.S_ISDIR(mode))
 
     def obj_exists(self, file_path: str) -> bool:
-        """
-        Whether a regular file is at ``file_path``: one ``lstat``, the cost of
+        """Whether a regular file is at ``file_path``: one ``lstat``, the cost of
         ``Path.is_file``'s ``stat``, and a symbolic link is never a file.
         """
         mode = _mode(self.__resolve(file_path))
@@ -306,29 +300,27 @@ class FilesystemManager(StorageManager):
     def upload_obj(
         self, file_path: str, contents: AnyStr, content_type: Optional[str] = None
     ):
-        """
-        Write ``contents`` at ``file_path``, text in UTF-8, as Swift and S3 do. A symbolic
+        """Write ``contents`` at ``file_path``, text in UTF-8, as Swift and S3 do. A symbolic
         link there is not followed: the write raises OSError (``O_NOFOLLOW``).
         """
         dst = self.__resolve(file_path)
         dst.parent.mkdir(exist_ok=True, parents=True)
         data = contents.encode() if isinstance(contents, str) else contents
         flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
-        with open(os.open(dst, flags, 0o666), 'wb') as f:
+        with open(os.open(dst, flags, 0o666), "wb") as f:
             f.write(data)
 
     def download_obj(self, file_path: str) -> bytes:
-        """
-        The contents of the file at ``file_path``. A symbolic link there is not followed:
+        """The contents of the file at ``file_path``. A symbolic link there is not followed:
         the read raises OSError (``O_NOFOLLOW``).
         """
-        with open(os.open(self.__resolve(file_path), os.O_RDONLY | os.O_NOFOLLOW),
-                  'rb') as f:
+        with open(
+            os.open(self.__resolve(file_path), os.O_RDONLY | os.O_NOFOLLOW), "rb"
+        ) as f:
             return f.read()
 
     def copy_obj(self, src: str, dst: str) -> None:
-        """
-        Make ``dst`` a hard link to ``src``. A hard link to the same file already at
+        """Make ``dst`` a hard link to ``src``. A hard link to the same file already at
         ``dst`` counts as the copy (another task made it); anything else there raises
         ``FileExistsError``. The copy must be a regular file: when ``src`` is a symbolic
         link, or was swapped for one after it was listed, the hard link is to the
@@ -370,8 +362,7 @@ class FilesystemManager(StorageManager):
 
     @staticmethod
     def __hard_link(src_name: str, dst_name: str) -> None:
-        """
-        A hard link at ``dst_name`` to ``src_name`` (to the link itself when
+        """A hard link at ``dst_name`` to ``src_name`` (to the link itself when
         ``src_name`` is a symbolic link). A hard link to the same file there already
         counts as the copy; anything else there raises ``FileExistsError``.
         """
@@ -382,9 +373,7 @@ class FilesystemManager(StorageManager):
                 raise
 
     def __forget(self, folder: str) -> None:
-        """
-        Forget that ``folder`` and the folders above it are known.
-        """
+        """Forget that ``folder`` and the folders above it are known."""
         while folder:
             self.__unlinked_folders.discard(folder)
             folder = folder.rpartition("/")[0]
@@ -396,20 +385,20 @@ class FilesystemManager(StorageManager):
         src_path = self.__named(src)
         if src_path is None or not src_path.exists():
             return
-        dst_path = self.__unlinked(dst.strip('/'))
+        dst_path = self.__unlinked(dst.strip("/"))
 
         if src_path.is_dir():
             dst_path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(src_path, dst_path, ignore=_irregular_names)  # objects only
         else:
-            self.copy_obj(src.strip('/'), dst.strip('/'))
+            self.copy_obj(src.strip("/"), dst.strip("/"))
 
     def move_path(self, src: str, dst: str) -> None:
         src_path = self.__named(src)
         if src_path is None or not src_path.exists():
             return
 
-        dst_path = self.__unlinked(dst.strip('/'))
+        dst_path = self.__unlinked(dst.strip("/"))
 
         if src_path.is_dir():
             if src_path.parent == dst_path.parent:  # just a renaming
@@ -432,8 +421,7 @@ class FilesystemManager(StorageManager):
             named.unlink(missing_ok=True)
 
     def sanitize_obj_names(self, path: str) -> Dict[str, str]:
-        """
-        Removes commas from the names of all files and folders under the specified
+        """Removes commas from the names of all files and folders under the specified
         input folder path.
         Handles special cases:
             - Files with names that only contain commas and white spaces are deleted.
@@ -456,7 +444,7 @@ class FilesystemManager(StorageManager):
         p_rel = Path(path)
 
         if p.is_dir():
-            for item in sorted(p.rglob('*'), key=lambda i: len(i.parts), reverse=True):
+            for item in sorted(p.rglob("*"), key=lambda i: len(i.parts), reverse=True):
                 # Sorted by depth (deepest paths first) to handle files and subfolders
                 # before their parent folders
                 if item.is_symlink():
@@ -469,14 +457,16 @@ class FilesystemManager(StorageManager):
 
                     if not new_rel_path:
                         item.unlink()  # Delete the file
-                        new_file_paths[item_rel_path] = ''
+                        new_file_paths[item_rel_path] = ""
                     else:
                         if item.name != new_name:
                             new_path = item.with_name(new_name)
                             item.rename(new_path)  # Filesystem op
 
                         new_item_rel_path = str(p_rel / new_rel_path)
-                        if new_item_rel_path != item_rel_path:  # Final file path changes
+                        if (
+                            new_item_rel_path != item_rel_path
+                        ):  # Final file path changes
                             new_file_paths[item_rel_path] = new_item_rel_path
 
                 elif item.is_dir():

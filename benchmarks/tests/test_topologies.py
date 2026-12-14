@@ -1,6 +1,4 @@
-"""
-Tests for benchmarks.topologies — DAG builders for the topologies.
-"""
+"""Tests for benchmarks.topologies — DAG builders for the topologies."""
 
 import re
 
@@ -18,17 +16,19 @@ from benchmarks.topologies import (
 
 # -- helpers ---------------------------------------------------------------------------
 
+
 def _by_key(topo):
     return {n.key: n for n in topo.nodes}
 
 
 # -- linear ----------------------------------------------------------------------------
 
+
 def test_linear_shape_and_chain():
     topo = build_linear(depth=3, file_count=5, file_size="1KiB")
-    
+
     assert topo.kind == "linear"
-    assert len(topo.nodes) == 4              # root + 3 ds
+    assert len(topo.nodes) == 4  # root + 3 ds
     assert topo.nodes[0].role is PluginRole.FS
     assert topo.nodes[0].parents == ()
 
@@ -46,10 +46,11 @@ def test_linear_root_encodes_file_count():
 
 # -- fan-out / fan-in ------------------------------------------------------------------
 
+
 def test_fanout_fanin_shape():
     topo = build_fanout_fanin(branches=4, file_count=1, file_size="1KiB")
     nodes = _by_key(topo)
-    assert len(topo.nodes) == 1 + 4 + 1      # root + 4 branches + 1 merge
+    assert len(topo.nodes) == 1 + 4 + 1  # root + 4 branches + 1 merge
     merge = nodes["merge0"]
     assert merge.role is PluginRole.TS
     assert set(merge.parents) == {"b0", "b1", "b2", "b3"}
@@ -81,6 +82,7 @@ def test_fanout_multiple_merges():
 
 # -- layered diamond -------------------------------------------------------------------
 
+
 def test_diamond_layers_linkage():
     topo = build_layered_diamond(branches=2, layers=2, file_count=1, file_size="1KiB")
     nodes = _by_key(topo)
@@ -104,6 +106,7 @@ def test_topological_order_parents_precede_children():
 
 
 # -- dispatch --------------------------------------------------------------------------
+
 
 def test_build_dispatch():
     class P:

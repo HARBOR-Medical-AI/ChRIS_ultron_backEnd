@@ -1,5 +1,4 @@
-"""
-Typed benchmark configuration: the ``matrix.yml`` loader and the workload-plugin pin
+"""Typed benchmark configuration: the ``matrix.yml`` loader and the workload-plugin pin
 loader (no logic).
 
 A *tier* (smoke / default / full, plus the aging-grow / aging-probe pair) defines a
@@ -77,11 +76,11 @@ class PluginPin:
 
 @dataclass(frozen=True)
 class PluginPins:
-    """
-    The workload plugins a chrisomatic file pins, and which file it was: ``path`` is
+    """The workload plugins a chrisomatic file pins, and which file it was: ``path`` is
     relative to the repository root, so it reads the same on the host and in the
     benchmark container.
     """
+
     path: str
     sha256: str
     #: plugin name -> pin
@@ -103,21 +102,19 @@ class Tier:
 
 
 def _canonical(value):
-    """
-    Normalize numeric types so equal workloads hash equally: YAML may load ``0``
+    """Normalize numeric types so equal workloads hash equally: YAML may load ``0``
     where the CLI produces ``0.0`` (json.dumps would render them differently).
     """
     if isinstance(value, dict):
         return {k: _canonical(v) for k, v in value.items()}
-    
+
     if isinstance(value, float) and value.is_integer():
         return int(value)
     return value
 
 
 def tier_fingerprint(tier: Tier) -> dict:
-    """
-    Canonical identity of the *effective* workload (after CLI filters/overrides),
+    """Canonical identity of the *effective* workload (after CLI filters/overrides),
     recorded with every run so runs can be checked for comparability later.
 
     ``workload`` fields change what is measured — a hash mismatch means two runs are
@@ -125,17 +122,21 @@ def tier_fingerprint(tier: Tier) -> dict:
     they are recorded alongside (compared as warnings, not blockers) but kept out of
     the hash.
     """
-    workload = _canonical({
-        "baseline": tier.baseline.as_dict(),
-        "topology_axes": tier.topology_axes,
-        "axis_steps": {axis: step_for(axis)
-                       for axes in tier.topology_axes.values() for axis in axes},
-        "poll_every_s": tier.poll_every_s,
-    })
+    workload = _canonical(
+        {
+            "baseline": tier.baseline.as_dict(),
+            "topology_axes": tier.topology_axes,
+            "axis_steps": {
+                axis: step_for(axis)
+                for axes in tier.topology_axes.values()
+                for axis in axes
+            },
+            "poll_every_s": tier.poll_every_s,
+        }
+    )
 
-    sha = hashlib.sha256(
-        json.dumps(workload, sort_keys=True).encode()).hexdigest()
-    
+    sha = hashlib.sha256(json.dumps(workload, sort_keys=True).encode()).hexdigest()
+
     return {
         "tier": tier.name,
         "workload": workload,
@@ -146,16 +147,14 @@ def tier_fingerprint(tier: Tier) -> dict:
 
 
 def load_tier(name: str, path: "str | Path | None" = None) -> Tier:
-    """
-    Load a single tier from a matrix YAML file.
-    """
+    """Load a single tier from a matrix YAML file."""
     path = Path(path) if path else DEFAULT_MATRIX
     doc = yaml.safe_load(path.read_text())
     tiers = doc.get("tiers", {})
 
     if name not in tiers:
         raise KeyError(f"tier {name!r} not in {path} (have: {sorted(tiers)})")
-    
+
     raw = tiers[name]
     topology_axes: dict[str, dict[str, int]] = {}
 
@@ -164,12 +163,14 @@ def load_tier(name: str, path: "str | Path | None" = None) -> Tier:
 
         for axis in axes:
             if axis not in ESCALATABLE_AXES:
-                raise ValueError(f"axis {axis!r} (topology {topo!r}) is not escalatable")
-        
+                raise ValueError(
+                    f"axis {axis!r} (topology {topo!r}) is not escalatable"
+                )
+
         topology_axes[topo] = {axis: int(cap) for axis, cap in axes.items()}
 
     baseline = dict(raw["baseline"])
-    baseline["sleep_length"] = float(baseline["sleep_length"])   # YAML 0 vs CLI 0.0
+    baseline["sleep_length"] = float(baseline["sleep_length"])  # YAML 0 vs CLI 0.0
     baseline["file_size"] = str(baseline["file_size"])
 
     return Tier(
@@ -183,8 +184,7 @@ def load_tier(name: str, path: "str | Path | None" = None) -> Tier:
 
 
 def load_pins(path: "str | Path | None" = None) -> PluginPins:
-    """
-    Load the pinned workload plugins from a chrisomatic file: the entries of its
+    """Load the pinned workload plugins from a chrisomatic file: the entries of its
     ``cube.plugins`` that are mappings, each with a name, version and dock_image (a bare
     image or name pins nothing). ``path`` is a file name in ``benchmarks/chrisomatic/``,
     as ``just bench-start`` takes it, or a path.
@@ -215,15 +215,20 @@ def load_pins(path: "str | Path | None" = None) -> PluginPins:
         missing = [key for key in PIN_FIELDS if not entry.get(key)]
 
         if missing:
-            raise ValueError(f"{path}: plugin entry {entry} has no {', '.join(missing)}")
+            raise ValueError(
+                f"{path}: plugin entry {entry} has no {', '.join(missing)}"
+            )
 
         if entry["name"] in plugins:
             raise ValueError(f"{path}: plugin {entry['name']!r} is pinned twice")
 
         plugins[entry["name"]] = PluginPin(*(entry[key] for key in PIN_FIELDS))
 
-    return PluginPins(path=_repo_relative(path), sha256=hashlib.sha256(raw).hexdigest(),
-                      plugins=plugins)
+    return PluginPins(
+        path=_repo_relative(path),
+        sha256=hashlib.sha256(raw).hexdigest(),
+        plugins=plugins,
+    )
 
 
 def _repo_relative(path: Path) -> str:

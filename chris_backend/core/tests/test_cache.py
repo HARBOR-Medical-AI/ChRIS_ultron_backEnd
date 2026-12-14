@@ -1,5 +1,4 @@
-"""
-Tests for the shared cache's helpers (core/cache.py) against the stack's cache server.
+"""Tests for the shared cache's helpers (core/cache.py) against the stack's cache server.
 
 They share it with a running dev stack so every test uses names of its own, every key
 expires and nothing calls cache.clear(), which is FLUSHDB of the whole database, or SCRIPT
@@ -32,14 +31,22 @@ from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase, override_settings
 
 from core import cache as core_cache
-from core.cache import (MAX_TTL, acquire_lock, acquire_slot, clear_mark, mark_once,
-                        release_lock, release_slot, set_location, split_credentials,
-                        verify_cache_connection)
+from core.cache import (
+    MAX_TTL,
+    acquire_lock,
+    acquire_slot,
+    clear_mark,
+    mark_once,
+    release_lock,
+    release_slot,
+    set_location,
+    split_credentials,
+    verify_cache_connection,
+)
 
 
 class CacheProxy:
-    """
-    A TCP proxy between the cache client and its server so that a test can take the server
+    """A TCP proxy between the cache client and its server so that a test can take the server
     away mid-test.
 
     ``stop()`` closes the listener and resets every live connection, as a killed server does
@@ -57,11 +64,13 @@ class CacheProxy:
         self._thread = None
 
     def start(self):
-        self._listener = socket.create_server(('127.0.0.1', self.port))
+        self._listener = socket.create_server(("127.0.0.1", self.port))
         self.port = self._listener.getsockname()[1]
         self._running = True
         self._paused.clear()
-        self._thread = threading.Thread(target=self._serve, name='cache-proxy', daemon=True)
+        self._thread = threading.Thread(
+            target=self._serve, name="cache-proxy", daemon=True
+        )
         self._thread.start()
         return self
 
@@ -104,7 +113,7 @@ class CacheProxy:
                             if data:
                                 self._peers[sock].sendall(data)
                         except OSError:
-                            data = b''
+                            data = b""
                         if not data:
                             self._drop(selector, sock, reset=False)
             while self._peers:
@@ -117,36 +126,32 @@ class CacheProxy:
         for s in (sock, other):
             selector.unregister(s)
             if reset:  # RST instead of FIN, as from a killed server
-                s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+                s.setsockopt(
+                    socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)
+                )
             s.close()
 
 
 def _name():
-    return f'test-{uuid.uuid4().hex}'
+    return f"test-{uuid.uuid4().hex}"
 
 
 def _raw():
-    """
-    The redis-py client the helpers use, for checks behind their back.
-    """
-    return caches['default']._cache.get_client(write=True)
+    """The redis-py client the helpers use, for checks behind their back."""
+    return caches["default"]._cache.get_client(write=True)
 
 
 def _key(namespace, name):
-    return caches['default'].make_key(f'{namespace}:{name}')
+    return caches["default"].make_key(f"{namespace}:{name}")
 
 
 def _unseen(script):
-    """
-    ``script`` under a SHA of its own, which the server does not hold, as after its restart.
-    """
-    return Script(None, script.script + f'\n-- {uuid.uuid4().hex}'.encode())
+    """``script`` under a SHA of its own, which the server does not hold, as after its restart."""
+    return Script(None, script.script + f"\n-- {uuid.uuid4().hex}".encode())
 
 
 def _run_threads(count, target):
-    """
-    Run ``target(i)`` in ``count`` threads and re-raise the first exception one raised.
-    """
+    """Run ``target(i)`` in ``count`` threads and re-raise the first exception one raised."""
     errors = []
 
     def run(i):
@@ -155,21 +160,22 @@ def _run_threads(count, target):
         except BaseException as e:  # noqa: B036 - re-raised in the test's thread
             errors.append(e)
 
-    threads = [threading.Thread(target=run, args=(i,), daemon=True) for i in range(count)]
+    threads = [
+        threading.Thread(target=run, args=(i,), daemon=True) for i in range(count)
+    ]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join(30)
     stuck = [thread.name for thread in threads if thread.is_alive()]
     if stuck:
-        raise AssertionError(f'threads still running after 30 s: {stuck}')
+        raise AssertionError(f"threads still running after 30 s: {stuck}")
     if errors:
         raise errors[0]
 
 
 def _contend(threads, rounds, attempt):
-    """
-    Call ``attempt(round)`` from ``threads`` threads released together, ``rounds`` times;
+    """Call ``attempt(round)`` from ``threads`` threads released together, ``rounds`` times;
     returns each round's results.
     """
     barrier = threading.Barrier(threads)
@@ -189,8 +195,7 @@ def _contend(threads, rounds, attempt):
 
 
 def _successes_while(duration, attempt, threads=2):
-    """
-    The (before, after) times of the calls to ``attempt()`` that returned true, in order,
+    """The (before, after) times of the calls to ``attempt()`` that returned true, in order,
     from ``threads`` threads calling it every 5 ms for ``duration`` seconds.
     """
     successes, lock = [], threading.Lock()
@@ -210,17 +215,19 @@ def _successes_while(duration, attempt, threads=2):
 
 
 class CacheTestCase(SimpleTestCase):
-    """
-    Each test starts with this process's view of the cache reset, and a short pause after a
+    """Each test starts with this process's view of the cache reset, and a short pause after a
     failure.
     """
+
     RETRY_AFTER = 0.3
 
     def setUp(self):
         logging.disable(logging.NOTSET)
         core_cache._health.reset()
         self.addCleanup(core_cache._health.reset)
-        patcher = mock.patch.object(core_cache._CacheHealth, 'RETRY_AFTER', self.RETRY_AFTER)
+        patcher = mock.patch.object(
+            core_cache._CacheHealth, "RETRY_AFTER", self.RETRY_AFTER
+        )
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -228,26 +235,32 @@ class CacheTestCase(SimpleTestCase):
         time.sleep(self.RETRY_AFTER + 0.05)
 
     def acl_user(self, keys, commands=()):
-        """
-        The cache's URL for a user of its own whom its ACL limits to the keys ``keys``
+        """The cache's URL for a user of its own whom its ACL limits to the keys ``keys``
         (and denies the ``commands`` given as ``-name``).
         """
         user, password = _name(), _name()
-        _raw().acl_setuser(user, enabled=True, passwords=[f'+{password}'], keys=[keys],
-                           categories=['+@all'], commands=list(commands))
+        _raw().acl_setuser(
+            user,
+            enabled=True,
+            passwords=[f"+{password}"],
+            keys=[keys],
+            categories=["+@all"],
+            commands=list(commands),
+        )
         self.addCleanup(_raw().acl_deluser, user)
-        url = urlsplit(settings.CACHES['default']['LOCATION'])
+        url = urlsplit(settings.CACHES["default"]["LOCATION"])
         return url._replace(
-            netloc=f'{user}:{password}@{url.hostname}:{url.port or 6379}').geturl()
+            netloc=f"{user}:{password}@{url.hostname}:{url.port or 6379}"
+        ).geturl()
 
     @staticmethod
     def cache_at(location):
-        return override_settings(CACHES={'default': {**settings.CACHES['default'],
-                                                     'LOCATION': location}})
+        return override_settings(
+            CACHES={"default": {**settings.CACHES["default"], "LOCATION": location}}
+        )
 
     def assertOncePerTtl(self, successes, ttl, duration):
-        """
-        The successes of ``_successes_while`` are one per ``ttl`` seconds: at least two in
+        """The successes of ``_successes_while`` are one per ``ttl`` seconds: at least two in
         ``duration``, and none sooner than ``ttl`` after the one before.
         """
         self.assertGreaterEqual(len(successes), 2)
@@ -257,24 +270,34 @@ class CacheTestCase(SimpleTestCase):
 
 
 class ProxiedCacheTestCase(CacheTestCase):
-    """
-    Tests whose cache goes through a ``CacheProxy`` in front of its server, with a 0.2 s
+    """Tests whose cache goes through a ``CacheProxy`` in front of its server, with a 0.2 s
     socket timeout.
     """
 
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        conf = settings.CACHES['default']
-        url = urlsplit(conf['LOCATION'])
+        conf = settings.CACHES["default"]
+        url = urlsplit(conf["LOCATION"])
         cls.proxy = CacheProxy((url.hostname, url.port or 6379)).start()
         cls.addClassCleanup(lambda: cls.proxy.running and cls.proxy.stop())
-        cls.enterClassContext(override_settings(CACHES={'default': {
-            **conf,
-            'LOCATION': url._replace(netloc=f'127.0.0.1:{cls.proxy.port}').geturl(),
-            'OPTIONS': {**conf['OPTIONS'],
-                        'socket_connect_timeout': 0.2, 'socket_timeout': 0.2},
-        }}))
+        cls.enterClassContext(
+            override_settings(
+                CACHES={
+                    "default": {
+                        **conf,
+                        "LOCATION": url._replace(
+                            netloc=f"127.0.0.1:{cls.proxy.port}"
+                        ).geturl(),
+                        "OPTIONS": {
+                            **conf["OPTIONS"],
+                            "socket_connect_timeout": 0.2,
+                            "socket_timeout": 0.2,
+                        },
+                    }
+                }
+            )
+        )
 
     def setUp(self):
         super().setUp()
@@ -284,7 +307,6 @@ class ProxiedCacheTestCase(CacheTestCase):
 
 
 class LockTests(CacheTestCase):
-
     def test_exactly_one_of_two_contending_threads_takes_the_lock(self):
         names = [_name() for _ in range(100)]
 
@@ -330,7 +352,6 @@ class LockTests(CacheTestCase):
 
 
 class MarkOnceTests(CacheTestCase):
-
     def test_exactly_one_of_eight_threads_marks_first(self):
         keys = [_name() for _ in range(50)]
 
@@ -348,7 +369,7 @@ class MarkOnceTests(CacheTestCase):
         key = _name()
         self.assertTrue(mark_once(key, 1.2345))
 
-        self.assertTrue(1000 < _raw().pttl(_key('mark', key)) <= 1235)
+        self.assertTrue(1000 < _raw().pttl(_key("mark", key)) <= 1235)
 
     def test_clear_mark_lets_the_next_call_mark(self):
         key = _name()
@@ -375,7 +396,6 @@ class MarkOnceTests(CacheTestCase):
 
 
 class SlotTests(CacheTestCase):
-
     def test_admits_exactly_the_ceiling_under_concurrent_acquires(self):
         name = _name()
 
@@ -393,7 +413,7 @@ class SlotTests(CacheTestCase):
 
     def test_never_exceeds_the_ceiling_while_slots_turn_over(self):
         name, ceiling = _name(), 4
-        key = _key('slots', name)
+        key = _key("slots", name)
         lock, holders, most, stored = threading.Lock(), [0], [0], []
         done = threading.Event()
 
@@ -477,10 +497,13 @@ class SlotTests(CacheTestCase):
         slot_script = _unseen(core_cache._ACQUIRE_SLOT)
         lock_script = _unseen(core_cache._RELEASE_LOCK)
 
-        with mock.patch.object(core_cache, '_ACQUIRE_SLOT', slot_script), \
-                mock.patch.object(core_cache, '_RELEASE_LOCK', lock_script):
-            self.assertEqual(_raw().script_exists(slot_script.sha, lock_script.sha),
-                             [False, False])
+        with (
+            mock.patch.object(core_cache, "_ACQUIRE_SLOT", slot_script),
+            mock.patch.object(core_cache, "_RELEASE_LOCK", lock_script),
+        ):
+            self.assertEqual(
+                _raw().script_exists(slot_script.sha, lock_script.sha), [False, False]
+            )
             slot = acquire_slot(_name(), 1, 5)
             lock = acquire_lock(_name(), 5)
 
@@ -496,19 +519,25 @@ class SlotTests(CacheTestCase):
 
 
 class ValidationTests(CacheTestCase):
-
     def test_a_bad_ttl_raises_before_anything_is_written(self):
-        for ttl in (0, -1, None, True, '1', float('inf'), float('nan'), MAX_TTL + 1):
+        for ttl in (0, -1, None, True, "1", float("inf"), float("nan"), MAX_TTL + 1):
             name = _name()
-            for helper in (lambda: acquire_lock(name, ttl), lambda: mark_once(name, ttl),
-                           lambda: acquire_slot(name, 1, ttl)):
+            for helper in (
+                lambda: acquire_lock(name, ttl),
+                lambda: mark_once(name, ttl),
+                lambda: acquire_slot(name, 1, ttl),
+            ):
                 with self.subTest(ttl=ttl), self.assertRaises(ValueError):
                     helper()
-            self.assertEqual(_raw().exists(_key('lock', name), _key('mark', name),
-                                           _key('slots', name)), 0)
+            self.assertEqual(
+                _raw().exists(
+                    _key("lock", name), _key("mark", name), _key("slots", name)
+                ),
+                0,
+            )
 
     def test_a_ttl_below_a_millisecond_rounds_up(self):
-        with self.assertNoLogs('core.cache', 'DEBUG'):
+        with self.assertNoLogs("core.cache", "DEBUG"):
             lock = acquire_lock(_name(), 0.0001)
             self.assertTrue(mark_once(_name(), 0.0001))
             slot = acquire_slot(_name(), 1, 0.0001)
@@ -517,11 +546,16 @@ class ValidationTests(CacheTestCase):
         self.assertFalse(slot.degraded)
 
     def test_another_cache_backend_is_named_rather_than_failed_open(self):
-        locmem = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}
+        locmem = {
+            "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
+        }
         with override_settings(CACHES=locmem):
-            for helper in (lambda: acquire_lock(_name(), 5), lambda: mark_once(_name(), 5),
-                           lambda: acquire_slot(_name(), 1, 5)):
-                with self.assertRaisesRegex(ImproperlyConfigured, 'RedisCache'):
+            for helper in (
+                lambda: acquire_lock(_name(), 5),
+                lambda: mark_once(_name(), 5),
+                lambda: acquire_slot(_name(), 1, 5),
+            ):
+                with self.assertRaisesRegex(ImproperlyConfigured, "RedisCache"):
                     helper()
 
     def test_a_bad_ceiling_raises(self):
@@ -533,15 +567,18 @@ class ValidationTests(CacheTestCase):
         client = mock.Mock()
 
         with self.assertRaises(ValueError):
-            core_cache._apply(client, 'slots', _key('slots', _name()), 1)
+            core_cache._apply(client, "slots", _key("slots", _name()), 1)
         client.delete.assert_not_called()
 
     def test_a_release_takes_a_lease_of_its_own_kind(self):
         lock = acquire_lock(_name(), 5)
         slot = acquire_slot(_name(), 1, 5)
 
-        for release, lease in ((release_slot, lock), (release_lock, slot),
-                               (release_lock, None)):
+        for release, lease in (
+            (release_slot, lock),
+            (release_lock, slot),
+            (release_lock, None),
+        ):
             with self.subTest(release=release.__name__), self.assertRaises(TypeError):
                 release(lease)
         release_lock(lock)
@@ -549,12 +586,11 @@ class ValidationTests(CacheTestCase):
 
 
 class RefusalTests(CacheTestCase):
-
     def test_a_refusal_goes_ahead_with_one_error_and_no_degraded_mode(self):
         name = _name()
-        _raw().set(_key('slots', name), 'not a sorted set', px=30000)
+        _raw().set(_key("slots", name), "not a sorted set", px=30000)
 
-        with self.assertLogs('core.cache', 'INFO') as logs:
+        with self.assertLogs("core.cache", "INFO") as logs:
             first = acquire_slot(name, 1, 30)
             second = acquire_slot(name, 1, 30)
             lock = acquire_lock(_name(), 5)
@@ -562,169 +598,181 @@ class RefusalTests(CacheTestCase):
         self.assertTrue(first.degraded)
         self.assertTrue(second.degraded)
         self.assertFalse(lock.degraded)
-        self.assertEqual([r.levelname for r in logs.records], ['ERROR'])
-        self.assertIn('WRONGTYPE', logs.records[0].getMessage())
+        self.assertEqual([r.levelname for r in logs.records], ["ERROR"])
+        self.assertIn("WRONGTYPE", logs.records[0].getMessage())
         release_lock(lock)
 
     def test_refusals_are_rate_limited_per_operation(self):
         name = _name()
-        _raw().set(_key('slots', name), 'not a sorted set', px=30000)
+        _raw().set(_key("slots", name), "not a sorted set", px=30000)
         lease = acquire_lock(_name(), 30)
         _raw().delete(lease.key)
-        _raw().sadd(lease.key, 'x')  # the release script's GET now meets a set
+        _raw().sadd(lease.key, "x")  # the release script's GET now meets a set
         _raw().pexpire(lease.key, 30000)
 
-        with self.assertLogs('core.cache', 'INFO') as logs:
+        with self.assertLogs("core.cache", "INFO") as logs:
             acquire_slot(name, 1, 30)
             acquire_slot(name, 1, 30)
             release_lock(lease)
             release_lock(lease)
 
-        self.assertEqual([r.levelname for r in logs.records], ['ERROR', 'ERROR'])
+        self.assertEqual([r.levelname for r in logs.records], ["ERROR", "ERROR"])
 
     def test_a_refusal_logs_again_after_the_interval(self):
         name = _name()
-        _raw().set(_key('slots', name), 'not a sorted set', px=30000)
+        _raw().set(_key("slots", name), "not a sorted set", px=30000)
 
-        with mock.patch.object(core_cache._health, 'REFUSAL_LOG_INTERVAL', 0), \
-                self.assertLogs('core.cache', 'INFO') as logs:
+        with (
+            mock.patch.object(core_cache._health, "REFUSAL_LOG_INTERVAL", 0),
+            self.assertLogs("core.cache", "INFO") as logs,
+        ):
             acquire_slot(name, 1, 30)
             acquire_slot(name, 1, 30)
 
-        self.assertEqual([r.levelname for r in logs.records], ['ERROR', 'ERROR'])
+        self.assertEqual([r.levelname for r in logs.records], ["ERROR", "ERROR"])
 
     def test_an_authentication_error_counts_as_an_outage(self):
         # redis-py raises NOAUTH and WRONGPASS (and LOADING) as ConnectionErrors
         def refuse(client):
-            raise redis.exceptions.AuthenticationError('invalid username-password pair')
+            raise redis.exceptions.AuthenticationError("invalid username-password pair")
 
-        with self.assertLogs('core.cache', 'INFO') as logs:
-            reply = core_cache._call('acquire_lock', refuse)
+        with self.assertLogs("core.cache", "INFO") as logs:
+            reply = core_cache._call("acquire_lock", refuse)
 
         self.assertIs(reply, core_cache._FAILED)
         self.assertFalse(core_cache._health.available())
-        self.assertEqual([r.levelname for r in logs.records], ['WARNING'])
+        self.assertEqual([r.levelname for r in logs.records], ["WARNING"])
 
     def test_a_refusal_after_an_outage_ends_it_since_the_cache_answered(self):
         def refuse(client):
-            raise redis.exceptions.ResponseError('WRONGTYPE Operation against a key')
+            raise redis.exceptions.ResponseError("WRONGTYPE Operation against a key")
 
-        with self.assertLogs('core.cache', 'INFO') as logs:
-            core_cache._health.failed('acquire_lock', redis.ConnectionError('gone'))
+        with self.assertLogs("core.cache", "INFO") as logs:
+            core_cache._health.failed("acquire_lock", redis.ConnectionError("gone"))
             self.wait_for_retry()
-            reply = core_cache._call('acquire_slot', refuse)
+            reply = core_cache._call("acquire_slot", refuse)
 
         self.assertIs(reply, core_cache._FAILED)
-        self.assertEqual([r.levelname for r in logs.records], ['WARNING', 'ERROR', 'INFO'])
-        self.assertEqual([core_cache._health.available() for _ in range(2)], [True, True])
+        self.assertEqual(
+            [r.levelname for r in logs.records], ["WARNING", "ERROR", "INFO"]
+        )
+        self.assertEqual(
+            [core_cache._health.available() for _ in range(2)], [True, True]
+        )
 
     def test_a_key_the_acl_refuses_does_not_stop_the_rest_of_its_batch(self):
         # refused when queued, so a transaction would abort the whole batch
-        location = self.acl_user(caches['default'].make_key('lock:*'))
+        location = self.acl_user(caches["default"].make_key("lock:*"))
         lock = acquire_lock(_name(), 30)
-        mark = _key('mark', _name())
+        mark = _key("mark", _name())
         _raw().set(mark, 1, px=30000)
 
         with self.cache_at(location):
-            core_cache._health.defer(('mark', mark, None))
-            core_cache._health.defer(('lock', lock.key, lock.token))
+            core_cache._health.defer(("mark", mark, None))
+            core_cache._health.defer(("lock", lock.key, lock.token))
 
-            with self.assertLogs('core.cache', 'ERROR') as logs:
+            with self.assertLogs("core.cache", "ERROR") as logs:
                 self.assertFalse(acquire_lock(_name(), 5).degraded)
 
         self.assertEqual(len(logs.records), 1)
-        self.assertIn('refused clear_mark', logs.output[0])
+        self.assertIn("refused clear_mark", logs.output[0])
         self.assertEqual(_raw().exists(lock.key), 0)
         _raw().delete(mark)
 
     def test_a_refused_replay_of_a_clear_with_a_token_is_named_clear_mark(self):
-        location = self.acl_user(caches['default'].make_key('lock:*'))
-        mark = _key('mark', _name())
-        _raw().set(mark, 'mine', px=30000)
+        location = self.acl_user(caches["default"].make_key("lock:*"))
+        mark = _key("mark", _name())
+        _raw().set(mark, "mine", px=30000)
 
         with self.cache_at(location):
-            core_cache._health.defer(('mark', mark, 'mine'))
+            core_cache._health.defer(("mark", mark, "mine"))
 
-            with self.assertLogs('core.cache', 'ERROR') as logs:
+            with self.assertLogs("core.cache", "ERROR") as logs:
                 self.assertFalse(acquire_lock(_name(), 5).degraded)
 
         self.assertEqual(len(logs.records), 1)
-        self.assertIn('refused clear_mark', logs.output[0])
+        self.assertIn("refused clear_mark", logs.output[0])
         self.assertEqual(_raw().exists(mark), 1)
         _raw().delete(mark)
 
-    def test_a_refused_script_exists_logs_its_whole_batch_and_leaves_it_to_the_ttls(self):
+    def test_a_refused_script_exists_logs_its_whole_batch_and_leaves_it_to_the_ttls(
+        self,
+    ):
         # SCRIPT EXISTS goes ahead of the pipeline and raises, rather than returning
-        location = self.acl_user(caches['default'].make_key('*'), commands=['-script'])
+        location = self.acl_user(caches["default"].make_key("*"), commands=["-script"])
         lock = acquire_lock(_name(), 30)
-        mark = _key('mark', _name())
+        mark = _key("mark", _name())
         _raw().set(mark, 1, px=30000)
 
         with self.cache_at(location):
-            core_cache._health.defer(('lock', lock.key, lock.token))
-            core_cache._health.defer(('mark', mark, None))
+            core_cache._health.defer(("lock", lock.key, lock.token))
+            core_cache._health.defer(("mark", mark, None))
 
-            with self.assertLogs('core.cache', 'ERROR') as logs:
+            with self.assertLogs("core.cache", "ERROR") as logs:
                 self.assertTrue(mark_once(_name(), 5))
 
             self.assertFalse(core_cache._health._pending)
-            pool = caches['default']._cache.get_client(write=True).connection_pool
+            pool = caches["default"]._cache.get_client(write=True).connection_pool
             self.assertEqual(len(pool._in_use_connections), 0)
 
-        self.assertIn('refused release_lock', logs.output[0])
-        self.assertIn('refused clear_mark', logs.output[1])
+        self.assertIn("refused release_lock", logs.output[0])
+        self.assertIn("refused clear_mark", logs.output[1])
         self.assertEqual(_raw().exists(lock.key, mark), 2)
         _raw().delete(lock.key, mark)
 
 
 class CacheHealthTests(CacheTestCase):
-
     def test_a_reply_to_a_call_sent_before_the_failure_keeps_the_pause(self):
         health = core_cache._health
         started = time.monotonic() - 0.001
 
-        with self.assertLogs('core.cache', 'DEBUG') as logs:
-            health.failed('acquire_lock', redis.ConnectionError('gone'))
+        with self.assertLogs("core.cache", "DEBUG") as logs:
+            health.failed("acquire_lock", redis.ConnectionError("gone"))
             health.succeeded(started)
 
-        self.assertEqual([r.levelname for r in logs.records], ['WARNING'])
+        self.assertEqual([r.levelname for r in logs.records], ["WARNING"])
         self.assertFalse(health.available())
 
     def test_a_forked_child_starts_with_a_state_of_its_own(self):
         # the cache down, a release kept and the lock held by this thread at the fork
         health = core_cache._health
-        with self.assertLogs('core.cache', 'WARNING'):
-            health.failed('acquire_lock', redis.ConnectionError('gone'))
-        health.defer(('lock', _key('lock', _name()), 1))
+        with self.assertLogs("core.cache", "WARNING"):
+            health.failed("acquire_lock", redis.ConnectionError("gone"))
+        health.defer(("lock", _key("lock", _name()), 1))
         self.assertFalse(health.available())
         read, write = os.pipe()
 
         with health._lock:
             pid = os.fork()
             if pid == 0:  # the child
-                signal.alarm(5)  # stuck on the lock it inherited, it dies and the test fails
-                state = (health.available(), not health._pending,
-                         health._lock.acquire(blocking=False))
-                os.write(write, bytes(b'01'[flag] for flag in state))
+                signal.alarm(
+                    5
+                )  # stuck on the lock it inherited, it dies and the test fails
+                state = (
+                    health.available(),
+                    not health._pending,
+                    health._lock.acquire(blocking=False),
+                )
+                os.write(write, bytes(b"01"[flag] for flag in state))
                 os._exit(0)
         os.close(write)
         os.waitpid(pid, 0)
 
-        self.assertEqual(os.read(read, 3), b'111')
+        self.assertEqual(os.read(read, 3), b"111")
         os.close(read)
 
     def test_after_the_pause_one_call_tries_the_cache_and_the_others_wait_for_it(self):
         health = core_cache._health
-        with self.assertLogs('core.cache', 'WARNING'):
-            health.failed('acquire_lock', redis.ConnectionError('gone'))
+        with self.assertLogs("core.cache", "WARNING"):
+            health.failed("acquire_lock", redis.ConnectionError("gone"))
         self.wait_for_retry()
 
         self.assertEqual([health.available() for _ in range(3)], [True, False, False])
 
     def test_a_trial_that_never_reports_lets_another_call_try_after_the_pause(self):
         health = core_cache._health
-        with self.assertLogs('core.cache', 'WARNING'):
-            health.failed('acquire_lock', redis.ConnectionError('gone'))
+        with self.assertLogs("core.cache", "WARNING"):
+            health.failed("acquire_lock", redis.ConnectionError("gone"))
         self.wait_for_retry()
         self.assertTrue(health.available())  # a trial whose caller never reports
 
@@ -734,12 +782,11 @@ class CacheHealthTests(CacheTestCase):
 
 
 class DegradedModeTests(ProxiedCacheTestCase):
-
     def test_every_helper_goes_ahead_when_the_cache_stops_mid_test(self):
         held = acquire_lock(_name(), 30)
         self.proxy.stop()
 
-        with self.assertLogs('core.cache', 'WARNING'):
+        with self.assertLogs("core.cache", "WARNING"):
             started = time.monotonic()
             lock = acquire_lock(_name(), 30)
             marked = mark_once(_name(), 30)
@@ -758,7 +805,7 @@ class DegradedModeTests(ProxiedCacheTestCase):
         acquire_lock(_name(), 5)  # a pooled connection
         self.proxy.pause()
 
-        with self.assertLogs('core.cache', 'WARNING'):
+        with self.assertLogs("core.cache", "WARNING"):
             started = time.monotonic()
             first = acquire_lock(_name(), 5)
             first_took = time.monotonic() - started
@@ -776,7 +823,7 @@ class DegradedModeTests(ProxiedCacheTestCase):
     def test_after_the_pause_a_hung_cache_costs_one_caller_a_timeout_not_all(self):
         acquire_lock(_name(), 5)  # a pooled connection
         self.proxy.pause()
-        with self.assertLogs('core.cache', 'WARNING'):
+        with self.assertLogs("core.cache", "WARNING"):
             self.assertTrue(acquire_lock(_name(), 5).degraded)
         self.wait_for_retry()
 
@@ -794,7 +841,7 @@ class DegradedModeTests(ProxiedCacheTestCase):
         name = _name()
         self.proxy.stop()
 
-        with self.assertLogs('core.cache', 'INFO') as logs:
+        with self.assertLogs("core.cache", "INFO") as logs:
             self.assertTrue(acquire_lock(name, 30).degraded)
             self.proxy.start()
             self.wait_for_retry()
@@ -802,20 +849,20 @@ class DegradedModeTests(ProxiedCacheTestCase):
 
         self.assertFalse(lease.degraded)
         self.assertIsNone(acquire_lock(name, 30))
-        self.assertEqual([r.levelname for r in logs.records], ['WARNING', 'INFO'])
+        self.assertEqual([r.levelname for r in logs.records], ["WARNING", "INFO"])
         release_lock(lease)
 
     def test_a_lock_released_during_an_outage_is_free_once_the_cache_answers(self):
         name = _name()
         lease = acquire_lock(name, 30)
         self.proxy.stop()
-        with self.assertLogs('core.cache', 'WARNING'):
+        with self.assertLogs("core.cache", "WARNING"):
             self.assertFalse(release_lock(lease))
 
         self.proxy.start()
         self.wait_for_retry()
 
-        with self.assertLogs('core.cache', 'INFO'):
+        with self.assertLogs("core.cache", "INFO"):
             again = acquire_lock(name, 30)
         self.assertIsNotNone(again)
         self.assertFalse(again.degraded)
@@ -825,31 +872,33 @@ class DegradedModeTests(ProxiedCacheTestCase):
         name = _name()
         lease = acquire_lock(name, 30)
         self.proxy.stop()
-        with self.assertLogs('core.cache', 'WARNING'):
+        with self.assertLogs("core.cache", "WARNING"):
             acquire_lock(_name(), 30)
         self.proxy.start()
 
         self.assertFalse(release_lock(lease))  # skipped: kept for later
 
         self.wait_for_retry()
-        with self.assertLogs('core.cache', 'INFO'):
+        with self.assertLogs("core.cache", "INFO"):
             again = acquire_lock(name, 30)
         self.assertIsNotNone(again)
         release_lock(again)
 
-    def test_slots_and_marks_released_during_an_outage_are_free_once_the_cache_answers(self):
+    def test_slots_and_marks_released_during_an_outage_are_free_once_the_cache_answers(
+        self,
+    ):
         name, key = _name(), _name()
         slot = acquire_slot(name, 1, 30)
         self.assertTrue(mark_once(key, 30))
         self.proxy.stop()
-        with self.assertLogs('core.cache', 'WARNING'):
+        with self.assertLogs("core.cache", "WARNING"):
             self.assertFalse(release_slot(slot))
             clear_mark(key)
 
         self.proxy.start()
         self.wait_for_retry()
 
-        with self.assertLogs('core.cache', 'INFO'):
+        with self.assertLogs("core.cache", "INFO"):
             again = acquire_slot(name, 1, 30)
         self.assertIsNotNone(again)
         self.assertFalse(again.degraded)
@@ -859,16 +908,16 @@ class DegradedModeTests(ProxiedCacheTestCase):
 
     def test_a_mark_cleared_with_its_token_during_an_outage_is_cleared_with_it(self):
         mine, theirs = _name(), _name()
-        self.assertTrue(mark_once(mine, 30, 'mine'))  # a mark with a token
-        self.assertTrue(mark_once(theirs, 30, 'theirs'))
+        self.assertTrue(mark_once(mine, 30, "mine"))  # a mark with a token
+        self.assertTrue(mark_once(theirs, 30, "theirs"))
         self.proxy.stop()
-        with self.assertLogs('core.cache', 'WARNING'):
-            clear_mark(mine, 'mine')
-            clear_mark(theirs, 'mine')  # a later caller's mark: it stays
+        with self.assertLogs("core.cache", "WARNING"):
+            clear_mark(mine, "mine")
+            clear_mark(theirs, "mine")  # a later caller's mark: it stays
         self.proxy.start()
         self.wait_for_retry()
 
-        with self.assertLogs('core.cache', 'INFO'):
+        with self.assertLogs("core.cache", "INFO"):
             self.assertTrue(mark_once(mine, 30))  # the replay went first
         self.assertFalse(mark_once(theirs, 30))
         clear_mark(mine)
@@ -878,7 +927,7 @@ class DegradedModeTests(ProxiedCacheTestCase):
         name = _name()
         lease = acquire_lock(name, 30)
         self.proxy.stop()
-        with self.assertLogs('core.cache', 'WARNING'):
+        with self.assertLogs("core.cache", "WARNING"):
             self.assertFalse(release_lock(lease))
         self.wait_for_retry()
         self.assertTrue(acquire_lock(_name(), 30).degraded)  # the replay fails again
@@ -886,7 +935,7 @@ class DegradedModeTests(ProxiedCacheTestCase):
         self.proxy.start()
         self.wait_for_retry()
 
-        with self.assertLogs('core.cache', 'INFO'):
+        with self.assertLogs("core.cache", "INFO"):
             again = acquire_lock(name, 30)
         self.assertIsNotNone(again)
         release_lock(again)
@@ -894,45 +943,45 @@ class DegradedModeTests(ProxiedCacheTestCase):
     def test_a_refused_replay_does_not_stop_the_call_that_replays_it(self):
         slot = acquire_slot(_name(), 1, 30)
         self.proxy.stop()
-        with self.assertLogs('core.cache', 'WARNING'):
+        with self.assertLogs("core.cache", "WARNING"):
             self.assertFalse(release_slot(slot))
         self.proxy.start()
-        _raw().set(slot.key, 'not a sorted set', px=30000)
+        _raw().set(slot.key, "not a sorted set", px=30000)
         self.wait_for_retry()
 
-        with self.assertLogs('core.cache', 'INFO') as logs:
+        with self.assertLogs("core.cache", "INFO") as logs:
             lock = acquire_lock(_name(), 5)
 
         self.assertFalse(lock.degraded)
-        self.assertEqual([r.levelname for r in logs.records], ['ERROR', 'INFO'])
+        self.assertEqual([r.levelname for r in logs.records], ["ERROR", "INFO"])
         release_lock(lock)
 
     def test_releasing_a_lease_nothing_was_sent_for_sends_nothing(self):
         self.proxy.stop()
-        with self.assertLogs('core.cache', 'WARNING'):
+        with self.assertLogs("core.cache", "WARNING"):
             acquire_lock(_name(), 5)
             skipped = acquire_lock(_name(), 5)
         self.assertIsNone(skipped.token)
         self.proxy.start()
         self.wait_for_retry()
 
-        with self.assertLogs('core.cache', 'DEBUG') as logs:
+        with self.assertLogs("core.cache", "DEBUG") as logs:
             self.assertFalse(release_lock(skipped))
             release_lock(acquire_lock(_name(), 5))
 
-        self.assertEqual([r.levelname for r in logs.records], ['INFO'])
+        self.assertEqual([r.levelname for r in logs.records], ["INFO"])
 
     def test_beyond_max_pending_the_oldest_releases_are_left_to_their_ttl(self):
-        with mock.patch.object(core_cache._CacheHealth, 'MAX_PENDING', 2):
+        with mock.patch.object(core_cache._CacheHealth, "MAX_PENDING", 2):
             core_cache._health.reset()
             leases = [acquire_lock(_name(), 30) for _ in range(3)]
             self.proxy.stop()
-            with self.assertLogs('core.cache', 'WARNING'):
+            with self.assertLogs("core.cache", "WARNING"):
                 for lease in leases:
                     release_lock(lease)
             self.proxy.start()
             self.wait_for_retry()
-            with self.assertLogs('core.cache', 'INFO'):
+            with self.assertLogs("core.cache", "INFO"):
                 acquire_lock(_name(), 5)  # replays what was kept
 
         self.assertEqual([_raw().exists(lease.key) for lease in leases], [1, 0, 0])
@@ -942,7 +991,7 @@ class DegradedModeTests(ProxiedCacheTestCase):
         name = _name()
         acquire_lock(_name(), 5)  # a pooled connection for the command to wait on
         self.proxy.pause()
-        with self.assertLogs('core.cache', 'WARNING'):
+        with self.assertLogs("core.cache", "WARNING"):
             lease = acquire_lock(name, 30)
         self.assertTrue(lease.degraded)
 
@@ -953,7 +1002,7 @@ class DegradedModeTests(ProxiedCacheTestCase):
             time.sleep(0.02)
         self.wait_for_retry()
 
-        with self.assertLogs('core.cache', 'INFO'):
+        with self.assertLogs("core.cache", "INFO"):
             self.assertTrue(release_lock(lease))
         again = acquire_lock(name, 30)
         self.assertIsNotNone(again)
@@ -963,7 +1012,7 @@ class DegradedModeTests(ProxiedCacheTestCase):
         name = _name()
         acquire_lock(_name(), 5)  # a pooled connection for the command to wait on
         self.proxy.pause()
-        with self.assertLogs('core.cache', 'WARNING'):
+        with self.assertLogs("core.cache", "WARNING"):
             lease = acquire_slot(name, 1, 30)
         self.assertTrue(lease.degraded)
 
@@ -974,7 +1023,7 @@ class DegradedModeTests(ProxiedCacheTestCase):
             time.sleep(0.02)
         self.wait_for_retry()
 
-        with self.assertLogs('core.cache', 'INFO'):
+        with self.assertLogs("core.cache", "INFO"):
             self.assertTrue(release_slot(lease))
         again = acquire_slot(name, 1, 30)
         self.assertIsNotNone(again)
@@ -1001,13 +1050,13 @@ class DegradedModeTests(ProxiedCacheTestCase):
             time.sleep(0.2)
             done.set()
 
-        with self.assertLogs('core.cache', 'WARNING'):
+        with self.assertLogs("core.cache", "WARNING"):
             _run_threads(9, stop_the_cache_meanwhile)
 
     def test_an_outage_logs_one_warning_and_one_info(self):
         self.proxy.stop()
 
-        with self.assertLogs('core.cache', 'DEBUG') as logs:
+        with self.assertLogs("core.cache", "DEBUG") as logs:
             for _ in range(5):
                 acquire_lock(_name(), 5)
                 mark_once(_name(), 5)
@@ -1017,52 +1066,57 @@ class DegradedModeTests(ProxiedCacheTestCase):
             self.wait_for_retry()
             acquire_lock(_name(), 5)
 
-        self.assertEqual([r.levelname for r in logs.records], ['WARNING', 'INFO'])
-        self.assertTrue(logs.records[1].getMessage().endswith(': 20'))
+        self.assertEqual([r.levelname for r in logs.records], ["WARNING", "INFO"])
+        self.assertTrue(logs.records[1].getMessage().endswith(": 20"))
 
     def test_a_long_outage_repeats_its_warning_with_what_went_ahead(self):
         self.proxy.stop()
 
-        with mock.patch.object(core_cache._CacheHealth, 'REPEAT_WARNING_AFTER', 0.5), \
-                self.assertLogs('core.cache', 'DEBUG') as logs:
+        with (
+            mock.patch.object(core_cache._CacheHealth, "REPEAT_WARNING_AFTER", 0.5),
+            self.assertLogs("core.cache", "DEBUG") as logs,
+        ):
             deadline = time.monotonic() + 1.4
             while time.monotonic() < deadline:
                 mark_once(_name(), 5)
                 time.sleep(0.05)
 
-        warnings = [r.getMessage() for r in logs.records if r.levelname == 'WARNING']
+        warnings = [r.getMessage() for r in logs.records if r.levelname == "WARNING"]
         self.assertGreaterEqual(len(warnings), 2)
-        self.assertNotIn('still', warnings[0])
-        self.assertRegex(warnings[1], r'still does not answer after \d+ s .*: \d+ calls '
-                                      r'went ahead without it so far$')
+        self.assertNotIn("still", warnings[0])
+        self.assertRegex(
+            warnings[1],
+            r"still does not answer after \d+ s .*: \d+ calls "
+            r"went ahead without it so far$",
+        )
 
     def test_a_warning_repeats_once_per_interval_not_on_every_failure(self):
-        health, error = core_cache._health, redis.ConnectionError('gone')
+        health, error = core_cache._health, redis.ConnectionError("gone")
 
-        with self.assertLogs('core.cache', 'DEBUG') as logs:
+        with self.assertLogs("core.cache", "DEBUG") as logs:
             for _ in range(3):
-                health.failed('mark_once', error)
+                health.failed("mark_once", error)
             health._warned_at -= health.REPEAT_WARNING_AFTER
             for _ in range(3):
-                health.failed('mark_once', error)
+                health.failed("mark_once", error)
             health.succeeded(time.monotonic())
-            health.failed('mark_once', error)
+            health.failed("mark_once", error)
 
-        warnings = [r.getMessage() for r in logs.records if r.levelname == 'WARNING']
+        warnings = [r.getMessage() for r in logs.records if r.levelname == "WARNING"]
         self.assertEqual(len(warnings), 3, warnings)
-        self.assertIn('still does not answer', warnings[1])
-        self.assertNotIn('still', warnings[2])
+        self.assertIn("still does not answer", warnings[1])
+        self.assertNotIn("still", warnings[2])
 
     def test_concurrent_failures_log_one_warning(self):
         self.proxy.stop()
 
-        with self.assertLogs('core.cache', 'DEBUG') as logs:
+        with self.assertLogs("core.cache", "DEBUG") as logs:
             _contend(8, 1, lambda r: acquire_lock(_name(), 5))
 
-        self.assertEqual([r.levelname for r in logs.records], ['WARNING'])
+        self.assertEqual([r.levelname for r in logs.records], ["WARNING"])
 
     def test_a_healthy_cache_logs_nothing(self):
-        with self.assertNoLogs('core.cache', 'DEBUG'):
+        with self.assertNoLogs("core.cache", "DEBUG"):
             release_lock(acquire_lock(_name(), 5))
             key = _name()
             mark_once(key, 5)
@@ -1071,7 +1125,7 @@ class DegradedModeTests(ProxiedCacheTestCase):
 
     def test_new_cache_settings_end_the_degraded_mode(self):
         self.proxy.stop()
-        with self.assertLogs('core.cache', 'WARNING'):
+        with self.assertLogs("core.cache", "WARNING"):
             acquire_lock(_name(), 5)
         self.assertFalse(core_cache._health.available())
 
@@ -1080,16 +1134,14 @@ class DegradedModeTests(ProxiedCacheTestCase):
 
 
 class ReplayTests(ProxiedCacheTestCase):
-
     def kept_releases(self, count, acquire=acquire_lock, release=release_lock):
-        """
-        ``count`` leases, of locks by default, whose releases could not reach the cache,
+        """``count`` leases, of locks by default, whose releases could not reach the cache,
         which is back and past its pause.
         """
         leases = [acquire(_name(), 30) for _ in range(count)]
         self.proxy.stop()
 
-        with self.assertLogs('core.cache', 'WARNING'):
+        with self.assertLogs("core.cache", "WARNING"):
             for lease in leases:
                 self.assertFalse(release(lease))
 
@@ -1103,23 +1155,21 @@ class ReplayTests(ProxiedCacheTestCase):
 
     @staticmethod
     def pipelines_sent():
-        """
-        A patch of ``Pipeline.execute`` and the list it adds each pipeline's size to.
-        """
+        """A patch of ``Pipeline.execute`` and the list it adds each pipeline's size to."""
         sizes, execute = [], redis.client.Pipeline.execute
 
         def counted(pipeline, raise_on_error=True):
             sizes.append(len(pipeline.command_stack))
             return execute(pipeline, raise_on_error)
 
-        return mock.patch.object(redis.client.Pipeline, 'execute', counted), sizes
+        return mock.patch.object(redis.client.Pipeline, "execute", counted), sizes
 
     def test_a_backlog_of_every_kind_goes_out_in_one_pipeline(self):
         name, key = _name(), _name()
         lock, slot = acquire_lock(_name(), 30), acquire_slot(name, 1, 30)
         self.assertTrue(mark_once(key, 30))
         self.proxy.stop()
-        with self.assertLogs('core.cache', 'WARNING'):
+        with self.assertLogs("core.cache", "WARNING"):
             release_lock(lock)
             release_slot(slot)
             clear_mark(key)
@@ -1127,19 +1177,22 @@ class ReplayTests(ProxiedCacheTestCase):
         self.wait_for_retry()
         patch, sizes = self.pipelines_sent()
 
-        with patch, self.assertLogs('core.cache', 'INFO') as logs:
+        with patch, self.assertLogs("core.cache", "INFO") as logs:
             self.assertTrue(mark_once(_name(), 5))
 
         self.assertEqual(sizes, [3])
-        self.assertEqual([r.levelname for r in logs.records], ['INFO'])
-        self.assertEqual(_raw().exists(lock.key, slot.key, _key('mark', key)), 0)
+        self.assertEqual([r.levelname for r in logs.records], ["INFO"])
+        self.assertEqual(_raw().exists(lock.key, slot.key, _key("mark", key)), 0)
 
     def test_one_call_replays_one_batch_and_the_next_calls_the_rest_oldest_first(self):
         leases = self.kept_releases(5)
         patch, sizes = self.pipelines_sent()
 
-        with patch, mock.patch.object(core_cache._CacheHealth, 'REPLAY_BATCH', 2), \
-                self.assertLogs('core.cache', 'INFO'):
+        with (
+            patch,
+            mock.patch.object(core_cache._CacheHealth, "REPLAY_BATCH", 2),
+            self.assertLogs("core.cache", "INFO"),
+        ):
             mark_once(_name(), 5)
             self.assertEqual(self.held(leases), [0, 0, 1, 1, 1])
             mark_once(_name(), 5)
@@ -1155,20 +1208,21 @@ class ReplayTests(ProxiedCacheTestCase):
         kept = list(core_cache._health._pending)
         self.proxy.stop()
 
-        with mock.patch.object(core_cache._CacheHealth, 'REPLAY_BATCH', 2):
+        with mock.patch.object(core_cache._CacheHealth, "REPLAY_BATCH", 2):
             self.assertTrue(acquire_lock(_name(), 5).degraded)
 
         self.assertEqual(list(core_cache._health._pending), kept)
         self.proxy.start()
         self.wait_for_retry()
-        with self.assertLogs('core.cache', 'INFO'):
+        with self.assertLogs("core.cache", "INFO"):
             mark_once(_name(), 5)
         self.assertEqual(self.held(leases), [0, 0, 0])
 
     def test_a_replay_the_server_applied_after_it_timed_out_is_safe_to_send_again(self):
         # slots: for a lock, SCRIPT EXISTS would time out with the pipeline still unsent
-        leases = self.kept_releases(2, lambda name, ttl: acquire_slot(name, 1, ttl),
-                                    release_slot)
+        leases = self.kept_releases(
+            2, lambda name, ttl: acquire_slot(name, 1, ttl), release_slot
+        )
         kept = list(core_cache._health._pending)
         _raw().ping()  # a pooled connection for the pipeline to wait on
         self.proxy.pause()
@@ -1183,43 +1237,48 @@ class ReplayTests(ProxiedCacheTestCase):
             time.sleep(0.02)
         self.wait_for_retry()
 
-        with self.assertLogs('core.cache', 'INFO') as logs:
+        with self.assertLogs("core.cache", "INFO") as logs:
             lock = acquire_lock(_name(), 5)  # sends them again
 
         self.assertFalse(lock.degraded)
-        self.assertEqual([r.levelname for r in logs.records], ['INFO'])
+        self.assertEqual([r.levelname for r in logs.records], ["INFO"])
         self.assertFalse(core_cache._health._pending)
         release_lock(lock)
 
     def test_a_refused_entry_does_not_stop_the_rest_of_its_batch(self):
-        first, slot, last = (acquire_lock(_name(), 30), acquire_slot(_name(), 1, 30),
-                             acquire_lock(_name(), 30))
+        first, slot, last = (
+            acquire_lock(_name(), 30),
+            acquire_slot(_name(), 1, 30),
+            acquire_lock(_name(), 30),
+        )
         self.proxy.stop()
-        with self.assertLogs('core.cache', 'WARNING'):
+        with self.assertLogs("core.cache", "WARNING"):
             release_lock(first)
             release_slot(slot)
             release_lock(last)
         self.proxy.start()
-        _raw().set(slot.key, 'not a sorted set', px=30000)
+        _raw().set(slot.key, "not a sorted set", px=30000)
         self.wait_for_retry()
 
-        with self.assertLogs('core.cache', 'INFO') as logs:
+        with self.assertLogs("core.cache", "INFO") as logs:
             self.assertTrue(mark_once(_name(), 5))
 
-        self.assertEqual([r.levelname for r in logs.records], ['ERROR', 'INFO'])
-        self.assertIn('refused release_slot', logs.output[0])
+        self.assertEqual([r.levelname for r in logs.records], ["ERROR", "INFO"])
+        self.assertIn("refused release_slot", logs.output[0])
         self.assertEqual(self.held([first, last]), [0, 0])
 
     def test_a_replay_loads_the_script_a_restarted_server_lost(self):
         leases = self.kept_releases(2)
         script = _unseen(core_cache._RELEASE_LOCK)
 
-        with mock.patch.object(core_cache, '_RELEASE_LOCK', script), \
-                self.assertLogs('core.cache', 'INFO') as logs:
+        with (
+            mock.patch.object(core_cache, "_RELEASE_LOCK", script),
+            self.assertLogs("core.cache", "INFO") as logs,
+        ):
             self.assertEqual(_raw().script_exists(script.sha), [False])
             self.assertTrue(mark_once(_name(), 5))
 
-        self.assertEqual([r.levelname for r in logs.records], ['INFO'])
+        self.assertEqual([r.levelname for r in logs.records], ["INFO"])
         self.assertEqual(self.held(leases), [0, 0])
 
     def test_a_replay_that_cannot_reach_the_cache_sends_nothing_else(self):
@@ -1227,43 +1286,45 @@ class ReplayTests(ProxiedCacheTestCase):
         self.proxy.stop()
         command = mock.Mock()
 
-        self.assertIs(core_cache._call('acquire_lock', command), core_cache._FAILED)
+        self.assertIs(core_cache._call("acquire_lock", command), core_cache._FAILED)
 
         command.assert_not_called()
 
     def test_refused_entries_of_two_kinds_each_log_their_own_error(self):
         lock, slot = acquire_lock(_name(), 30), acquire_slot(_name(), 1, 30)
         self.proxy.stop()
-        with self.assertLogs('core.cache', 'WARNING'):
+        with self.assertLogs("core.cache", "WARNING"):
             release_lock(lock)
             release_slot(slot)
         self.proxy.start()
-        _raw().set(slot.key, 'not a sorted set', px=30000)
+        _raw().set(slot.key, "not a sorted set", px=30000)
         _raw().delete(lock.key)
-        _raw().sadd(lock.key, 'x')  # the release script's GET now meets a set
+        _raw().sadd(lock.key, "x")  # the release script's GET now meets a set
         _raw().pexpire(lock.key, 30000)
         self.wait_for_retry()
 
-        with self.assertLogs('core.cache', 'INFO') as logs:
+        with self.assertLogs("core.cache", "INFO") as logs:
             self.assertTrue(mark_once(_name(), 5))
 
-        self.assertEqual([r.levelname for r in logs.records], ['ERROR', 'ERROR', 'INFO'])
-        self.assertIn('refused release_lock', logs.output[0])
-        self.assertIn('refused release_slot', logs.output[1])
+        self.assertEqual(
+            [r.levelname for r in logs.records], ["ERROR", "ERROR", "INFO"]
+        )
+        self.assertIn("refused release_lock", logs.output[0])
+        self.assertIn("refused release_slot", logs.output[1])
 
     def test_the_real_batch_goes_out_in_one_pipeline_and_the_rest_stays(self):
         for _ in range(core_cache._CacheHealth.REPLAY_BATCH + 1):
-            core_cache._health.defer(('lock', _key('lock', _name()), 1))
+            core_cache._health.defer(("lock", _key("lock", _name()), 1))
         patch, sizes = self.pipelines_sent()
 
-        with patch, self.assertNoLogs('core.cache', 'WARNING'):
+        with patch, self.assertNoLogs("core.cache", "WARNING"):
             self.assertTrue(mark_once(_name(), 5))
 
         self.assertEqual(sizes, [256])
         self.assertEqual(len(core_cache._health._pending), 1)
 
     def test_a_call_with_nothing_to_replay_opens_no_pipeline(self):
-        with mock.patch.object(redis.Redis, 'pipeline') as pipeline:
+        with mock.patch.object(redis.Redis, "pipeline") as pipeline:
             release_lock(acquire_lock(_name(), 5))
             mark_once(_name(), 5)
 
@@ -1271,28 +1332,36 @@ class ReplayTests(ProxiedCacheTestCase):
 
 
 class SplitCredentialsTests(CacheTestCase):
-
     def test_a_location_without_credentials_comes_back_as_it_is(self):
-        location = 'rediss://cache:6380/0?socket_timeout=1&ssl_ca_certs=%2Fca.pem'
+        location = "rediss://cache:6380/0?socket_timeout=1&ssl_ca_certs=%2Fca.pem"
 
         self.assertEqual(split_credentials(location), (location, {}))
 
     def test_the_user_part_and_the_query_s_credentials_move_into_the_options(self):
         user, secret, other = _name(), _name(), _name()
         cases = {
-            f'redis://{user}:{secret}%40x@cache:6379/0': (
-                'redis://cache:6379/0', {'username': user, 'password': f'{secret}@x'}),
-            f'redis://:{secret}@cache:6379/0?socket_timeout=1': (
-                'redis://cache:6379/0?socket_timeout=1', {'password': secret}),
-            f'rediss://cache:6380/0?password={secret}&ssl_password={other}'
-            f'&ssl_cert_reqs=required': (
-                'rediss://cache:6380/0?ssl_cert_reqs=required',
-                {'password': secret, 'ssl_password': other}),
-            f'unix://{user}:{secret}@/run/cache.sock?db=0': (
-                'unix:///run/cache.sock?db=0', {'username': user, 'password': secret}),
+            f"redis://{user}:{secret}%40x@cache:6379/0": (
+                "redis://cache:6379/0",
+                {"username": user, "password": f"{secret}@x"},
+            ),
+            f"redis://:{secret}@cache:6379/0?socket_timeout=1": (
+                "redis://cache:6379/0?socket_timeout=1",
+                {"password": secret},
+            ),
+            f"rediss://cache:6380/0?password={secret}&ssl_password={other}"
+            f"&ssl_cert_reqs=required": (
+                "rediss://cache:6380/0?ssl_cert_reqs=required",
+                {"password": secret, "ssl_password": other},
+            ),
+            f"unix://{user}:{secret}@/run/cache.sock?db=0": (
+                "unix:///run/cache.sock?db=0",
+                {"username": user, "password": secret},
+            ),
             # the user part wins, as in redis-py
-            f'redis://:{secret}@cache:6379/0?password={other}': (
-                'redis://cache:6379/0', {'password': secret}),
+            f"redis://:{secret}@cache:6379/0?password={other}": (
+                "redis://cache:6379/0",
+                {"password": secret},
+            ),
         }
 
         for location, expected in cases.items():
@@ -1300,49 +1369,82 @@ class SplitCredentialsTests(CacheTestCase):
                 self.assertEqual(split_credentials(location), expected)
                 # and redis-py reads the same server from what is left
                 params = redis.connection.parse_url(expected[0])
-                self.assertNotIn('password', params)
+                self.assertNotIn("password", params)
 
     def test_servers_share_their_credentials_or_are_refused(self):
         secret, other = _name(), _name()
 
         self.assertEqual(
-            split_credentials(f'redis://:{secret}@a:6379/0;redis://:{secret}@b:6379/0'),
-            ('redis://a:6379/0,redis://b:6379/0', {'password': secret}))
+            split_credentials(f"redis://:{secret}@a:6379/0;redis://:{secret}@b:6379/0"),
+            ("redis://a:6379/0,redis://b:6379/0", {"password": secret}),
+        )
 
-        for location in (f'redis://:{secret}@a:6379/0,redis://:{other}@b:6379/0',
-                         f'redis://:{secret}@a:6379/0,redis://b:6379/0'):
-            with self.subTest(location=location), \
-                    self.assertRaisesRegex(ImproperlyConfigured, 'different credentials'):
+        for location in (
+            f"redis://:{secret}@a:6379/0,redis://:{other}@b:6379/0",
+            f"redis://:{secret}@a:6379/0,redis://b:6379/0",
+        ):
+            with (
+                self.subTest(location=location),
+                self.assertRaisesRegex(ImproperlyConfigured, "different credentials"),
+            ):
                 split_credentials(location)
 
     def test_celery_s_settings_dump_masks_what_moved(self):
         secret = _name()
-        url = f'redis://user:{secret}@cache:6379/0'
+        url = f"redis://user:{secret}@cache:6379/0"
         location, options = split_credentials(url)
-        dump = filter_hidden_settings({'CACHES': {'default': {
-            'LOCATION': location, 'OPTIONS': {'socket_timeout': 0.5, **options}}}})
+        dump = filter_hidden_settings(
+            {
+                "CACHES": {
+                    "default": {
+                        "LOCATION": location,
+                        "OPTIONS": {"socket_timeout": 0.5, **options},
+                    }
+                }
+            }
+        )
 
         self.assertNotIn(secret, repr(dump))
-        self.assertIn(secret, repr(filter_hidden_settings(
-            {'CACHES': {'default': {'LOCATION': url}}})))
+        self.assertIn(
+            secret,
+            repr(filter_hidden_settings({"CACHES": {"default": {"LOCATION": url}}})),
+        )
 
-    def test_set_location_points_a_cache_at_a_url_with_its_credentials_in_the_options(self):
+    def test_set_location_points_a_cache_at_a_url_with_its_credentials_in_the_options(
+        self,
+    ):
         secret = _name()
-        cache_settings = {'BACKEND': 'x', 'OPTIONS': {'socket_timeout': 0.5}}
+        cache_settings = {"BACKEND": "x", "OPTIONS": {"socket_timeout": 0.5}}
 
-        set_location(cache_settings, f'redis://user:{secret}@cache:6379/0')
+        set_location(cache_settings, f"redis://user:{secret}@cache:6379/0")
 
-        self.assertEqual(cache_settings, {
-            'BACKEND': 'x', 'LOCATION': 'redis://cache:6379/0',
-            'OPTIONS': {'socket_timeout': 0.5, 'username': 'user', 'password': secret}})
+        self.assertEqual(
+            cache_settings,
+            {
+                "BACKEND": "x",
+                "LOCATION": "redis://cache:6379/0",
+                "OPTIONS": {
+                    "socket_timeout": 0.5,
+                    "username": "user",
+                    "password": secret,
+                },
+            },
+        )
 
     def test_the_helpers_reach_the_cache_with_the_credentials_in_the_options(self):
-        location, options = split_credentials(self.acl_user('*'))
-        conf = settings.CACHES['default']
+        location, options = split_credentials(self.acl_user("*"))
+        conf = settings.CACHES["default"]
 
-        with override_settings(CACHES={'default': {
-                **conf, 'LOCATION': location, 'OPTIONS': {**conf['OPTIONS'], **options}}}):
-            verify_cache_connection(settings.CACHES['default'])
+        with override_settings(
+            CACHES={
+                "default": {
+                    **conf,
+                    "LOCATION": location,
+                    "OPTIONS": {**conf["OPTIONS"], **options},
+                }
+            }
+        ):
+            verify_cache_connection(settings.CACHES["default"])
             lease = acquire_lock(_name(), 5)
 
             self.assertFalse(lease.degraded)
@@ -1351,18 +1453,23 @@ class SplitCredentialsTests(CacheTestCase):
     def test_the_server_sees_the_user_the_options_name(self):
         # a user kept from the helpers' keys: only a login as that user explains the
         # refusal, where a connection without the credentials would be the default user
-        location, options = split_credentials(self.acl_user('elsewhere:*'))
-        conf = settings.CACHES['default']
+        location, options = split_credentials(self.acl_user("elsewhere:*"))
+        conf = settings.CACHES["default"]
 
-        with self.assertRaisesRegex(ImproperlyConfigured, 'refuses the scripts'):
-            verify_cache_connection({**conf, 'LOCATION': location,
-                                     'OPTIONS': {**conf['OPTIONS'], **options}})
+        with self.assertRaisesRegex(ImproperlyConfigured, "refuses the scripts"):
+            verify_cache_connection(
+                {
+                    **conf,
+                    "LOCATION": location,
+                    "OPTIONS": {**conf["OPTIONS"], **options},
+                }
+            )
 
     def test_a_url_python_refuses_never_shows_its_password(self):
         secret = _name()
 
         with self.assertRaises(ImproperlyConfigured) as raised:
-            split_credentials(f'redis://:{secret}\uff0f@cache:6379/0')
+            split_credentials(f"redis://:{secret}\uff0f@cache:6379/0")
 
         self.assertNotIn(secret, str(raised.exception))
         self.assertTrue(raised.exception.__suppress_context__)
@@ -1370,108 +1477,128 @@ class SplitCredentialsTests(CacheTestCase):
     def test_the_query_s_credentials_are_read_as_redis_py_reads_them(self):
         secret, other = _name(), _name()
 
-        for location in (f'redis://cache:6379/0?password={secret}&password={other}',
-                         f'redis://cache:6379/0?password={secret}%2541'):
+        for location in (
+            f"redis://cache:6379/0?password={secret}&password={other}",
+            f"redis://cache:6379/0?password={secret}%2541",
+        ):
             with self.subTest(location=location):
                 _, options = split_credentials(location)
                 params = redis.connection.parse_url(location)
-                self.assertEqual(options['password'], params['password'])
+                self.assertEqual(options["password"], params["password"])
 
 
 class StartupCheckTests(CacheTestCase):
-
     def conf(self, location):
-        return {**settings.CACHES['default'], 'LOCATION': location}
+        return {**settings.CACHES["default"], "LOCATION": location}
 
     @property
     def host(self):
-        return urlsplit(settings.CACHES['default']['LOCATION']).hostname
+        return urlsplit(settings.CACHES["default"]["LOCATION"]).hostname
 
     def test_a_cache_that_answers_passes_silently(self):
-        with self.assertNoLogs('core.cache', 'DEBUG'):
-            verify_cache_connection(settings.CACHES['default'], settings.CELERY_BROKER_URL)
+        with self.assertNoLogs("core.cache", "DEBUG"):
+            verify_cache_connection(
+                settings.CACHES["default"], settings.CELERY_BROKER_URL
+            )
 
     def test_a_cache_that_refuses_connections_only_warns_and_keeps_its_password(self):
-        with self.assertLogs('core.cache', 'WARNING') as logs:
-            verify_cache_connection(self.conf(f'redis://:s3cret@{self.host}:6390/2'),
-                                    settings.CELERY_BROKER_URL)
+        with self.assertLogs("core.cache", "WARNING") as logs:
+            verify_cache_connection(
+                self.conf(f"redis://:s3cret@{self.host}:6390/2"),
+                settings.CELERY_BROKER_URL,
+            )
 
         self.assertEqual(len(logs.records), 1)
-        self.assertIn(f'{self.host}:6390/2', logs.output[0])
-        self.assertNotIn('s3cret', logs.output[0])
+        self.assertIn(f"{self.host}:6390/2", logs.output[0])
+        self.assertNotIn("s3cret", logs.output[0])
 
     def test_a_cache_on_several_servers_is_checked_on_the_one_written_to(self):
-        location = settings.CACHES['default']['LOCATION']
-        with self.assertNoLogs('core.cache', 'DEBUG'):
-            for servers in ([location, location], f'{location},{location}'):
+        location = settings.CACHES["default"]["LOCATION"]
+        with self.assertNoLogs("core.cache", "DEBUG"):
+            for servers in ([location, location], f"{location},{location}"):
                 verify_cache_connection(self.conf(servers), settings.CELERY_BROKER_URL)
 
     def test_a_database_0_on_another_server_is_not_the_brokers(self):
-        with self.assertLogs('core.cache', 'WARNING'):
-            verify_cache_connection(self.conf(f'redis://{self.host}:6390/0'),
-                                    settings.CELERY_BROKER_URL)
+        with self.assertLogs("core.cache", "WARNING"):
+            verify_cache_connection(
+                self.conf(f"redis://{self.host}:6390/0"), settings.CELERY_BROKER_URL
+            )
 
     def test_each_wrong_configuration_stops_start_up_for_its_own_reason(self):
         host, broker = self.host, settings.CELERY_BROKER_URL
         b = urlsplit(broker)
         for location, reason in (
-                ('http://somewhere:6379/2', 'LOCATION'),
-                (f'redis://{host}:6379', 'names no logical database'),
-                (f'redis://{host}:6379/abc', 'names no logical database'),
-                (f'redis://{host}:6379/0?retry_on_timeout=true', 'asks for retries'),
-                (f'redis://{host}:6379/0?retry_on_error=TimeoutError', 'asks for retries'),
-                (f'redis://{host}:6379/0?retry=3', 'asks for retries'),
-                (f'redis://{host}:6379/0?nonsense=1', 'nonsense'),
-                (f'rediss://{host}:6379/0?ssl_cert_reqs=bad', 'Certificate Requirements'),
-                (f'redis://{host}:6379/0?socket_timeout=0', 'socket_timeout=0.0'),
-                (f'redis://{host}:6379/0?socket_connect_timeout=3600',
-                 'socket_connect_timeout=3600.0'),
-                (broker, "the Celery broker's server"),
-                # the same server spelt another way: host case, a trailing dot, default port
-                (f'redis://{b.hostname.upper()}{b.path}', "the Celery broker's server"),
-                (f'redis://{b.hostname}.{b.path}', "the Celery broker's server"),
-                # another database of the broker's server
-                (f'redis://{b.hostname}:{b.port or 6379}/7', "the Celery broker's server"),
-                (f'redis://{host}:6379/99', 'DB index'),
-                (f'redis://nobody:wrong@{host}:6379/0', '')):
-            with self.subTest(location=location), \
-                    self.assertRaisesRegex(ImproperlyConfigured, reason):
+            ("http://somewhere:6379/2", "LOCATION"),
+            (f"redis://{host}:6379", "names no logical database"),
+            (f"redis://{host}:6379/abc", "names no logical database"),
+            (f"redis://{host}:6379/0?retry_on_timeout=true", "asks for retries"),
+            (f"redis://{host}:6379/0?retry_on_error=TimeoutError", "asks for retries"),
+            (f"redis://{host}:6379/0?retry=3", "asks for retries"),
+            (f"redis://{host}:6379/0?nonsense=1", "nonsense"),
+            (f"rediss://{host}:6379/0?ssl_cert_reqs=bad", "Certificate Requirements"),
+            (f"redis://{host}:6379/0?socket_timeout=0", "socket_timeout=0.0"),
+            (
+                f"redis://{host}:6379/0?socket_connect_timeout=3600",
+                "socket_connect_timeout=3600.0",
+            ),
+            (broker, "the Celery broker's server"),
+            # the same server spelt another way: host case, a trailing dot, default port
+            (f"redis://{b.hostname.upper()}{b.path}", "the Celery broker's server"),
+            (f"redis://{b.hostname}.{b.path}", "the Celery broker's server"),
+            # another database of the broker's server
+            (f"redis://{b.hostname}:{b.port or 6379}/7", "the Celery broker's server"),
+            (f"redis://{host}:6379/99", "DB index"),
+            (f"redis://nobody:wrong@{host}:6379/0", ""),
+        ):
+            with (
+                self.subTest(location=location),
+                self.assertRaisesRegex(ImproperlyConfigured, reason),
+            ):
                 verify_cache_connection(self.conf(location), broker)
 
     def test_another_backend_stops_start_up(self):
-        conf = {**self.conf(settings.CACHES['default']['LOCATION']),
-                'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}
+        conf = {
+            **self.conf(settings.CACHES["default"]["LOCATION"]),
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        }
 
-        with self.assertRaisesRegex(ImproperlyConfigured, 'RedisCache'):
+        with self.assertRaisesRegex(ImproperlyConfigured, "RedisCache"):
             verify_cache_connection(conf, settings.CELERY_BROKER_URL)
 
     def test_a_backend_that_does_not_import_stops_start_up(self):
-        for backend in ('', 'no.such.Backend', 'django.core.cache.caches'):
-            conf = {**self.conf(settings.CACHES['default']['LOCATION']), 'BACKEND': backend}
-            with self.subTest(backend=backend), \
-                    self.assertRaisesRegex(ImproperlyConfigured, 'BACKEND'):
+        for backend in ("", "no.such.Backend", "django.core.cache.caches"):
+            conf = {
+                **self.conf(settings.CACHES["default"]["LOCATION"]),
+                "BACKEND": backend,
+            }
+            with (
+                self.subTest(backend=backend),
+                self.assertRaisesRegex(ImproperlyConfigured, "BACKEND"),
+            ):
                 verify_cache_connection(conf, settings.CELERY_BROKER_URL)
 
     def test_no_server_or_an_empty_one_stops_start_up(self):
-        url = settings.CACHES['default']['LOCATION']
+        url = settings.CACHES["default"]["LOCATION"]
 
-        for location in ([], (), '', ',', [''], f'{url},', [url, ''], ['', url]):
-            with self.subTest(location=location), \
-                    self.assertRaisesRegex(ImproperlyConfigured, 'names no server'):
+        for location in ([], (), "", ",", [""], f"{url},", [url, ""], ["", url]):
+            with (
+                self.subTest(location=location),
+                self.assertRaisesRegex(ImproperlyConfigured, "names no server"),
+            ):
                 verify_cache_connection(self.conf(location), settings.CELERY_BROKER_URL)
 
     def test_a_server_that_is_down_only_warns_quickly(self):
-        for scheme in ('redis', 'rediss'):
+        for scheme in ("redis", "rediss"):
             with self.subTest(scheme=scheme):
                 started = time.monotonic()
-                with self.assertLogs('core.cache', 'WARNING') as logs:
-                    verify_cache_connection(self.conf(f'{scheme}://127.0.0.1:6390/0'))
+                with self.assertLogs("core.cache", "WARNING") as logs:
+                    verify_cache_connection(self.conf(f"{scheme}://127.0.0.1:6390/0"))
 
                 self.assertLess(time.monotonic() - started, 1.0)
-                self.assertIn('does not answer', logs.output[0])
+                self.assertIn("does not answer", logs.output[0])
 
     def test_a_server_that_closes_each_connection_only_warns(self):
-        listener = socket.create_server(('127.0.0.1', 0))
+        listener = socket.create_server(("127.0.0.1", 0))
         self.addCleanup(listener.close)
         port = listener.getsockname()[1]
 
@@ -1484,110 +1611,132 @@ class StartupCheckTests(CacheTestCase):
 
         threading.Thread(target=serve, daemon=True).start()
 
-        for scheme in ('redis', 'rediss'):
-            with self.subTest(scheme=scheme), \
-                    self.assertLogs('core.cache', 'WARNING') as logs:
-                verify_cache_connection(self.conf(f'{scheme}://127.0.0.1:{port}/0'))
+        for scheme in ("redis", "rediss"):
+            with (
+                self.subTest(scheme=scheme),
+                self.assertLogs("core.cache", "WARNING") as logs,
+            ):
+                verify_cache_connection(self.conf(f"{scheme}://127.0.0.1:{port}/0"))
 
-            self.assertIn('does not answer', logs.output[0])
+            self.assertIn("does not answer", logs.output[0])
 
     def test_a_tls_url_for_the_cache_which_speaks_plain_text_only_warns(self):
-        with self.assertLogs('core.cache', 'WARNING') as logs:
-            verify_cache_connection(self.conf(f'rediss://{self.host}:6379/0'),
-                                    settings.CELERY_BROKER_URL)
+        with self.assertLogs("core.cache", "WARNING") as logs:
+            verify_cache_connection(
+                self.conf(f"rediss://{self.host}:6379/0"), settings.CELERY_BROKER_URL
+            )
 
         self.assertEqual(len(logs.records), 1)
-        self.assertIn('does not answer', logs.output[0])
-        self.assertIn('check redis:// against rediss://', logs.output[0])
+        self.assertIn("does not answer", logs.output[0])
+        self.assertIn("check redis:// against rediss://", logs.output[0])
 
     def test_a_refused_certificate_only_warns_and_names_the_reason(self):
         client = mock.Mock()
         client.get_client.return_value.ping.side_effect = redis.ConnectionError(
-            'Error 1 connecting to cache:6379. [SSL: CERTIFICATE_VERIFY_FAILED]')
+            "Error 1 connecting to cache:6379. [SSL: CERTIFICATE_VERIFY_FAILED]"
+        )
 
-        with mock.patch.object(core_cache, 'RedisCacheClient', return_value=client), \
-                self.assertLogs('core.cache', 'WARNING') as logs:
-            verify_cache_connection(self.conf('rediss://cache:6379/0'))
+        with (
+            mock.patch.object(core_cache, "RedisCacheClient", return_value=client),
+            self.assertLogs("core.cache", "WARNING") as logs,
+        ):
+            verify_cache_connection(self.conf("rediss://cache:6379/0"))
 
-        self.assertIn('CERTIFICATE_VERIFY_FAILED', logs.output[0])
+        self.assertIn("CERTIFICATE_VERIFY_FAILED", logs.output[0])
 
     def test_a_timeout_after_the_ping_answered_only_warns(self):
-        late = redis.exceptions.TimeoutError('Timeout reading from socket')
+        late = redis.exceptions.TimeoutError("Timeout reading from socket")
 
-        with mock.patch.object(core_cache, '_ACQUIRE_SLOT', side_effect=late), \
-                self.assertLogs('core.cache', 'WARNING') as logs:
-            verify_cache_connection(settings.CACHES['default'], settings.CELERY_BROKER_URL)
+        with (
+            mock.patch.object(core_cache, "_ACQUIRE_SLOT", side_effect=late),
+            self.assertLogs("core.cache", "WARNING") as logs,
+        ):
+            verify_cache_connection(
+                settings.CACHES["default"], settings.CELERY_BROKER_URL
+            )
 
-        self.assertIn('does not answer', logs.output[0])
+        self.assertIn("does not answer", logs.output[0])
 
     def test_a_url_redis_py_cannot_parse_keeps_its_password_out_of_the_error(self):
         # an unescaped / ends the netloc: redis-py's own error quotes what came before it
-        location = f'redis://:Pa55/w0rd@{self.host}:6379/0'
+        location = f"redis://:Pa55/w0rd@{self.host}:6379/0"
 
-        with self.assertRaisesRegex(ImproperlyConfigured, 'percent-encoded') as raised:
+        with self.assertRaisesRegex(ImproperlyConfigured, "percent-encoded") as raised:
             verify_cache_connection(self.conf(location))
 
-        self.assertNotIn('Pa55', str(raised.exception))
+        self.assertNotIn("Pa55", str(raised.exception))
         self.assertIsNone(raised.exception.__cause__)
         self.assertTrue(raised.exception.__suppress_context__)
 
     def test_a_password_that_cuts_the_url_short_stays_out_of_the_error(self):
-        for location, secret in (('redis://:12345/secret@host:6379/0', '12345'),
-                                 ('redis://me:12345#secret@host:6379/0', '12345'),
-                                 ('redis://:12345,secret@host:6379/0', '12345'),
-                                 ('redis://hunter2#x@host:6379/0', 'hunter2')):
-            with self.subTest(location=location), self.assertRaisesRegex(
-                    ImproperlyConfigured, 'percent-encoded') as raised:
+        for location, secret in (
+            ("redis://:12345/secret@host:6379/0", "12345"),
+            ("redis://me:12345#secret@host:6379/0", "12345"),
+            ("redis://:12345,secret@host:6379/0", "12345"),
+            ("redis://hunter2#x@host:6379/0", "hunter2"),
+        ):
+            with (
+                self.subTest(location=location),
+                self.assertRaisesRegex(
+                    ImproperlyConfigured, "percent-encoded"
+                ) as raised,
+            ):
                 verify_cache_connection(self.conf(location))
 
             self.assertNotIn(secret, str(raised.exception))
 
     def test_a_socket_path_is_named_and_compared_with_the_brokers(self):
-        path = 'unix:///run/cube-test-cache.sock'
+        path = "unix:///run/cube-test-cache.sock"
 
         with self.assertRaisesRegex(ImproperlyConfigured, "the Celery broker's server"):
-            verify_cache_connection(self.conf(f'{path}?db=0'), f'{path}?db=1')
+            verify_cache_connection(self.conf(f"{path}?db=0"), f"{path}?db=1")
 
-        with self.assertLogs('core.cache', 'WARNING') as logs:
-            verify_cache_connection(self.conf(f'{path}?db=0'))
-        self.assertIn('/run/cube-test-cache.sock/0 does not answer', logs.output[0])
+        with self.assertLogs("core.cache", "WARNING") as logs:
+            verify_cache_connection(self.conf(f"{path}?db=0"))
+        self.assertIn("/run/cube-test-cache.sock/0 does not answer", logs.output[0])
 
     def test_a_broker_url_redis_py_cannot_parse_is_left_to_celery(self):
-        with self.assertNoLogs('core.cache', 'DEBUG'):
-            verify_cache_connection(settings.CACHES['default'],
-                                    'redis://:no/such@broker:6379/0')
+        with self.assertNoLogs("core.cache", "DEBUG"):
+            verify_cache_connection(
+                settings.CACHES["default"], "redis://:no/such@broker:6379/0"
+            )
 
     def test_names_of_one_server_spelt_differently_are_not_resolved(self):
         # as DNS compares names: localhost and 127.0.0.1 are two servers here
-        with self.assertLogs('core.cache', 'WARNING'):
-            verify_cache_connection(self.conf('redis://localhost:6390/0'),
-                                    'redis://127.0.0.1:6390/1')
+        with self.assertLogs("core.cache", "WARNING"):
+            verify_cache_connection(
+                self.conf("redis://localhost:6390/0"), "redis://127.0.0.1:6390/1"
+            )
 
     def test_the_check_runs_both_scripts_and_leaves_no_key_behind(self):
-        conf, broker = settings.CACHES['default'], settings.CELERY_BROKER_URL
-        with mock.patch.object(core_cache, '_ACQUIRE_SLOT',
-                               wraps=core_cache._ACQUIRE_SLOT) as slot, \
-                mock.patch.object(core_cache, '_RELEASE_LOCK',
-                                  wraps=core_cache._RELEASE_LOCK) as release, \
-                self.assertNoLogs('core.cache', 'DEBUG'):
+        conf, broker = settings.CACHES["default"], settings.CELERY_BROKER_URL
+        with (
+            mock.patch.object(
+                core_cache, "_ACQUIRE_SLOT", wraps=core_cache._ACQUIRE_SLOT
+            ) as slot,
+            mock.patch.object(
+                core_cache, "_RELEASE_LOCK", wraps=core_cache._RELEASE_LOCK
+            ) as release,
+            self.assertNoLogs("core.cache", "DEBUG"),
+        ):
             verify_cache_connection(conf, broker)
 
-        key = slot.call_args.kwargs['keys'][0]
+        key = slot.call_args.kwargs["keys"][0]
         self.assertEqual((slot.call_count, release.call_count), (1, 1))
-        self.assertTrue(key.startswith(_key('core.cache', 'start-up-check:')))
-        self.assertEqual(_raw().exists(key, f'{key}:lock'), 0)
+        self.assertTrue(key.startswith(_key("core.cache", "start-up-check:")))
+        self.assertEqual(_raw().exists(key, f"{key}:lock"), 0)
 
     def test_a_user_the_acl_limits_to_the_helpers_keys_passes(self):
         # KEY_PREFIX:VERSION:*, as make_key makes them
-        location = self.acl_user(caches['default'].make_key('*'))
+        location = self.acl_user(caches["default"].make_key("*"))
 
-        with self.assertNoLogs('core.cache', 'DEBUG'):
+        with self.assertNoLogs("core.cache", "DEBUG"):
             verify_cache_connection(self.conf(location))
 
     def test_a_user_the_acl_keeps_from_the_helpers_keys_stops_start_up(self):
-        location = self.acl_user('elsewhere:*')
+        location = self.acl_user("elsewhere:*")
 
-        with self.assertRaisesRegex(ImproperlyConfigured, 'refuses the scripts'):
+        with self.assertRaisesRegex(ImproperlyConfigured, "refuses the scripts"):
             verify_cache_connection(self.conf(location))
 
     def test_a_user_who_may_not_load_scripts_stops_start_up_while_they_are_cached(self):
@@ -1595,70 +1744,94 @@ class StartupCheckTests(CacheTestCase):
         # its next restart empties its script cache
         release_slot(acquire_slot(_name(), 1, 5))
         release_lock(acquire_lock(_name(), 5))
-        location = self.acl_user(caches['default'].make_key('*'), commands=['-script'])
+        location = self.acl_user(caches["default"].make_key("*"), commands=["-script"])
 
-        with self.assertRaisesRegex(ImproperlyConfigured, 'refuses the scripts'):
+        with self.assertRaisesRegex(ImproperlyConfigured, "refuses the scripts"):
             verify_cache_connection(self.conf(location))
 
     def test_a_server_that_refuses_the_scripts_stops_start_up(self):
         # e.g. an ACL without EVALSHA, or a provider that blocks scripts
         refusal = redis.exceptions.NoPermissionError(
-            "this user has no permissions to run the 'evalsha' command")
+            "this user has no permissions to run the 'evalsha' command"
+        )
 
-        with mock.patch.object(core_cache, '_ACQUIRE_SLOT', side_effect=refusal), \
-                self.assertRaisesRegex(ImproperlyConfigured, 'refuses the scripts'):
-            verify_cache_connection(settings.CACHES['default'], settings.CELERY_BROKER_URL)
+        with (
+            mock.patch.object(core_cache, "_ACQUIRE_SLOT", side_effect=refusal),
+            self.assertRaisesRegex(ImproperlyConfigured, "refuses the scripts"),
+        ):
+            verify_cache_connection(
+                settings.CACHES["default"], settings.CELERY_BROKER_URL
+            )
 
     def test_a_server_that_refuses_script_exists_stops_start_up(self):
         # what a replay's pipeline asks before it runs a script
         refusal = redis.exceptions.NoPermissionError(
-            "this user has no permissions to run the 'script|exists' command")
+            "this user has no permissions to run the 'script|exists' command"
+        )
 
-        with mock.patch.object(redis.Redis, 'script_exists', side_effect=refusal), \
-                self.assertRaisesRegex(ImproperlyConfigured, 'refuses the scripts'):
-            verify_cache_connection(settings.CACHES['default'], settings.CELERY_BROKER_URL)
+        with (
+            mock.patch.object(redis.Redis, "script_exists", side_effect=refusal),
+            self.assertRaisesRegex(ImproperlyConfigured, "refuses the scripts"),
+        ):
+            verify_cache_connection(
+                settings.CACHES["default"], settings.CELERY_BROKER_URL
+            )
 
     def test_a_script_refused_halfway_leaves_no_key_that_never_expires(self):
         # its ZADD runs and its PEXPIREAT does not
-        location = self.acl_user(caches['default'].make_key('*'), commands=['-pexpireat'])
+        location = self.acl_user(
+            caches["default"].make_key("*"), commands=["-pexpireat"]
+        )
         token = core_cache._new_token()
 
-        with mock.patch.object(core_cache, '_new_token', return_value=token), \
-                self.assertRaisesRegex(ImproperlyConfigured, 'refuses the scripts'):
+        with (
+            mock.patch.object(core_cache, "_new_token", return_value=token),
+            self.assertRaisesRegex(ImproperlyConfigured, "refuses the scripts"),
+        ):
             verify_cache_connection(self.conf(location))
 
-        self.assertEqual(_raw().exists(_key('core.cache', f'start-up-check:{token}')), 0)
+        self.assertEqual(
+            _raw().exists(_key("core.cache", f"start-up-check:{token}")), 0
+        )
 
     def test_a_cache_full_at_start_up_only_warns(self):
         # Dragonfly's -ERR inside the script's error, and the -OOM that redis-py raises as
         # OutOfMemoryError (Redis and Valkey run these scripts even when full)
-        for full in (redis.exceptions.ResponseError(
-                         'Error running script (call to f_0123): @user_script:9: '
-                         '-ERR Out of memory'),
-                     redis.exceptions.OutOfMemoryError(
-                         "command not allowed when used memory > 'maxmemory'.")):
-            with self.subTest(full=full), \
-                    mock.patch.object(core_cache, '_ACQUIRE_SLOT', side_effect=full):
-                with self.assertLogs('core.cache', 'WARNING') as logs:
-                    verify_cache_connection(settings.CACHES['default'],
-                                            settings.CELERY_BROKER_URL)
+        for full in (
+            redis.exceptions.ResponseError(
+                "Error running script (call to f_0123): @user_script:9: "
+                "-ERR Out of memory"
+            ),
+            redis.exceptions.OutOfMemoryError(
+                "command not allowed when used memory > 'maxmemory'."
+            ),
+        ):
+            with (
+                self.subTest(full=full),
+                mock.patch.object(core_cache, "_ACQUIRE_SLOT", side_effect=full),
+            ):
+                with self.assertLogs("core.cache", "WARNING") as logs:
+                    verify_cache_connection(
+                        settings.CACHES["default"], settings.CELERY_BROKER_URL
+                    )
 
-                self.assertIn('is full', logs.output[0])
-
+                self.assertIn("is full", logs.output[0])
 
 
 class ProxiedStartupCheckTests(ProxiedCacheTestCase):
-
     def test_a_hung_cache_only_warns_within_the_timeout(self):
-        conf = settings.CACHES['default']
+        conf = settings.CACHES["default"]
         self.proxy.pause()
 
-        for location in (conf['LOCATION'], conf['LOCATION'].replace('redis:', 'rediss:')):
+        for location in (
+            conf["LOCATION"],
+            conf["LOCATION"].replace("redis:", "rediss:"),
+        ):
             with self.subTest(location=location):
                 started = time.monotonic()
 
-                with self.assertLogs('core.cache', 'WARNING'):
-                    verify_cache_connection({**conf, 'LOCATION': location})
+                with self.assertLogs("core.cache", "WARNING"):
+                    verify_cache_connection({**conf, "LOCATION": location})
 
                 self.assertLess(time.monotonic() - started, 1.0)
 
@@ -1672,9 +1845,11 @@ class ProxiedStartupCheckTests(ProxiedCacheTestCase):
             made.append(real(*args, **kwargs))
             return made[-1]
 
-        with mock.patch.object(core_cache, 'RedisCacheClient', side_effect=keep), \
-                self.assertNoLogs('core.cache', 'WARNING'):  # it did reach the cache
-            verify_cache_connection(settings.CACHES['default'])
+        with (
+            mock.patch.object(core_cache, "RedisCacheClient", side_effect=keep),
+            self.assertNoLogs("core.cache", "WARNING"),
+        ):  # it did reach the cache
+            verify_cache_connection(settings.CACHES["default"])
 
         self.assertEqual(len(made), 1)
         deadline = time.monotonic() + 2
@@ -1684,28 +1859,32 @@ class ProxiedStartupCheckTests(ProxiedCacheTestCase):
 
 
 class CacheSettingsTests(SimpleTestCase):
-
-    def test_the_cache_is_a_redis_server_apart_from_the_broker_with_bounded_timeouts(self):
-        conf = settings.CACHES['default']
-        cache = redis.connection.parse_url(conf['LOCATION'])
+    def test_the_cache_is_a_redis_server_apart_from_the_broker_with_bounded_timeouts(
+        self,
+    ):
+        conf = settings.CACHES["default"]
+        cache = redis.connection.parse_url(conf["LOCATION"])
         broker = redis.connection.parse_url(settings.CELERY_BROKER_URL)
 
-        self.assertEqual(conf['BACKEND'], 'django.core.cache.backends.redis.RedisCache')
+        self.assertEqual(conf["BACKEND"], "django.core.cache.backends.redis.RedisCache")
         # the test runner gives each run a prefix of its own after the settings' 'cube'
-        self.assertRegex(conf['KEY_PREFIX'], r'^cube(-test-[0-9a-f]+)?$')
-        self.assertIn('db', cache)
-        self.assertNotEqual((cache['host'], cache.get('port')),
-                            (broker['host'], broker.get('port')))
+        self.assertRegex(conf["KEY_PREFIX"], r"^cube(-test-[0-9a-f]+)?$")
+        self.assertIn("db", cache)
+        self.assertNotEqual(
+            (cache["host"], cache.get("port")), (broker["host"], broker.get("port"))
+        )
         # the effective values, which a query string in the URL would override
-        kwargs = caches['default']._cache.get_client().connection_pool.connection_kwargs
-        self.assertEqual(kwargs['socket_connect_timeout'], 0.5)
-        self.assertEqual(kwargs['socket_timeout'], 0.5)
+        kwargs = caches["default"]._cache.get_client().connection_pool.connection_kwargs
+        self.assertEqual(kwargs["socket_connect_timeout"], 0.5)
+        self.assertEqual(kwargs["socket_timeout"], 0.5)
 
     def test_the_helpers_connections_never_retry(self):
         # a SET NX retried after its reply was lost finds its own key; the settings say so
         # rather than count on redis-py's default
-        self.assertEqual(settings.CACHES['default']['OPTIONS']['retry'].get_retries(), 0)
-        pool = caches['default']._cache.get_client(write=True).connection_pool
+        self.assertEqual(
+            settings.CACHES["default"]["OPTIONS"]["retry"].get_retries(), 0
+        )
+        pool = caches["default"]._cache.get_client(write=True).connection_pool
         connection = pool.make_connection()
 
         self.assertEqual(connection.retry.get_retries(), 0)
@@ -1713,29 +1892,29 @@ class CacheSettingsTests(SimpleTestCase):
         self.assertFalse(connection.retry_on_error)
 
     def test_a_url_that_asks_for_retries_gets_none(self):
-        conf = settings.CACHES['default']
-        client = core_cache.RedisCacheClient([f"{conf['LOCATION']}?retry_on_timeout=true"],
-                                             **conf['OPTIONS'])
+        conf = settings.CACHES["default"]
+        client = core_cache.RedisCacheClient(
+            [f"{conf['LOCATION']}?retry_on_timeout=true"], **conf["OPTIONS"]
+        )
 
         connection = client.get_client(write=True).connection_pool.make_connection()
 
         self.assertEqual(connection.retry.get_retries(), 0)
 
-
     def test_timeouts_in_the_url_take_the_place_of_the_settings(self):
-        conf = settings.CACHES['default']
-        client = core_cache.RedisCacheClient([f"{conf['LOCATION']}?socket_timeout=0.1"],
-                                             **conf['OPTIONS'])
+        conf = settings.CACHES["default"]
+        client = core_cache.RedisCacheClient(
+            [f"{conf['LOCATION']}?socket_timeout=0.1"], **conf["OPTIONS"]
+        )
 
         kwargs = client.get_client().connection_pool.connection_kwargs
 
-        self.assertEqual(kwargs['socket_timeout'], 0.1)
-        self.assertEqual(kwargs['socket_connect_timeout'], 0.5)
+        self.assertEqual(kwargs["socket_timeout"], 0.1)
+        self.assertEqual(kwargs["socket_connect_timeout"], 0.5)
 
 
 class ProductionSettingsTests(SimpleTestCase):
-    """
-    ``config.settings.production`` in a process of its own: importing it here would change
+    """``config.settings.production`` in a process of its own: importing it here would change
     the ``CACHES`` of ``common.py`` that these tests run with.
     """
 
@@ -1770,77 +1949,108 @@ print(json.dumps({'backend': type(caches['default']).__name__, 'degraded': lease
 """
 
     def start(self, program=PROGRAM, **cache_env):
-        """
-        Run ``program`` under the settings with their required variables, none of which they
+        """Run ``program`` under the settings with their required variables, none of which they
         connect to at import, and ``cache_env``.
         """
         with tempfile.TemporaryDirectory() as media_root:
-            env = {'PATH': os.environ['PATH'], 'HOME': media_root,
-                   'DJANGO_SETTINGS_MODULE': 'config.settings.production',
-                   'DJANGO_SECRET_KEY': _name(), 'CHRIS_SUPERUSER_PASSWORD': _name(),
-                   'DJANGO_ALLOWED_HOSTS': '*', 'POSTGRES_DB': 'x', 'POSTGRES_USER': 'x',
-                   'POSTGRES_PASSWORD': _name(), 'DATABASE_HOST': 'x',
-                   'DATABASE_PORT': '5432', 'DATABASE_CONN_POOL': 'false',
-                   'STORAGE_ENV': 'fslink', 'MEDIA_ROOT': media_root,
-                   'CHRIS_STORE_URL': 'http://x/', 'NATS_ADDRESS': 'nats://x:4222',
-                   'PFDCM_ADDRESS': 'http://x:4005', 'CELERY_BROKER_URL': 'amqp://x:5672//',
-                   'DJANGO_SECURE_PROXY_SSL_HEADER': '',
-                   'DJANGO_USE_X_FORWARDED_HOST': 'false', 'AUTH_LDAP': 'false',
-                   'DISABLE_USER_ACCOUNT_CREATION': 'false', **cache_env}
+            env = {
+                "PATH": os.environ["PATH"],
+                "HOME": media_root,
+                "DJANGO_SETTINGS_MODULE": "config.settings.production",
+                "DJANGO_SECRET_KEY": _name(),
+                "CHRIS_SUPERUSER_PASSWORD": _name(),
+                "DJANGO_ALLOWED_HOSTS": "*",
+                "POSTGRES_DB": "x",
+                "POSTGRES_USER": "x",
+                "POSTGRES_PASSWORD": _name(),
+                "DATABASE_HOST": "x",
+                "DATABASE_PORT": "5432",
+                "DATABASE_CONN_POOL": "false",
+                "STORAGE_ENV": "fslink",
+                "MEDIA_ROOT": media_root,
+                "CHRIS_STORE_URL": "http://x/",
+                "NATS_ADDRESS": "nats://x:4222",
+                "PFDCM_ADDRESS": "http://x:4005",
+                "CELERY_BROKER_URL": "amqp://x:5672//",
+                "DJANGO_SECURE_PROXY_SSL_HEADER": "",
+                "DJANGO_USE_X_FORWARDED_HOST": "false",
+                "AUTH_LDAP": "false",
+                "DISABLE_USER_ACCOUNT_CREATION": "false",
+                **cache_env,
+            }
             return subprocess.run(  # nosec B603 nosemgrep - a literal program
-                [sys.executable, '-c', program], env=env, text=True,
-                capture_output=True, cwd=settings.BASE_DIR, timeout=60, check=False)
+                [sys.executable, "-c", program],
+                env=env,
+                text=True,
+                capture_output=True,
+                cwd=settings.BASE_DIR,
+                timeout=60,
+                check=False,
+            )
 
     def assertStarted(self, process, backend, degraded, connected):
         self.assertEqual(process.returncode, 0, process.stderr)
-        self.assertEqual(json.loads(process.stdout.splitlines()[-1]),
-                         {'backend': backend, 'degraded': degraded, 'connected': connected})
+        self.assertEqual(
+            json.loads(process.stdout.splitlines()[-1]),
+            {"backend": backend, "degraded": degraded, "connected": connected},
+        )
 
     def test_no_cache_url_stops_start_up(self):
-        for cache_env, says in (({}, '"CACHE_URL" not set'),
-                                ({'CACHE_URL': ''}, 'names no server')):
+        for cache_env, says in (
+            ({}, '"CACHE_URL" not set'),
+            ({"CACHE_URL": ""}, "names no server"),
+        ):
             with self.subTest(cache_env=cache_env):
-                process = self.start('import django; django.setup()', **cache_env)
+                process = self.start("import django; django.setup()", **cache_env)
 
                 self.assertNotEqual(process.returncode, 0)
-                self.assertIn('ImproperlyConfigured', process.stderr)
+                self.assertIn("ImproperlyConfigured", process.stderr)
                 self.assertIn(says, process.stderr)
 
     def test_a_cache_url_starts_with_that_cache(self):
-        process = self.start(CACHE_URL=settings.CACHES['default']['LOCATION'])
+        process = self.start(CACHE_URL=settings.CACHES["default"]["LOCATION"])
 
-        self.assertStarted(process, 'RedisCache', False, True)
-        self.assertNotIn('core.cache', process.stderr)
+        self.assertStarted(process, "RedisCache", False, True)
+        self.assertNotIn("core.cache", process.stderr)
 
     def test_the_credentials_of_the_cache_url_move_out_of_the_location(self):
         user, password = _name(), _name()
-        _raw().acl_setuser(user, enabled=True, passwords=[f'+{password}'], keys=['*'],
-                           categories=['+@all'])
+        _raw().acl_setuser(
+            user,
+            enabled=True,
+            passwords=[f"+{password}"],
+            keys=["*"],
+            categories=["+@all"],
+        )
         self.addCleanup(_raw().acl_deluser, user)
-        url = urlsplit(settings.CACHES['default']['LOCATION'])
+        url = urlsplit(settings.CACHES["default"]["LOCATION"])
         cache_url = url._replace(
-            netloc=f'{user}:{password}@{url.hostname}:{url.port or 6379}').geturl()
-        program = (self.PROGRAM.rstrip() + "\nfrom django.conf import settings\n"
-                   "conf = settings.CACHES['default']\n"
-                   "print(json.dumps({'location': conf['LOCATION'],"
-                   " 'password': conf['OPTIONS'].get('password')}))\n")
+            netloc=f"{user}:{password}@{url.hostname}:{url.port or 6379}"
+        ).geturl()
+        program = (
+            self.PROGRAM.rstrip() + "\nfrom django.conf import settings\n"
+            "conf = settings.CACHES['default']\n"
+            "print(json.dumps({'location': conf['LOCATION'],"
+            " 'password': conf['OPTIONS'].get('password')}))\n"
+        )
 
         process = self.start(program, CACHE_URL=cache_url)
 
         self.assertEqual(process.returncode, 0, process.stderr)
         lines = [json.loads(line) for line in process.stdout.splitlines()[-2:]]
-        self.assertFalse(lines[0]['degraded'])
-        self.assertEqual(lines[1], {'location': url.geturl(), 'password': password})
+        self.assertFalse(lines[0]["degraded"])
+        self.assertEqual(lines[1], {"location": url.geturl(), "password": password})
 
     def test_a_cache_url_for_a_server_that_is_down_only_warns(self):
-        process = self.start(CACHE_URL='redis://127.0.0.1:6390/0')
+        process = self.start(CACHE_URL="redis://127.0.0.1:6390/0")
 
-        self.assertStarted(process, 'RedisCache', True, True)
-        self.assertIn('starting without it', process.stderr)
+        self.assertStarted(process, "RedisCache", True, True)
+        self.assertIn("starting without it", process.stderr)
 
     def test_a_cache_url_for_the_brokers_server_stops_start_up(self):
-        process = self.start(CACHE_URL='redis://broker:6379/0',
-                             CELERY_BROKER_URL='redis://broker:6379/1')
+        process = self.start(
+            CACHE_URL="redis://broker:6379/0", CELERY_BROKER_URL="redis://broker:6379/1"
+        )
 
         self.assertNotEqual(process.returncode, 0)
         self.assertIn("the Celery broker's server", process.stderr)

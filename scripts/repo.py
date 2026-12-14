@@ -1,5 +1,4 @@
-"""
-What the development scripts share (lint.py, reformat.py, typecheck.py): running a tool,
+"""What the development scripts share (lint.py, reformat.py, typecheck.py): running a tool,
 git in the mounted checkout, the files a branch changed since its merge-base, the trees a
 check compares (the merge-base's and the working tree's), the issues found in them and
 their report.
@@ -29,9 +28,7 @@ RULE_WIDTH = 14
 
 
 class ToolError(Exception):
-    """
-    A tool that is missing or failed; ``status`` is its exit status when it ran.
-    """
+    """A tool that is missing or failed; ``status`` is its exit status when it ran."""
 
     def __init__(self, message, status=None):
         super().__init__(message)
@@ -39,23 +36,28 @@ class ToolError(Exception):
 
 
 def execute(cmd, cwd=".", text=True, stdin=None, env=None):
-    """
-    Run a command, giving it ``stdin`` and the environment ``env`` when set, and return
+    """Run a command, giving it ``stdin`` and the environment ``env`` when set, and return
     the finished process whatever its exit status.
     """
     try:
         return subprocess.run(  # nosec B603 nosemgrep - fixed argument lists, no shell
-            cmd, cwd=cwd, capture_output=True, text=text, check=False, input=stdin,
-            env=env
+            cmd,
+            cwd=cwd,
+            capture_output=True,
+            text=text,
+            check=False,
+            input=stdin,
+            env=env,
         )
     except FileNotFoundError:
-        raise ToolError(f"{cmd[0]} is not installed: the dev image predates it, "
-                        f"`just build` makes a new one") from None
+        raise ToolError(
+            f"{cmd[0]} is not installed: the dev image predates it, "
+            f"`just build` makes a new one"
+        ) from None
 
 
 def run(cmd, cwd=".", ok=(0, 1), text=True, label=None, stdin=None):
-    """
-    Run a command and return its stdout, giving it ``stdin`` when set; fail on an exit
+    """Run a command and return its stdout, giving it ``stdin`` when set; fail on an exit
     status not in ``ok``.
     """
     proc = execute(cmd, cwd, text, stdin)
@@ -64,8 +66,10 @@ def run(cmd, cwd=".", ok=(0, 1), text=True, label=None, stdin=None):
         stderr = proc.stderr if text else proc.stderr.decode(errors="replace")
         name = label or " ".join(cmd[:3])
 
-        raise ToolError(f"{name} exited {proc.returncode}: {stderr.strip()[-2000:]}",
-                        proc.returncode)
+        raise ToolError(
+            f"{name} exited {proc.returncode}: {stderr.strip()[-2000:]}",
+            proc.returncode,
+        )
     return proc.stdout
 
 
@@ -85,16 +89,14 @@ def git(*args, ok=(0,), text=True):
 
 
 def go_to_top():
-    """
-    Make the top of the repository the working directory: git and the tools take paths
+    """Make the top of the repository the working directory: git and the tools take paths
     from there.
     """
     os.chdir(git("rev-parse", "--show-toplevel").strip())
 
 
 def merge_base(ref):
-    """
-    The branch to compare with, ``ref`` or else origin/master or else master, and the
+    """The branch to compare with, ``ref`` or else origin/master or else master, and the
     merge-base of HEAD with it.
     """
     if ref is None:
@@ -106,53 +108,65 @@ def merge_base(ref):
     except ToolError as e:
         if e.status != 1:
             raise
-        raise ToolError(f"HEAD and {ref} share no commit: unrelated histories, or a "
-                        f"shallow clone (`git fetch --unshallow`)") from None
+        raise ToolError(
+            f"HEAD and {ref} share no commit: unrelated histories, or a "
+            f"shallow clone (`git fetch --unshallow`)"
+        ) from None
 
 
 def in_nested_repository(path):
-    """
-    Return True if ``path`` lies inside a nested Git repository or worktree.
+    """Return True if ``path`` lies inside a nested Git repository or worktree.
 
     For example, an agent's worktree under ``.claude/worktrees`` has a ``.git``
     file pointing to a host path invisible to the container, causing Git to
     treat all files inside it as untracked.
     """
-    return any((parent / ".git").exists() for parent in Path(path).parents
-               if parent != Path("."))
+    return any(
+        (parent / ".git").exists()
+        for parent in Path(path).parents
+        if parent != Path(".")
+    )
 
 
 def changed_files(base):
-    """
-    The files of the working tree changed since ``base``, uncommitted and untracked ones
+    """The files of the working tree changed since ``base``, uncommitted and untracked ones
     included, and the set of those git does not track. A deleted file drops out, a
     renamed one is new, and a file of a checkout nested in this one is left out.
     """
     # NUL-separated: no quoting of names with unusual characters
     changed = git("diff", "-z", "--name-only", "--no-renames", "--diff-filter=d", base)
 
-    untracked = {f for f in git("ls-files", "-z", "--others", "--exclude-standard")
-                 .split("\0") if f}
+    untracked = {
+        f
+        for f in git("ls-files", "-z", "--others", "--exclude-standard").split("\0")
+        if f
+    }
 
-    files = sorted({f for f in changed.split("\0") + list(untracked)
-                    if f and Path(f).is_file() and not in_nested_repository(f)})
+    files = sorted(
+        {
+            f
+            for f in changed.split("\0") + list(untracked)
+            if f and Path(f).is_file() and not in_nested_repository(f)
+        }
+    )
     return files, untracked & set(files)
 
 
 def deleted_files(base):
-    """
-    The files of ``base`` that the working tree no longer has, uncommitted deletions
+    """The files of ``base`` that the working tree no longer has, uncommitted deletions
     included; a renamed file's old name is one.
     """
     deleted = git("diff", "-z", "--name-only", "--no-renames", "--diff-filter=D", base)
-    return sorted(f for f in deleted.split("\0")
-                  if f and not Path(f).exists() and not in_nested_repository(f))
+    return sorted(
+        f
+        for f in deleted.split("\0")
+        if f and not Path(f).exists() and not in_nested_repository(f)
+    )
 
 
 @dataclass(frozen=True)
 class Issue:
-    """
-    An issue a check found, keyed as Codacy keys one: file, rule, source line text and
+    """An issue a check found, keyed as Codacy keys one: file, rule, source line text and
     message, so that an issue whose line only moved stays the same issue.
     """
 
@@ -165,8 +179,7 @@ class Issue:
 
 
 class Tree:
-    """
-    A checkout of the repository: the working tree, a copy of it or an extracted commit.
+    """A checkout of the repository: the working tree, a copy of it or an extracted commit.
     A ``frozen`` tree does not change, so each check's results on it are kept.
     """
 
@@ -202,8 +215,7 @@ class Tree:
 
 
 def working_tree_copy(dest):
-    """
-    Copy into ``dest`` the files git lists of the working tree (tracked and untracked, not
+    """Copy into ``dest`` the files git lists of the working tree (tracked and untracked, not
     ignored; deleted ones and those of a checkout nested in this one left out), the same
     files ``git archive`` gives of a commit, and return the copy as a Tree.
     """
@@ -223,8 +235,7 @@ def working_tree_copy(dest):
 
 @dataclass
 class Branch:
-    """
-    The files changed and deleted since the merge-base, and the merge-base's tree to
+    """The files changed and deleted since the merge-base, and the merge-base's tree to
     compare with.
     """
 
@@ -254,8 +265,7 @@ class Branch:
 
 
 def list_issues(branch, issues, new, show_all, *, command, gate, unsure=(), scope=None):
-    """
-    Print the new issues, or with ``show_all`` all of ``issues`` (the new ones marked
+    """Print the new issues, or with ``show_all`` all of ``issues`` (the new ones marked
     ``*``), and the ``unsure`` ones (marked ``?``). Then print how many are new and
     ``gate``, or, when none is, how many older ones there are and the ``just <command>
     --all`` that lists them. ``new`` and ``unsure`` hold items of ``issues``, told apart
@@ -273,8 +283,13 @@ def list_issues(branch, issues, new, show_all, *, command, gate, unsure=(), scop
             path = issue.path
             print(f"\n{path}")
 
-        mark = ("?" if id(issue) in unsure_ids
-                else "*" if show_all and id(issue) in new_ids else " ")
+        mark = (
+            "?"
+            if id(issue) in unsure_ids
+            else "*"
+            if show_all and id(issue) in new_ids
+            else " "
+        )
 
         print(f" {mark}{issue.line:>5}  {issue.rule:<{width}} {issue.message}")
 
@@ -285,11 +300,15 @@ def list_issues(branch, issues, new, show_all, *, command, gate, unsure=(), scop
     where = f"{changed} files changed since {branch.base[:10]} ({branch.ref})"
     where = f"{scope}, {where}" if scope else where
 
-    print(f"\n{len(new)} new issues in {where}" if new else f"\nNo new issues in {where}")
+    print(
+        f"\n{len(new)} new issues in {where}" if new else f"\nNo new issues in {where}"
+    )
 
     if new:
         print(gate + (" (* above)" if show_all else ""))
     elif len(issues) > len(unsure) and not show_all:
         older = "of the changed files" if scope else "there"
-        print(f"{len(issues) - len(unsure)} issues {older} predate the branch: "
-              f"`just {command} --all` lists them")
+        print(
+            f"{len(issues) - len(unsure)} issues {older} predate the branch: "
+            f"`just {command} --all` lists them"
+        )

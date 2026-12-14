@@ -1,5 +1,4 @@
-"""
-The OFAT (one-factor-at-a-time) escalation engine (pure control flow).
+"""The OFAT (one-factor-at-a-time) escalation engine (pure control flow).
 
 For each topology/axis it runs the scenario at levels 1, 2, 4, 8 ... up to a cap,
 repeating ``repeat`` times per level, until a hard failure marks the breaking point.
@@ -17,8 +16,7 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 
-from .models import (BreakingPoint, LevelResult, ScenarioParams, ScenarioResult,
-                     Verdict)
+from .models import BreakingPoint, LevelResult, ScenarioParams, ScenarioResult, Verdict
 
 
 RunScenario = Callable[[ScenarioParams], ScenarioResult]
@@ -33,9 +31,7 @@ _WORST_FIRST = (Verdict.FAIL, Verdict.DEGRADED, Verdict.PASS)
 
 
 def aggregate_verdict(repeats: list[ScenarioResult]) -> tuple[Verdict, tuple[str, ...]]:
-    """
-    Worst-of across repeats; criteria unioned from the repeats at that verdict.
-    """
+    """Worst-of across repeats; criteria unioned from the repeats at that verdict."""
     verdicts = {r.classification.verdict for r in repeats}
     worst = next(v for v in _WORST_FIRST if v in verdicts)
     criteria: list[str] = []
@@ -45,17 +41,22 @@ def aggregate_verdict(repeats: list[ScenarioResult]) -> tuple[Verdict, tuple[str
             for c in r.classification.criteria:
                 if c not in criteria:
                     criteria.append(c)
-    
+
     return worst, tuple(criteria)
 
 
-def escalate_axis(topology: str, axis: str, cap: int, repeat: int,
-                  run_scenario: RunScenario, make_params: MakeParams,
-                  on_level: Optional[LevelHook] = None,
-                  on_fail: Optional[LevelHook] = None,
-                  step: int = 2,
-                  ) -> tuple[list[LevelResult], Optional[BreakingPoint]]:
-    
+def escalate_axis(
+    topology: str,
+    axis: str,
+    cap: int,
+    repeat: int,
+    run_scenario: RunScenario,
+    make_params: MakeParams,
+    on_level: Optional[LevelHook] = None,
+    on_fail: Optional[LevelHook] = None,
+    step: int = 2,
+) -> tuple[list[LevelResult], Optional[BreakingPoint]]:
+
     levels: list[LevelResult] = []
     level = 1
 
@@ -64,10 +65,10 @@ def escalate_axis(topology: str, axis: str, cap: int, repeat: int,
 
         for i in range(repeat):
             repeats.append(run_scenario(make_params(topology, axis, level, i)))
-  
+
             if repeats[-1].classification.verdict is Verdict.FAIL:
-                break                   # short-circuit: don't hammer a failing system
-        
+                break  # short-circuit: don't hammer a failing system
+
         verdict, criteria = aggregate_verdict(repeats)
         result = LevelResult(topology, axis, level, verdict, criteria, repeats)
         levels.append(result)
@@ -80,19 +81,21 @@ def escalate_axis(topology: str, axis: str, cap: int, repeat: int,
                 on_fail(result)
 
             return levels, BreakingPoint(topology, axis, level, criteria)
-        
+
         level *= step
     return levels, None
 
 
-def run(topology_axes: dict[str, dict[str, int]], repeat: int,
-        run_scenario: RunScenario, make_params: MakeParams,
-        on_level: Optional[LevelHook] = None,
-        on_fail: Optional[LevelHook] = None,
-        step_for: Optional[StepFor] = None,
-        ) -> tuple[list[LevelResult], list[BreakingPoint]]:
-    """
-    Sweep every (topology, axis) in the tier, collecting levels and breaking points.
+def run(
+    topology_axes: dict[str, dict[str, int]],
+    repeat: int,
+    run_scenario: RunScenario,
+    make_params: MakeParams,
+    on_level: Optional[LevelHook] = None,
+    on_fail: Optional[LevelHook] = None,
+    step_for: Optional[StepFor] = None,
+) -> tuple[list[LevelResult], list[BreakingPoint]]:
+    """Sweep every (topology, axis) in the tier, collecting levels and breaking points.
 
     ``step_for(axis)`` selects the escalation multiplier per axis (binary ×2 by default;
     ``file_count`` escalates by decade ×10 — see ``config.step_for``).
@@ -103,12 +106,20 @@ def run(topology_axes: dict[str, dict[str, int]], repeat: int,
 
     for topology, axes in topology_axes.items():
         for axis, cap in axes.items():
-            levels, bp = escalate_axis(topology, axis, cap, repeat, run_scenario,
-                                       make_params, on_level, on_fail,
-                                       step=step_for(axis))
+            levels, bp = escalate_axis(
+                topology,
+                axis,
+                cap,
+                repeat,
+                run_scenario,
+                make_params,
+                on_level,
+                on_fail,
+                step=step_for(axis),
+            )
             all_levels.extend(levels)
 
             if bp is not None:
                 breaking.append(bp)
-                
+
     return all_levels, breaking

@@ -1,5 +1,4 @@
-"""
-Thin, measured Collection+JSON HTTP adapter for CUBE.
+"""Thin, measured Collection+JSON HTTP adapter for CUBE.
 
 This is the harness's transport layer and the seam a future Locust layer would share.
 Every call is timed and tagged by endpoint class and a ``RequestRecord`` is emitted to
@@ -57,25 +56,22 @@ class HttpResult:
 
 
 def _template(data: dict) -> dict:
-    """
-    Wrap a flat dict as a Collection+JSON write template.
-    """
-    return {"template": {"data": [{"name": k, "value": _value(v)}
-                                  for k, v in data.items()]}}
+    """Wrap a flat dict as a Collection+JSON write template."""
+    return {
+        "template": {"data": [{"name": k, "value": _value(v)} for k, v in data.items()]}
+    }
 
 
 def _value(v):
     if isinstance(v, str):
         return v
     if isinstance(v, bool):
-        return "true" if v else "false"   # CUBE/JSON expects lowercase booleans
+        return "true" if v else "false"  # CUBE/JSON expects lowercase booleans
     return str(v)
 
 
 def _total(payload: Optional[dict]) -> int:
-    """
-    Read the non-standard ``total`` count CUBE adds to a Collection+JSON list.
-    """
+    """Read the non-standard ``total`` count CUBE adds to a Collection+JSON list."""
     return int(((payload or {}).get("collection", {}) or {}).get("total", 0) or 0)
 
 
@@ -100,9 +96,16 @@ def _next_link(payload: Optional[dict]) -> Optional[str]:
 
 
 class ChrisApi:
-    def __init__(self, base_url: str, username: str, password: str, *,
-                 timeout: float = 30.0, observer: Optional[Observer] = None,
-                 pool_maxsize: int = 128):
+    def __init__(
+        self,
+        base_url: str,
+        username: str,
+        password: str,
+        *,
+        timeout: float = 30.0,
+        observer: Optional[Observer] = None,
+        pool_maxsize: int = 128,
+    ):
         self.base = base_url.rstrip("/") + "/"
         self.timeout = timeout
         self._observe = observer or (lambda r: None)
@@ -123,34 +126,32 @@ class ChrisApi:
 
     @property
     def auth_mode(self) -> str:
-        """
-        ``token`` once a DRF token is held; ``basic`` while falling back.
-        """
+        """``token`` once a DRF token is held; ``basic`` while falling back."""
         return "token" if self._token else "basic"
 
     # -- authentication ---------------------------------------------------------------
 
     def _ensure_token(self) -> None:
-        """
-        Fetch the DRF token once (thread-safe). Connection errors are retried on the
+        """Fetch the DRF token once (thread-safe). Connection errors are retried on the
         next call (the stack may still be starting); a 4xx means token auth is refused,
         so stop asking and stay on Basic for the rest of the run.
         """
         if self._token or self._token_refused:
             return
-        
+
         with self._auth_lock:
             if self._token or self._token_refused:
                 return
-            
+
             t0 = time.perf_counter()
             status, error = 0, None
-            
+
             try:
-                resp = self.session.post(self.base + "auth-token/",
-                                         json={"username": self._username,
-                                               "password": self._password},
-                                         timeout=self.timeout)
+                resp = self.session.post(
+                    self.base + "auth-token/",
+                    json={"username": self._username, "password": self._password},
+                    timeout=self.timeout,
+                )
                 status = resp.status_code
 
                 if 200 <= status < 300:
@@ -163,14 +164,29 @@ class ChrisApi:
             except requests.RequestException as exc:
                 error = str(exc)
 
-            self._observe(RequestRecord("auth", "POST", status,
-                                        (time.perf_counter() - t0) * 1000.0,
-                                        self._token is not None, time.time(), error))
+            self._observe(
+                RequestRecord(
+                    "auth",
+                    "POST",
+                    status,
+                    (time.perf_counter() - t0) * 1000.0,
+                    self._token is not None,
+                    time.time(),
+                    error,
+                )
+            )
 
     # -- core measured request -------------------------------------------------------
 
-    def _call(self, endpoint_class: str, method: str, url: str, *,
-              body: Optional[dict] = None, params: Optional[dict] = None) -> HttpResult:
+    def _call(
+        self,
+        endpoint_class: str,
+        method: str,
+        url: str,
+        *,
+        body: Optional[dict] = None,
+        params: Optional[dict] = None,
+    ) -> HttpResult:
         self._ensure_token()
         headers = {"Accept": CJ}
         data = None
@@ -183,10 +199,15 @@ class ChrisApi:
         status, error, payload = 0, None, None
 
         try:
-            resp = self.session.request(method, url, data=data, params=params,
-                                        headers=headers, timeout=self.timeout,
-                                        auth=(None if self._token else
-                                              (self._username, self._password)))
+            resp = self.session.request(
+                method,
+                url,
+                data=data,
+                params=params,
+                headers=headers,
+                timeout=self.timeout,
+                auth=(None if self._token else (self._username, self._password)),
+            )
             status = resp.status_code
             ok = 200 <= status < 300
 
@@ -198,8 +219,11 @@ class ChrisApi:
             ok, status, error = False, 0, str(exc)
 
         latency_ms = (time.perf_counter() - t0) * 1000.0
-        self._observe(RequestRecord(endpoint_class, method, status, latency_ms, ok,
-                                    time.time(), error))
+        self._observe(
+            RequestRecord(
+                endpoint_class, method, status, latency_ms, ok, time.time(), error
+            )
+        )
         return HttpResult(ok, status, latency_ms, payload, _items(payload), error)
 
     # -- public API ------------------------------------------------------------------
@@ -211,16 +235,21 @@ class ChrisApi:
         return _total(self._call("list", "GET", self.base, params={"limit": 1}).payload)
 
     def instance_count(self) -> int:
-        return _total(self._call("list", "GET", self.base + "plugins/instances/",
-                                 params={"limit": 1}).payload)
+        return _total(
+            self._call(
+                "list", "GET", self.base + "plugins/instances/", params={"limit": 1}
+            ).payload
+        )
 
     def file_count(self) -> int:
-        return _total(self._call("list", "GET", self.base + "userfiles/",
-                                 params={"limit": 1}).payload)
+        return _total(
+            self._call(
+                "list", "GET", self.base + "userfiles/", params={"limit": 1}
+            ).payload
+        )
 
     def totals(self) -> Optional[dict]:
-        """
-        The numbers of feeds and of plugin instances, or None when a request for either
+        """The numbers of feeds and of plugin instances, or None when a request for either
         fails, which ``feed_count`` and ``instance_count`` read as 0.
         """
         counts = {}
@@ -236,8 +265,7 @@ class ChrisApi:
         return counts
 
     def get_plugin(self, name: str) -> dict:
-        """
-        Resolve a plugin by name and return the selected version's provenance.
+        """Resolve a plugin by name and return the selected version's provenance.
 
         Searches ``plugins/search/?name_exact=`` and selects the first match — CUBE
         orders plugins by ``('meta', '-version')`` so this is the highest-sorting
@@ -246,18 +274,28 @@ class ChrisApi:
         each workload plugin has exactly one since CUBE itself resolves
         ``pl-topologicalcopy`` by name too.
         """
-        r = self._call("list", "GET", self.base + "plugins/search/",
-                       params={"name_exact": name})
+        r = self._call(
+            "list", "GET", self.base + "plugins/search/", params={"name_exact": name}
+        )
 
         if not r.ok or not r.items:
-            raise ChrisApiError(r if not r.ok else HttpResult(
-                False, 404, r.latency_ms, None, [], f"plugin not found: {name}"))
+            raise ChrisApiError(
+                r
+                if not r.ok
+                else HttpResult(
+                    False, 404, r.latency_ms, None, [], f"plugin not found: {name}"
+                )
+            )
 
         sel = r.items[0]
-        return {"id": int(sel["id"]), "name": sel.get("name", name),
-                "version": sel.get("version"), "dock_image": sel.get("dock_image"),
-                "matches": len(r.items),
-                "installed_versions": [item.get("version") for item in r.items]}
+        return {
+            "id": int(sel["id"]),
+            "name": sel.get("name", name),
+            "version": sel.get("version"),
+            "dock_image": sel.get("dock_image"),
+            "matches": len(r.items),
+            "installed_versions": [item.get("version") for item in r.items],
+        }
 
     def get_plugin_id(self, name: str) -> int:
         return self.get_plugin(name)["id"]
@@ -270,10 +308,10 @@ class ChrisApi:
             raise ChrisApiError(r)
         return r.items[0]
 
-    def get_feed_instances(self, feed_id: int, *, limit: int = 200, **filters) -> list[dict]:
-        """
-        All plugin instances of a feed (follows pagination). Tagged as ``poll``.
-        """
+    def get_feed_instances(
+        self, feed_id: int, *, limit: int = 200, **filters
+    ) -> list[dict]:
+        """All plugin instances of a feed (follows pagination). Tagged as ``poll``."""
         params = {"feed_id": feed_id, "limit": limit, **filters}
         url = self.base + "plugins/instances/search/"
         items: list[dict] = []
@@ -281,10 +319,10 @@ class ChrisApi:
         while url:
             r = self._call("poll", "GET", url, params=params)
             params = None  # subsequent 'next' hrefs already carry the query
-            
+
             if not r.ok:
                 break
-            
+
             items.extend(r.items)
             url = _next_link(r.payload)
         return items

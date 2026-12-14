@@ -1,5 +1,4 @@
-"""
-Pure topology builders.
+"""Pure topology builders.
 
 Each builder returns a :class:`~benchmarks.models.Topology` — an ordered tuple of
 :class:`~benchmarks.models.NodeSpec` (parents always precede children) plus the shape
@@ -68,8 +67,7 @@ def _ts(
 
 
 def constant_data_filters(branches: int) -> tuple[str, ...]:
-    """
-    One ``filter`` regex per branch of a merge. Together they keep one copy of each file
+    """One ``filter`` regex per branch of a merge. Together they keep one copy of each file
     of the layer: from branch ``b``, the files whose index ends in a digit ``d`` with
     ``d % branches == b`` (dbg-bigfiles names its files ``file-<n>.dat``, n from 0, and
     simpledsapp only prefixes the names). Branches past the tenth keep none (``(?!)``
@@ -87,32 +85,41 @@ def constant_data_filters(branches: int) -> tuple[str, ...]:
     )
 
 
-def build_linear(depth: int, file_count: int, file_size: str,
-                 sleep_length: float = 0) -> Topology:
-    """
-    root -> ds -> ds -> ... (``depth`` downstream ds nodes).
-    """
+def build_linear(
+    depth: int, file_count: int, file_size: str, sleep_length: float = 0
+) -> Topology:
+    """Root -> ds -> ds -> ... (``depth`` downstream ds nodes)."""
     if depth < 1:
         raise ValueError("linear depth must be >= 1")
-    
+
     nodes = [_root(file_count, file_size)]
 
     for i in range(depth):
         nodes.append(_ds(f"ds{i}", nodes[-1], sleep_length))
 
-    return Topology(kind="linear", nodes=tuple(nodes),
-                    params={"depth": depth, "file_count": file_count,
-                            "file_size": file_size, "sleep_length": sleep_length})
+    return Topology(
+        kind="linear",
+        nodes=tuple(nodes),
+        params={
+            "depth": depth,
+            "file_count": file_count,
+            "file_size": file_size,
+            "sleep_length": sleep_length,
+        },
+    )
 
 
-def build_fanout_fanin(branches: int, file_count: int, file_size: str,
-                       sleep_length: float = 0, merges: int = 1) -> Topology:
-    """
-    root -> [ds x branches] -> [ts x merges] (each ts merges all branches).
-    """
+def build_fanout_fanin(
+    branches: int,
+    file_count: int,
+    file_size: str,
+    sleep_length: float = 0,
+    merges: int = 1,
+) -> Topology:
+    """Root -> [ds x branches] -> [ts x merges] (each ts merges all branches)."""
     if branches < 1:
         raise ValueError("branches must be >= 1")
-    
+
     if merges < 1:
         raise ValueError("merges must be >= 1")
 
@@ -123,10 +130,17 @@ def build_fanout_fanin(branches: int, file_count: int, file_size: str,
     for m in range(merges):
         nodes.append(_ts(f"merge{m}", branch_nodes))
 
-    return Topology(kind="fanout_fanin", nodes=tuple(nodes),
-                    params={"branches": branches, "merges": merges,
-                            "file_count": file_count, "file_size": file_size,
-                            "sleep_length": sleep_length})
+    return Topology(
+        kind="fanout_fanin",
+        nodes=tuple(nodes),
+        params={
+            "branches": branches,
+            "merges": merges,
+            "file_count": file_count,
+            "file_size": file_size,
+            "sleep_length": sleep_length,
+        },
+    )
 
 
 def build_layered_diamond(
@@ -137,8 +151,7 @@ def build_layered_diamond(
     sleep_length: float = 0,
     constant_data: bool = False,
 ) -> Topology:
-    """
-    root -> (fan-out ``branches`` -> merge) repeated ``layers`` times.
+    """Root -> (fan-out ``branches`` -> merge) repeated ``layers`` times.
 
     Each merge collects every file of its branches, so the data grows by ``branches``
     at each layer (``diamond``). With ``constant_data`` each branch's filter keeps its
@@ -147,7 +160,7 @@ def build_layered_diamond(
     """
     if branches < 1:
         raise ValueError("branches must be >= 1")
-    
+
     if layers < 1:
         raise ValueError("layers must be >= 1")
 
@@ -177,14 +190,13 @@ def build_layered_diamond(
 
 
 def max_width(topology: Topology) -> int:
-    """
-    The most nodes of one topology that can run at once: the largest number at one depth
+    """The most nodes of one topology that can run at once: the largest number at one depth
     (the longest path from the root). Every node of a depth here shares the parents of the
     others, so no two depths overlap and this is the exact bound.
     """
     depth: dict[str, int] = {}
 
-    for node in topology.nodes:      # parents precede children
+    for node in topology.nodes:  # parents precede children
         depth[node.key] = 1 + max((depth[p] for p in node.parents), default=-1)
 
     widths: dict[int, int] = {}
@@ -195,15 +207,19 @@ def max_width(topology: Topology) -> int:
 
 
 def build(kind: str, params) -> Topology:
-    """
-    Dispatch to a builder by topology kind using a ``ScenarioParams``-like object.
-    """
+    """Dispatch to a builder by topology kind using a ``ScenarioParams``-like object."""
     if kind == "linear":
-        return build_linear(params.depth, params.file_count, params.file_size,
-                             params.sleep_length)
+        return build_linear(
+            params.depth, params.file_count, params.file_size, params.sleep_length
+        )
     if kind == "fanout_fanin":
-        return build_fanout_fanin(params.branches, params.file_count, params.file_size,
-                                  params.sleep_length, params.merges)
+        return build_fanout_fanin(
+            params.branches,
+            params.file_count,
+            params.file_size,
+            params.sleep_length,
+            params.merges,
+        )
     if kind in ("diamond", "diamond_constant"):
         return build_layered_diamond(
             params.branches,

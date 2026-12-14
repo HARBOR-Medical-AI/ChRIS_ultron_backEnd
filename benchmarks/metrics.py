@@ -1,5 +1,4 @@
-"""
-Metric aggregation (pure math) and the thread-safe ``MetricSink``.
+"""Metric aggregation (pure math) and the thread-safe ``MetricSink``.
 
 Adapters (``chris_api``, ``stats_sampler``) emit ``RequestRecord`` / ``ResourceSample``
 events into a ``MetricSink``; the pure functions here roll those — plus the poller's
@@ -15,23 +14,27 @@ from collections import defaultdict
 from typing import Iterable, Optional
 
 from .broker import STATUS_QUEUE
-from .models import (PHASE_ORDER, QueueSample, RequestRecord, ResourceSample,
-                     StatusTimeline)
+from .models import (
+    PHASE_ORDER,
+    QueueSample,
+    RequestRecord,
+    ResourceSample,
+    StatusTimeline,
+)
 
 
 # --- statistics helpers ---------------------------------------------------------------
 
+
 def percentile(values: list[float], p: float) -> float:
-    """
-    Linear-interpolated percentile (p in [0, 100]). 0.0 for empty input.
-    """
+    """Linear-interpolated percentile (p in [0, 100]). 0.0 for empty input."""
     if not values:
         return 0.0
-    
+
     xs = sorted(values)
     if len(xs) == 1:
         return xs[0]
-    
+
     k = (len(xs) - 1) * (p / 100.0)
     lo, hi = math.floor(k), math.ceil(k)
 
@@ -46,10 +49,9 @@ def _mean(values: list[float]) -> float:
 
 # --- collection point -----------------------------------------------------------------
 
+
 class MetricSink:
-    """
-    Thread-safe collection point for measurement events emitted by adapters.
-    """
+    """Thread-safe collection point for measurement events emitted by adapters."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -84,10 +86,11 @@ class MetricSink:
 
 # --- RED (control plane) --------------------------------------------------------------
 
-def red_rollup(records: Iterable[RequestRecord],
-               exclude_classes: Iterable[str] = ("poll",)) -> dict:
-    """
-    Rate/Errors/Duration per endpoint class, plus an overall summary.
+
+def red_rollup(
+    records: Iterable[RequestRecord], exclude_classes: Iterable[str] = ("poll",)
+) -> dict:
+    """Rate/Errors/Duration per endpoint class, plus an overall summary.
 
     ``poll`` requests (the harness's own observation traffic) are excluded from the
     workload view by default so they don't pollute latency percentiles.
@@ -133,10 +136,9 @@ def _timespan(records: list[RequestRecord]) -> float:
 
 # --- makespan & phase decomposition (orchestration) -----------------------------------
 
+
 def phase_durations(timeline: StatusTimeline) -> dict[str, float]:
-    """
-    Seconds spent in each active phase, from first-seen timestamps.
-    """
+    """Seconds spent in each active phase, from first-seen timestamps."""
     seen = timeline.first_seen
     ordered = [(s, seen[s]) for s in PHASE_ORDER if s in seen]
 
@@ -153,9 +155,11 @@ def phase_durations(timeline: StatusTimeline) -> dict[str, float]:
 
 
 def terminal_ts(timeline: StatusTimeline) -> Optional[float]:
-    finals = [timeline.first_seen[s] for s in
-              ("finishedSuccessfully", "finishedWithError", "cancelled")
-              if s in timeline.first_seen]
+    finals = [
+        timeline.first_seen[s]
+        for s in ("finishedSuccessfully", "finishedWithError", "cancelled")
+        if s in timeline.first_seen
+    ]
     return min(finals) if finals else None
 
 
@@ -168,8 +172,7 @@ def instance_makespan(timeline: StatusTimeline) -> Optional[float]:
 
 
 def timelines_rollup(timelines: list[StatusTimeline]) -> dict:
-    """
-    Per-phase distribution, makespan distribution, final-status counts, and a
+    """Per-phase distribution, makespan distribution, final-status counts, and a
     max-concurrency (Little's Law) estimate across instances.
     """
     phase_samples: dict[str, list[float]] = defaultdict(list)
@@ -188,18 +191,22 @@ def timelines_rollup(timelines: list[StatusTimeline]) -> dict:
             final_counts[tl.final_status] += 1
 
     phases = {
-        phase: {"mean_s": round(_mean(v), 2),
-                "p50_s": round(percentile(v, 50), 2),
-                "p95_s": round(percentile(v, 95), 2)}
+        phase: {
+            "mean_s": round(_mean(v), 2),
+            "p50_s": round(percentile(v, 50), 2),
+            "p95_s": round(percentile(v, 95), 2),
+        }
         for phase, v in phase_samples.items()
     }
 
-    completed = sum(final_counts.get(s, 0) for s in
-                    ("finishedSuccessfully", "finishedWithError", "cancelled"))
-    
+    completed = sum(
+        final_counts.get(s, 0)
+        for s in ("finishedSuccessfully", "finishedWithError", "cancelled")
+    )
+
     span = _timelines_span(timelines)
     throughput = round(completed / span, 3) if span > 0 else 0.0
-    
+
     return {
         "instances": len(timelines),
         "phases": phases,
@@ -220,8 +227,7 @@ _NOT_STARTED = frozenset({"created", "waiting", "cancelled"})
 
 
 def cancel_evidence(timelines: list[StatusTimeline]) -> dict:
-    """
-    The ids of two kinds of cancellation that only a lost update explains (HARBOR-planning
+    """The ids of two kinds of cancellation that only a lost update explains (HARBOR-planning
     #152), each sorted:
 
     * ``orphan_cancels``: instances cancelled, with no error code of their own and no job
@@ -242,39 +248,48 @@ def cancel_evidence(timelines: list[StatusTimeline]) -> dict:
     orphans, masked = [], []
 
     for tl in timelines:
-        seen = [status for status, _ in (tl.history or sorted(tl.first_seen.items(),
-                                                               key=lambda item: item[1]))]
+        seen = [
+            status
+            for status, _ in (
+                tl.history or sorted(tl.first_seen.items(), key=lambda item: item[1])
+            )
+        ]
 
-        if "cancelled" in seen and set(seen[seen.index("cancelled"):]) != {"cancelled"}:
+        if "cancelled" in seen and set(seen[seen.index("cancelled") :]) != {
+            "cancelled"
+        }:
             masked.append(tl.instance_id)
 
-        if (tl.final_status != "cancelled" or tl.error_code or tl.submitted
-                or not tl.parent_ids or set(tl.first_seen) - _NOT_STARTED):
+        if (
+            tl.final_status != "cancelled"
+            or tl.error_code
+            or tl.submitted
+            or not tl.parent_ids
+            or set(tl.first_seen) - _NOT_STARTED
+        ):
             continue
 
         parents = [by_id.get(p) for p in tl.parent_ids]
 
-        if all(p is not None and p.final_status == "finishedSuccessfully"
-               for p in parents):
+        if all(
+            p is not None and p.final_status == "finishedSuccessfully" for p in parents
+        ):
             orphans.append(tl.instance_id)
     return {"orphan_cancels": sorted(orphans), "masked_cancels": sorted(masked)}
 
 
 def _timelines_span(timelines: list[StatusTimeline]) -> float:
-    """
-    Wall-clock span from the first observed status to the last terminal status.
-    """
+    """Wall-clock span from the first observed status to the last terminal status."""
     starts = [min(tl.first_seen.values()) for tl in timelines if tl.first_seen]
     ends = [e for e in (terminal_ts(tl) for tl in timelines) if e is not None]
-    
+
     if not starts or not ends:
         return 0.0
     return max(ends) - min(starts)
 
 
 def max_concurrent_active(timelines: list[StatusTimeline]) -> int:
-    """
-    Peak number of simultaneously-active instances, by sweeping
+    """Peak number of simultaneously-active instances, by sweeping
     (created -> terminal) intervals.
     """
     events: list[tuple[float, int]] = []
@@ -287,10 +302,10 @@ def max_concurrent_active(timelines: list[StatusTimeline]) -> int:
         end = terminal_ts(tl)
         events.append((start, +1))
         events.append((end if end is not None else float("inf"), -1))
-    
+
     events.sort()
     cur = peak = 0
-    
+
     for _, delta in events:
         cur += delta
         peak = max(peak, cur)
@@ -311,8 +326,7 @@ FRESH_MARGIN_S = 0.5
 
 
 def pending_ttl_s(env=None) -> float:
-    """
-    The status checks' lifetime in the run: CUBE_CELERY_PENDING_TTL as the envelope sets it
+    """The status checks' lifetime in the run: CUBE_CELERY_PENDING_TTL as the envelope sets it
     for both the stack and the harness, else its default.
     """
     env = os.environ if env is None else env
@@ -322,9 +336,10 @@ def pending_ttl_s(env=None) -> float:
         return PENDING_TTL_S
 
 
-def queue_rollup(samples: list[QueueSample], pending_ttl: float = PENDING_TTL_S) -> dict:
-    """
-    Peak/mean depth per Celery queue — sustained growth means the workers are the
+def queue_rollup(
+    samples: list[QueueSample], pending_ttl: float = PENDING_TTL_S
+) -> dict:
+    """Peak/mean depth per Celery queue — sustained growth means the workers are the
     bottleneck for that queue's task class. The ``status`` queue, whose oldest message's
     wait the sampler reads, also gets ``depth_peak_fresh``: its peak over the samples in
     which no message was within FRESH_MARGIN_S of outliving ``pending_ttl`` (the run's
@@ -334,7 +349,7 @@ def queue_rollup(samples: list[QueueSample], pending_ttl: float = PENDING_TTL_S)
     queue held messages but no wait could be read (messages without CUBE's stamp).
     """
     by_queue: dict[str, list[QueueSample]] = defaultdict(list)
-    
+
     for s in samples:
         by_queue[s.queue].append(s)
 
@@ -342,22 +357,32 @@ def queue_rollup(samples: list[QueueSample], pending_ttl: float = PENDING_TTL_S)
 
     for queue, queue_samples in by_queue.items():
         depths = [s.depth for s in queue_samples]
-        rollup[queue] = {"depth_peak": max(depths), "depth_mean": round(_mean(depths), 1),
-                         "samples": len(depths)}
+        rollup[queue] = {
+            "depth_peak": max(depths),
+            "depth_mean": round(_mean(depths), 1),
+            "samples": len(depths),
+        }
 
-        if queue == STATUS_QUEUE and (max(depths) == 0 or any(
-                s.waited_s is not None for s in queue_samples)):
-            fresh = [s.depth for s in queue_samples if s.depth == 0 or (
-                s.waited_s is not None and s.waited_s < pending_ttl - FRESH_MARGIN_S)]
+        if queue == STATUS_QUEUE and (
+            max(depths) == 0 or any(s.waited_s is not None for s in queue_samples)
+        ):
+            fresh = [
+                s.depth
+                for s in queue_samples
+                if s.depth == 0
+                or (
+                    s.waited_s is not None and s.waited_s < pending_ttl - FRESH_MARGIN_S
+                )
+            ]
             rollup[queue]["depth_peak_fresh"] = max(fresh, default=0)
     return rollup
 
 
 # --- USE (resources) ------------------------------------------------------------------
 
+
 def resource_rollup(samples: list[ResourceSample]) -> dict:
-    """
-    Peak/mean CPU% over the readings that have a CPU window (``None`` without one),
+    """Peak/mean CPU% over the readings that have a CPU window (``None`` without one),
     peak memory with and without the page cache, the block I/O and CPU throttling in the
     scenario's window, and peak pids, per container.
     """
@@ -391,8 +416,7 @@ def resource_rollup(samples: list[ResourceSample]) -> dict:
 
 
 def counter_increase(samples: list[ResourceSample], counter: str) -> int:
-    """
-    How much a counter that runs from the container's start grew over time-ordered
+    """How much a counter that runs from the container's start grew over time-ordered
     ``samples``: the sum of its increases between consecutive readings of one start. A
     pair across a restart (the sampler inspects the start time again after one) is left
     out, so that the counter's climb from zero after it is not counted from the value

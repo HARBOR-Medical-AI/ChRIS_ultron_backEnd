@@ -1,5 +1,4 @@
-"""
-Report the issues Codacy would flag as new on this branch and fix the ones Ruff can.
+"""Report the issues Codacy would flag as new on this branch and fix the ones Ruff can.
 
 Codacy fails a pull request on any issue that its merge-base (git) does not have. This
 runs in the dev image the checks behind nearly all of Codacy's findings on CUBE: Bandit
@@ -56,12 +55,16 @@ CODACY_GATE = "Codacy fails a pull request on any new issue"
 
 def bandit(tree, files):
     # as Codacy does: the tree's pyproject.toml is Bandit's configuration when it has one
-    config = ["-c", "pyproject.toml"] if (tree.root / "pyproject.toml").is_file() else []
+    config = (
+        ["-c", "pyproject.toml"] if (tree.root / "pyproject.toml").is_file() else []
+    )
     out = run(["bandit", "-q", *config, "-f", "json", *files], tree.root)
 
     return [
         tree.issue(
-            r["filename"].removeprefix("./"), r["line_number"], f"Bandit {r['test_id']}",
+            r["filename"].removeprefix("./"),
+            r["line_number"],
+            f"Bandit {r['test_id']}",
             r["issue_text"],
         )
         for r in json.loads(out)["results"]
@@ -70,8 +73,9 @@ def bandit(tree, files):
 
 def pyflakes(tree, files):
     fmt = "%(path)s\t%(row)d\t%(code)s\t%(text)s"
-    out = run(["flake8", "--isolated", "--select=F", f"--format={fmt}", *files],
-              tree.root)
+    out = run(
+        ["flake8", "--isolated", "--select=F", f"--format={fmt}", *files], tree.root
+    )
     issues = []
 
     for row in filter(None, out.splitlines()):
@@ -84,8 +88,10 @@ def dodgy(tree, files):
     try:
         from dodgy.checks import check_file
     except ImportError:
-        raise ToolError("dodgy is not installed: the dev image predates it, `just build` "
-                        "makes a new one") from None
+        raise ToolError(
+            "dodgy is not installed: the dev image predates it, `just build` "
+            "makes a new one"
+        ) from None
     return [
         tree.issue(path, number, f"dodgy {key}", message)
         for path in files
@@ -95,12 +101,20 @@ def dodgy(tree, files):
 
 def pylint(tree, files):
     cmd = [
-        "pylint", "--persistent=n", "--score=n", "--jobs=0", "--output-format=json2",
+        "pylint",
+        "--persistent=n",
+        "--score=n",
+        "--jobs=0",
+        "--output-format=json2",
         "--load-plugins=pylint_django",
         "--disable=django-installed-checker,django-model-checker",
-        "--disable=all", f"--enable={','.join(PYLINT_RULES)}", *files,
+        "--disable=all",
+        f"--enable={','.join(PYLINT_RULES)}",
+        *files,
     ]
-    out = run(cmd, tree.root, ok=range(32))  # 32 is a usage error, the rest flag findings
+    out = run(
+        cmd, tree.root, ok=range(32)
+    )  # 32 is a usage error, the rest flag findings
 
     return [
         tree.issue(m["path"], m["line"], f"Pylint {m['messageId']}", m["message"])
@@ -114,8 +128,16 @@ def advisories(tree, lockfiles):
     for lockfile in lockfiles:
         project = LOCKFILES[lockfile]
         cmd = [
-            "uv", "audit", "--frozen", "--no-dev", "--preview-features",
-            "audit-command,json-output", "--output-format", "json", "--project", project,
+            "uv",
+            "audit",
+            "--frozen",
+            "--no-dev",
+            "--preview-features",
+            "audit-command,json-output",
+            "--output-format",
+            "json",
+            "--project",
+            project,
         ]
 
         # a lockfile not audited is no lockfile without advisories
@@ -123,10 +145,12 @@ def advisories(tree, lockfiles):
             vulns = json.loads(run(cmd, tree.root))["vulnerabilities"]
         except (ToolError, ValueError, KeyError) as e:
             raise ToolError(
-                f"{lockfile} could not be audited in {tree.root}: {e}") from None
+                f"{lockfile} could not be audited in {tree.root}: {e}"
+            ) from None
 
         upgrade = (
-            "just lock-upgrade {}" if project == "."
+            "just lock-upgrade {}"
+            if project == "."
             else f"just uv lock --upgrade-package {{}} --directory {project}"
         )
         seen = set()
@@ -134,7 +158,9 @@ def advisories(tree, lockfiles):
         for vuln in vulns:
             name, version = vuln["dependency"]["name"], vuln["dependency"]["version"]
             ids = [vuln["id"], *vuln.get("aliases", [])]
-            advisory = min((i for i in ids if i.startswith("GHSA-")), default=vuln["id"])
+            advisory = min(
+                (i for i in ids if i.startswith("GHSA-")), default=vuln["id"]
+            )
 
             if (name, advisory) in seen:  # the same advisory from another database
                 continue
@@ -144,14 +170,14 @@ def advisories(tree, lockfiles):
             summary = vuln.get("summary", "")
             message = f"{name} {version}: {advisory} {summary} (fixed in {fixed})"
             number = locked_line(tree, lockfile, name)
-            issues.append(tree.issue(lockfile, number, "uv audit", message,
-                                     upgrade.format(name)))
+            issues.append(
+                tree.issue(lockfile, number, "uv audit", message, upgrade.format(name))
+            )
     return issues
 
 
 def locked_line(tree, lockfile, name):
-    """
-    The line Codacy's Trivy reports a package's advisories on: the first one naming it,
+    """The line Codacy's Trivy reports a package's advisories on: the first one naming it,
     often another package's dependency on it rather than its own entry.
     """
     for number, line in enumerate((tree.root / lockfile).read_text().split("\n"), 1):
@@ -176,9 +202,7 @@ def analyse(tree, files):
 
 
 def compare(branch):
-    """
-    Return the working tree's issues in the changed files, and those the base lacks.
-    """
+    """Return the working tree's issues in the changed files, and those the base lacks."""
     with ThreadPoolExecutor(2) as pool:
         found = pool.submit(analyse, Tree("."), branch.files)
         old = pool.submit(analyse, branch.base_tree, branch.in_base(branch.files))
@@ -187,28 +211,35 @@ def compare(branch):
 
 
 def report(branch, issues, new, show_all):
-    """
-    List the new issues (with ``show_all`` every issue, the new ones marked ``*``) and
+    """List the new issues (with ``show_all`` every issue, the new ones marked ``*``) and
     the advisories of changed lockfiles that the base has too, marked ``?``.
     """
     new_set = set(new)
     unsure = [i for i in issues if i.rule == "uv audit" and i not in new_set]
-    list_issues(branch, issues, new, show_all, command="lint", gate=CODACY_GATE,
-                unsure=unsure)
+    list_issues(
+        branch, issues, new, show_all, command="lint", gate=CODACY_GATE, unsure=unsure
+    )
 
     if unsure:
-        print(f"{len(unsure)} advisories (? above) predate the branch here, but Codacy "
-              "may call them new: its analysis of master can predate them. Upgrading "
-              "clears them")
+        print(
+            f"{len(unsure)} advisories (? above) predate the branch here, but Codacy "
+            "may call them new: its analysis of master can predate them. Upgrading "
+            "clears them"
+        )
 
 
 def ruff_fixes(files, unsafe):
-    """
-    Ruff's fixes for pyflakes rules as (row, edits) pairs, by file, rule and the name or
+    """Ruff's fixes for pyflakes rules as (row, edits) pairs, by file, rule and the name or
     line they concern.
     """
-    cmd = ["ruff", "check", "--isolated", "--no-cache", "--select=F",
-           "--output-format=json"]
+    cmd = [
+        "ruff",
+        "check",
+        "--isolated",
+        "--no-cache",
+        "--select=F",
+        "--output-format=json",
+    ]
     fixes: dict[tuple, list] = {}
 
     for d in json.loads(run([*cmd, *files])):
@@ -223,35 +254,32 @@ def ruff_fixes(files, unsafe):
 
 
 def subject(message, line):
-    """
-    What a pyflakes message is about: the name it quotes, else its line.
-    """
+    """What a pyflakes message is about: the name it quotes, else its line."""
     match = re.search(r"['`]([^'`]+)['`]", message)
     return match.group(1).split(" as ")[0] if match else line
 
 
 def span(edit):
     return (edit["location"]["row"], edit["location"]["column"]), (
-        edit["end_location"]["row"], edit["end_location"]["column"])
+        edit["end_location"]["row"],
+        edit["end_location"]["column"],
+    )
 
 
 def rows(edit):
-    """
-    The rows an edit changes: an edit that ends at the start of a row leaves that row.
-    """
+    """The rows an edit changes: an edit that ends at the start of a row leaves that row."""
     (row, _), (end_row, end_col) = span(edit)
     return range(row, end_row if end_col == 1 and end_row > row else end_row + 1)
 
 
 def overlaps(edits, others):
-    return any(s < e2 and s2 < e
-               for s, e in map(span, edits)
-               for s2, e2 in map(span, others))
+    return any(
+        s < e2 and s2 < e for s, e in map(span, edits) for s2, e2 in map(span, others)
+    )
 
 
 def apply_edits(path, edits):
-    """
-    Apply Ruff's edits (1-based rows and columns of code points, end exclusive) to a
+    """Apply Ruff's edits (1-based rows and columns of code points, end exclusive) to a
     file. Rows end at \\n, \\r\\n or \\r as Ruff's do, the line ends stay as they are and
     a byte order mark, which Ruff's columns leave out, stays in front.
     """
@@ -259,7 +287,7 @@ def apply_edits(path, edits):
         text = f.read()
 
     bom = "﻿" if text.startswith("﻿") else ""
-    text = text[len(bom):]
+    text = text[len(bom) :]
     starts = [0, *(m.end() for m in re.finditer(r"\r\n|\r|\n", text))]
 
     for edit in sorted(edits, key=span, reverse=True):
@@ -272,8 +300,7 @@ def apply_edits(path, edits):
 
 
 def fix(branch, unsafe):
-    """
-    Apply Ruff's fixes to the new pyflakes issues until it has none left to apply. Each
+    """Apply Ruff's fixes to the new pyflakes issues until it has none left to apply. Each
     issue takes the fix Ruff gives nearest its line for its name, and no fix that would
     change the line of an issue the base has too.
     """
@@ -295,8 +322,10 @@ def fix(branch, unsafe):
         chosen: dict[str, list] = {}
 
         for issue in new:
-            candidates = fixes.get((issue.path, issue.rule.split()[1],
-                                    subject(issue.message, issue.line)), [])
+            candidates = fixes.get(
+                (issue.path, issue.rule.split()[1], subject(issue.message, issue.line)),
+                [],
+            )
 
             if not candidates:
                 continue
@@ -321,14 +350,19 @@ def fix(branch, unsafe):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0].strip())
+    parser = argparse.ArgumentParser(
+        description=(__doc__ or "").split("\n\n")[0].strip()
+    )
     parser.add_argument("command", choices=("check", "fix"))
-    parser.add_argument("--base",
-                        help="branch to compare with (origin/master, else master)")
-    parser.add_argument("--all", action="store_true",
-                        help="list pre-existing issues too")
-    parser.add_argument("--unsafe", action="store_true",
-                        help="also apply Ruff's unsafe fixes")
+    parser.add_argument(
+        "--base", help="branch to compare with (origin/master, else master)"
+    )
+    parser.add_argument(
+        "--all", action="store_true", help="list pre-existing issues too"
+    )
+    parser.add_argument(
+        "--unsafe", action="store_true", help="also apply Ruff's unsafe fixes"
+    )
     args = parser.parse_args(argv)
 
     try:

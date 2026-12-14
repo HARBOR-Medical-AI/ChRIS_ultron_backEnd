@@ -1,4 +1,3 @@
-
 from contextlib import contextmanager
 
 from rest_framework import serializers
@@ -7,24 +6,29 @@ from rest_framework.utils import model_meta
 from drf_spectacular.utils import OpenApiTypes, extend_schema_field
 
 from collectionjson.fields import ItemLinkField
-from .models import ChrisInstance, FileDownloadToken, ChrisFile, ChrisLinkFile, path_in_use
+from .models import (
+    ChrisInstance,
+    FileDownloadToken,
+    ChrisFile,
+    ChrisLinkFile,
+    path_in_use,
+)
 from .storage import is_plain_path
 from .utils import get_file_resource_link
 
 
 def validate_plain_path(path):
-    """
-    Raise a ValidationError when a name in ``path`` is empty, '.' or '..'
+    """Raise a ValidationError when a name in ``path`` is empty, '.' or '..'
     (``is_plain_path``): a path names one place, the same on every storage.
     """
     if not is_plain_path(path):
         raise serializers.ValidationError(
-            [f"Invalid path '{path}'. A name in it cannot be empty, '.' or '..'."])
+            [f"Invalid path '{path}'. A name in it cannot be empty, '.' or '..'."]
+        )
 
 
 def validate_path_not_in_use(path, instance=None):
-    """
-    Raise a ValidationError when ``path`` is in use (``path_in_use``). ``path`` is where
+    """Raise a ValidationError when ``path`` is in use (``path_in_use``). ``path`` is where
     a file or link file is to be uploaded or moved, or a folder created; ``instance`` is
     the file or link file being moved, if any, whose own path is allowed, as a move there
     does nothing. A path is in use when a file, a link file or a folder has it, a file or
@@ -44,8 +48,7 @@ def validate_path_not_in_use(path, instance=None):
 
 @contextmanager
 def public_link_follows(instance, public):
-    """
-    Around a move of ``instance`` (a folder, a file or a link file), when ``public``:
+    """Around a move of ``instance`` (a folder, a file or a link file), when ``public``:
     take its public link away, and make it again for the path it has after the move,
     the old one when the move failed.
     """
@@ -59,8 +62,7 @@ def public_link_follows(instance, public):
 
 
 def save_validated_fields(instance, validated_data):
-    """
-    Update ``instance`` as ``ModelSerializer.update`` does, but save only the fields in
+    """Update ``instance`` as ``ModelSerializer.update`` does, but save only the fields in
     ``validated_data``: a whole save would write back what another request or a task
     changed since this request read the instance (the state of its deletion, say).
     Returns the instance.
@@ -86,58 +88,61 @@ def save_validated_fields(instance, validated_data):
 class ChrisInstanceSerializer(serializers.HyperlinkedModelSerializer):
     class Meta:
         model = ChrisInstance
-        fields = ('url', 'id', 'creation_date', 'name', 'uuid', 'job_id_prefix',
-                  'description')
+        fields = (
+            "url",
+            "id",
+            "creation_date",
+            "name",
+            "uuid",
+            "job_id_prefix",
+            "description",
+        )
 
 
 class FileDownloadTokenSerializer(serializers.HyperlinkedModelSerializer):
     token = serializers.CharField(required=False)
-    owner_username = serializers.ReadOnlyField(source='owner.username')
-    owner = serializers.HyperlinkedRelatedField(view_name='user-detail', read_only=True)
+    owner_username = serializers.ReadOnlyField(source="owner.username")
+    owner = serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
 
     class Meta:
         model = FileDownloadToken
-        fields = ('url', 'id', 'creation_date', 'token', 'owner_username', 'owner')
+        fields = ("url", "id", "creation_date", "token", "owner_username", "owner")
 
 
 class _ChrisFileSerializerMetaclass(serializers.SerializerMetaclass):
-    """
-    A metaclass to require that the Meta inner class' model attribute is ChrisFile.
-    """
+    """A metaclass to require that the Meta inner class' model attribute is ChrisFile."""
+
     def __new__(cls, name, bases, dct):
         if set(bases) == {serializers.HyperlinkedModelSerializer}:
             # skip validation of ChrisFileSerializer, which is a
             # direct subclass of HyperlinkedModelSerializer
             return super().__new__(cls, name, bases, dct)
-        if (Meta := dct.get('Meta', None)) is None:
-            raise TypeError(f'{name} must have an inner class called Meta')
-        if not issubclass(getattr(Meta, 'model', None), (ChrisFile, ChrisLinkFile)):
-            raise TypeError(f'{name}.Meta.model must be ChrisFile or ChrisLinkFile')
+        if (Meta := dct.get("Meta", None)) is None:
+            raise TypeError(f"{name} must have an inner class called Meta")
+        if not issubclass(getattr(Meta, "model", None), (ChrisFile, ChrisLinkFile)):
+            raise TypeError(f"{name}.Meta.model must be ChrisFile or ChrisLinkFile")
         return super().__new__(cls, name, bases, dct)
 
 
-class ChrisFileSerializer(serializers.HyperlinkedModelSerializer,
-                          metaclass=_ChrisFileSerializerMetaclass):
-    """
-    A superclass for serializers of ``ChrisFile`` or similar.
-    """
+class ChrisFileSerializer(
+    serializers.HyperlinkedModelSerializer, metaclass=_ChrisFileSerializerMetaclass
+):
+    """A superclass for serializers of ``ChrisFile`` or similar."""
+
     fname = serializers.FileField(use_url=False, allow_empty_file=True, required=False)
     fsize = serializers.SerializerMethodField()
-    file_resource = ItemLinkField('get_file_link')
-    owner_username = serializers.ReadOnlyField(source='owner.username')
-    parent_folder = serializers.HyperlinkedRelatedField(view_name='chrisfolder-detail',
-                                                        read_only=True)
-    owner = serializers.HyperlinkedRelatedField(view_name='user-detail', read_only=True)
+    file_resource = ItemLinkField("get_file_link")
+    owner_username = serializers.ReadOnlyField(source="owner.username")
+    parent_folder = serializers.HyperlinkedRelatedField(
+        view_name="chrisfolder-detail", read_only=True
+    )
+    owner = serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
 
     def get_fsize(self, obj) -> int:
-        """
-        Get the size of the file in bytes.
-        """
+        """Get the size of the file in bytes."""
         return obj.fname.size
 
     @extend_schema_field(OpenApiTypes.URI)
     def get_file_link(self, obj):
-        """
-        Custom method to get the hyperlink to the actual file resource.
-        """
+        """Custom method to get the hyperlink to the actual file resource."""
         return get_file_resource_link(self, obj)

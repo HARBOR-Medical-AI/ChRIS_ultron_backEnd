@@ -27,7 +27,8 @@ JOB_LABEL = "org.chrisproject.miniChRIS=plugininstance"
 #: gets a private cgroup namespace): ``io.stat`` is what ``docker stats`` reports as block
 #: I/O, and the swap and OOM-kill counters are ones the stats API leaves out
 CGROUP_COUNTERS_CMD = [
-    "sh", "-c",
+    "sh",
+    "-c",
     "cat /sys/fs/cgroup/io.stat; "
     "grep -E '^(pswpin|pswpout) ' /sys/fs/cgroup/memory.stat; "
     "grep '^oom_kill ' /sys/fs/cgroup/memory.events",
@@ -42,11 +43,11 @@ CONTAINER_START_KEY = "cgroup_container_started_at"
 
 @dataclass(frozen=True)
 class ContainerRef:
-    """
-    What a resource sample needs to know about a container: its id, the name its samples
+    """What a resource sample needs to know about a container: its id, the name its samples
     go under (the compose service, or the container's own name for a plugin job), its
     kind, and when it started (epoch seconds; ``None`` when unknown).
     """
+
     id: str
     name: str
     kind: str  # "service" | "job"
@@ -55,26 +56,31 @@ class ContainerRef:
 
 @dataclass(frozen=True)
 class StatsRead:
-    """
-    The outcome of one stats read: the frame, or a container that vanished between the
+    """The outcome of one stats read: the frame, or a container that vanished between the
     listing and the read (removed, or exited: its frame has the zero read time), or the
     error of a read that failed.
     """
+
     frame: dict | None = None
     vanished: bool = False
     error: str | None = None
 
 
 class DockerClient:
-    """
-    Docker access for sampling/recovery/environment. Degrades to a no-op if the
+    """Docker access for sampling/recovery/environment. Degrades to a no-op if the
     socket is unavailable (e.g. a non-root container on Docker Desktop) so the rest of
     the harness still runs — resource sampling and recovery are best-effort by design.
     ``timeout`` bounds each call (docker-py's default is 60 s).
     """
 
-    def __init__(self, project: str | None = None, *, job_label: str = JOB_LABEL,
-                 exclude_services: tuple[str, ...] = (), timeout: float | None = None):
+    def __init__(
+        self,
+        project: str | None = None,
+        *,
+        job_label: str = JOB_LABEL,
+        exclude_services: tuple[str, ...] = (),
+        timeout: float | None = None,
+    ):
         self.project = project
         self.job_label = job_label
         self.exclude_services = exclude_services
@@ -95,32 +101,34 @@ class DockerClient:
     # -- container discovery ---------------------------------------------------------
 
     def _service_filter(self) -> dict:
-        """
-        The stack's containers: the compose project's, or any compose service's without one.
-        """
+        """The stack's containers: the compose project's, or any compose service's without one."""
         if self.project:
             return {"label": f"com.docker.compose.project={self.project}"}
         return {"label": "com.docker.compose.service"}
 
     def service_containers(self, all_states: bool = False) -> list:
-        """
-        The stack's service containers that are running, or with ``all_states`` those
+        """The stack's service containers that are running, or with ``all_states`` those
         that have stopped too (a worker that exited still has its log).
         """
         if not self._docker:
             return []
 
         # a container removed while the listing inspects it is left out, not an error
-        listed = self._docker.containers.list(all=all_states, filters=self._service_filter(),
-                                              ignore_removed=True)
-        return [c for c in listed
-                if c.labels.get("com.docker.compose.service") not in self.exclude_services]
+        listed = self._docker.containers.list(
+            all=all_states, filters=self._service_filter(), ignore_removed=True
+        )
+        return [
+            c
+            for c in listed
+            if c.labels.get("com.docker.compose.service") not in self.exclude_services
+        ]
 
     def job_containers(self, all_states: bool = False) -> list:
         if not self._docker:
             return []
-        return self._docker.containers.list(all=all_states, ignore_removed=True,
-                                            filters={"label": self.job_label})
+        return self._docker.containers.list(
+            all=all_states, ignore_removed=True, filters={"label": self.job_label}
+        )
 
     def find_service(self, service: str) -> object | None:
         for c in self.service_containers():
@@ -131,8 +139,7 @@ class DockerClient:
     # -- sampling --------------------------------------------------------------------
 
     def read_stats(self, container_id: str) -> StatsRead:
-        """
-        One one-shot stats read (a few milliseconds, where a plain read waits 1-2 s for
+        """One one-shot stats read (a few milliseconds, where a plain read waits 1-2 s for
         Docker's collector); never raises.
         """
         try:
@@ -145,16 +152,15 @@ class DockerClient:
             if exc.status_code == 409:
                 return StatsRead(vanished=True)
             return StatsRead(error=str(exc))
-        except Exception as exc:                       # noqa: BLE001 - counted, not raised
+        except Exception as exc:  # noqa: BLE001 - counted, not raised
             return StatsRead(error=str(exc))
 
-        if _rfc3339(frame.get("read")) is None:        # it exited after the listing
+        if _rfc3339(frame.get("read")) is None:  # it exited after the listing
             return StatsRead(vanished=True)
         return StatsRead(frame=frame)
 
     def sampled_containers(self) -> list[ContainerRef]:
-        """
-        The running service and plugin-job containers to sample, each once though one that
+        """The running service and plugin-job containers to sample, each once though one that
         carries both kinds of label is in both listings. The listings inspect nothing (the
         listing above inspects each container in turn, which waits on any that is being
         started or removed), so ``started_at`` is unknown: ``started_at()`` reads it.
@@ -163,8 +169,10 @@ class DockerClient:
             return []
 
         refs = {}
-        for listed in (self._docker.api.containers(filters=self._service_filter()),
-                       self._docker.api.containers(filters={"label": self.job_label})):
+        for listed in (
+            self._docker.api.containers(filters=self._service_filter()),
+            self._docker.api.containers(filters={"label": self.job_label}),
+        ):
             for c in listed:
                 labels = c.get("Labels") or {}
                 service = labels.get("com.docker.compose.service")
@@ -175,44 +183,48 @@ class DockerClient:
                     continue
 
                 name = (c.get("Names") or ["/" + c["Id"][:12]])[0].lstrip("/")
-                refs[c["Id"]] = ContainerRef(id=c["Id"], name=service if service and not job
-                                             else name, kind="job" if job else "service",
-                                             started_at=None)
+                refs[c["Id"]] = ContainerRef(
+                    id=c["Id"],
+                    name=service if service and not job else name,
+                    kind="job" if job else "service",
+                    started_at=None,
+                )
         return list(refs.values())
 
     def started_at(self, container_id: str) -> float | None:
-        """
-        When a container started (epoch seconds), from an inspect; ``None`` when the
+        """When a container started (epoch seconds), from an inspect; ``None`` when the
         inspect fails or it has not started.
         """
         try:
             state = self._docker.api.inspect_container(container_id).get("State") or {}
-        except Exception:                              # noqa: BLE001 - best effort
+        except Exception:  # noqa: BLE001 - best effort
             return None
         return _rfc3339(state.get("StartedAt"))
 
     # -- ops -------------------------------------------------------------------------
 
     def logs(self, container, tail: int | str = 200, since: float | None = None) -> str:
-        """
-        The container's last ``tail`` log lines (``"all"`` for every one), only those
+        """The container's last ``tail`` log lines (``"all"`` for every one), only those
         written after the epoch time ``since`` when given.
         """
         try:
             return container.logs(tail=tail, since=since).decode("utf-8", "replace")
-        except Exception as exc:                       # noqa: BLE001 - best effort
+        except Exception as exc:  # noqa: BLE001 - best effort
             return f"<could not read logs: {exc}>"
 
-    def log_volume(self, container, since: float, needle: bytes | None = None,
-                   ) -> tuple[int, list[bytes]]:
-        """
-        How many bytes the container logged since the epoch time ``since``, and the lines
+    def log_volume(
+        self,
+        container,
+        since: float,
+        needle: bytes | None = None,
+    ) -> tuple[int, list[bytes]]:
+        """How many bytes the container logged since the epoch time ``since``, and the lines
         of those in which ``needle`` occurs, read as a stream so that a log of gigabytes
         is never held whole. Raises when the engine cannot give the log.
         """
         size = 0
         matches = []
-        tail = b""        # an unfinished last line, kept until its end arrives
+        tail = b""  # an unfinished last line, kept until its end arrives
 
         for chunk in container.logs(stream=True, follow=False, since=since):
             size += len(chunk)
@@ -229,15 +241,13 @@ class DockerClient:
     def reap_jobs(self) -> int:
         removed = 0
         for c in self.job_containers(all_states=True):
-            with contextlib.suppress(Exception):       # best effort
+            with contextlib.suppress(Exception):  # best effort
                 c.remove(force=True)
                 removed += 1
         return removed
 
     def exec_in_service(self, service: str, cmd: list) -> tuple[int, str]:
-        """
-        Run a command inside a service container; (-1, reason) when unavailable.
-        """
+        """Run a command inside a service container; (-1, reason) when unavailable."""
         container = self.find_service(service)
 
         if container is None:
@@ -245,8 +255,7 @@ class DockerClient:
         return _exec(container, cmd)
 
     def exec_stream(self, service: str, cmd: list) -> Iterator[bytes]:
-        """
-        Start a command inside a service container and return its output, stdout and
+        """Start a command inside a service container and return its output, stdout and
         stderr together, in chunks as it comes (a line may span two). The iterator ends
         when the command does. Raises ``RuntimeError`` when the service is not running,
         and the engine's error when it refuses.
@@ -258,8 +267,7 @@ class DockerClient:
         return container.exec_run(cmd, stream=True).output
 
     def cgroup_counters(self, service: str) -> dict:
-        """
-        Counters of a service container's cgroup since it started:
+        """Counters of a service container's cgroup since it started:
         ``cgroup_write_bytes`` (bytes written to disk), ``cgroup_pswpout`` and
         ``cgroup_pswpin`` (pages swapped out and in) and ``cgroup_oom_kill``, with the
         container's start time under ``CONTAINER_START_KEY``. Only the counters that
@@ -275,12 +283,12 @@ class DockerClient:
 
         if counters:
             counters[CONTAINER_START_KEY] = (container.attrs.get("State") or {}).get(
-                "StartedAt")
+                "StartedAt"
+            )
         return counters
 
     def service_limits(self) -> dict:
-        """
-        The resource limits the engine applies to each running service container:
+        """The resource limits the engine applies to each running service container:
         ``cpus``, ``mem_limit`` and ``memswap_limit`` (bytes; -1 = unlimited swap) and
         ``shm_size`` (bytes), each ``None`` when unset.
         """
@@ -290,29 +298,30 @@ class DockerClient:
             host = container.attrs.get("HostConfig", {}) or {}
             service = service_name(container)
 
-            limits[service] = {"cpus": _cpus(host),
-                               "mem_limit": host.get("Memory") or None,
-                               "memswap_limit": host.get("MemorySwap") or None,
-                               "shm_size": host.get("ShmSize") or None}
+            limits[service] = {
+                "cpus": _cpus(host),
+                "mem_limit": host.get("Memory") or None,
+                "memswap_limit": host.get("MemorySwap") or None,
+                "shm_size": host.get("ShmSize") or None,
+            }
         return limits
 
     #: the services whose command line a run records: CUBE's Celery workers and beat
     CELERY_SERVICE_PREFIXES = ("worker-", "celery-")
 
     def service_commands(self) -> dict:
-        """
-        The command line each running Celery service container was started with (its
+        """The command line each running Celery service container was started with (its
         concurrency and its queues), as the engine applied it rather than as an
         environment variable asked.
         """
-        return {service_name(c): (c.attrs.get("Config", {}) or {}).get("Cmd")
-                for c in self.service_containers()
-                if service_name(c).startswith(self.CELERY_SERVICE_PREFIXES)}
+        return {
+            service_name(c): (c.attrs.get("Config", {}) or {}).get("Cmd")
+            for c in self.service_containers()
+            if service_name(c).startswith(self.CELERY_SERVICE_PREFIXES)
+        }
 
     def service_env(self, service: str) -> dict:
-        """
-        Environment variables of a service container (e.g. POSTGRES_USER).
-        """
+        """Environment variables of a service container (e.g. POSTGRES_USER)."""
         container = self.find_service(service)
         if container is None:
             return {}
@@ -332,24 +341,23 @@ class DockerClient:
         try:
             c.restart(timeout=self.RESTART_TIMEOUT_S)
             return True
-        except Exception:                              # noqa: BLE001
+        except Exception:  # noqa: BLE001
             return False
 
     def info(self) -> dict:
         try:
             return self._docker.info()
-        except Exception:                              # noqa: BLE001
+        except Exception:  # noqa: BLE001
             return {}
 
     def version(self) -> dict:
         try:
             return self._docker.version()
-        except Exception:                              # noqa: BLE001
+        except Exception:  # noqa: BLE001
             return {}
 
     def image_info(self, ref: str | None) -> dict | None:
-        """
-        The local image an image reference resolves to (``image_record``); ``None`` when
+        """The local image an image reference resolves to (``image_record``); ``None`` when
         it is not present or Docker is unavailable, ``{"error": ...}`` when Docker
         could not tell.
         """
@@ -360,27 +368,27 @@ class DockerClient:
             return image_record(self._docker.images.get(ref))
         except ImageNotFound:
             return None
-        except Exception as exc:                       # noqa: BLE001 - reported, not raised
+        except Exception as exc:  # noqa: BLE001 - reported, not raised
             return {"error": str(exc)}
 
 
 def service_name(container) -> str:
-    """
-    The compose service a container runs, or else its own name.
-    """
+    """The compose service a container runs, or else its own name."""
     return container.labels.get("com.docker.compose.service", container.name)
 
 
 def image_record(image) -> dict:
-    """
-    What identifies a local image: its id, the digests it is known by (sorted) and its
+    """What identifies a local image: its id, the digests it is known by (sorted) and its
     architecture. The id of one image differs between image stores (overlay2,
     containerd); the digest of a pulled image does not. On overlay2 only a pulled image
     has digests; on containerd a local build has one of its own.
     """
     attrs = getattr(image, "attrs", None) or {}
-    return {"image_id": image.id, "repo_digests": sorted(attrs.get("RepoDigests") or []),
-            "architecture": attrs.get("Architecture")}
+    return {
+        "image_id": image.id,
+        "repo_digests": sorted(attrs.get("RepoDigests") or []),
+        "architecture": attrs.get("Architecture"),
+    }
 
 
 #: the shortest window between two readings that gives a CPU figure: the closing tick of a
@@ -392,10 +400,15 @@ MIN_CPU_WINDOW_S = 0.75
 MIN_START_WINDOW_S = 0.25
 
 
-def resource_sample(ref: ContainerRef, frame: dict, previous: dict | None, *,
-                    since: float | None = None, last: dict | None = None) -> ResourceSample:
-    """
-    The sample of a one-shot stats ``frame``. A one-shot frame has no usable precpu, so
+def resource_sample(
+    ref: ContainerRef,
+    frame: dict,
+    previous: dict | None,
+    *,
+    since: float | None = None,
+    last: dict | None = None,
+) -> ResourceSample:
+    """The sample of a one-shot stats ``frame``. A one-shot frame has no usable precpu, so
     its CPU is over the time since ``previous``, an earlier frame of the container from
     the same sampler (the last one whose window gave a figure, so that no CPU goes
     unreported). Without one, a container that started after ``since`` (when sampling
@@ -408,43 +421,48 @@ def resource_sample(ref: ContainerRef, frame: dict, previous: dict | None, *,
     cpu, window, _ = _cpu_since(frame, previous, ref.started_at, since)
     mem = frame.get("memory_stats") or {}
     stats = mem.get("stats") or {}
-    anon = stats.get("anon", stats.get("rss"))      # cgroup v2, v1
+    anon = stats.get("anon", stats.get("rss"))  # cgroup v2, v1
     read, written = _blkio(frame)
 
     return ResourceSample(
-        t=_rfc3339(frame.get("read")), container=ref.name, kind=ref.kind, cpu_pct=cpu,
+        t=_rfc3339(frame.get("read")),
+        container=ref.name,
+        kind=ref.kind,
+        cpu_pct=cpu,
         mem_bytes=float(mem.get("usage", 0) or 0),
         mem_limit_bytes=float(mem.get("limit", 0) or 0),
-        blkio_read_bytes=read, blkio_write_bytes=written,
+        blkio_read_bytes=read,
+        blkio_write_bytes=written,
         pids=int((frame.get("pids_stats") or {}).get("current", 0) or 0),
-        cpu_window_s=window, cpu_total_ns=_cpu_total(frame),
+        cpu_window_s=window,
+        cpu_total_ns=_cpu_total(frame),
         cpu_throttled_s=_throttled_s(frame, last if last is not None else previous),
         mem_anon_bytes=float(anon) if anon is not None else None,
-        started_at=ref.started_at)
+        started_at=ref.started_at,
+    )
 
 
-def short_window(frame: dict, previous: dict | None, started_at: float | None,
-                 since: float | None) -> bool:
-    """
-    Whether ``frame`` gives no CPU figure only because its window is too short: the
+def short_window(
+    frame: dict, previous: dict | None, started_at: float | None, since: float | None
+) -> bool:
+    """Whether ``frame`` gives no CPU figure only because its window is too short: the
     reading after it should then be over the same window's start, ``previous``.
     """
     return _cpu_since(frame, previous, started_at, since)[2]
 
 
 def counters_went_back(frame: dict, previous: dict) -> bool:
-    """
-    Whether a container's CPU counter fell between two of its frames: it restarted in
+    """Whether a container's CPU counter fell between two of its frames: it restarted in
     between, which keeps its id, and its counters started again from zero.
     """
     total, total0 = _cpu_total(frame), _cpu_total(previous)
     return total is not None and total0 is not None and total < total0
 
 
-def _cpu_since(frame: dict, previous: dict | None, started_at: float | None,
-               since: float | None) -> tuple[float | None, float | None, bool]:
-    """
-    CPU % and its window in seconds, as ``resource_sample`` says, or ``(None, None)``;
+def _cpu_since(
+    frame: dict, previous: dict | None, started_at: float | None, since: float | None
+) -> tuple[float | None, float | None, bool]:
+    """CPU % and its window in seconds, as ``resource_sample`` says, or ``(None, None)``;
     and whether that window was too short for a figure.
     """
     t, total = _rfc3339(frame.get("read")), _cpu_total(frame)
@@ -480,12 +498,12 @@ def _cpu_total(frame: dict) -> int | None:
 
 
 def _throttled_s(frame: dict, previous: dict | None) -> float | None:
-    """
-    Seconds the container's CPU limit held it back since ``previous``.
-    """
+    """Seconds the container's CPU limit held it back since ``previous``."""
+
     def throttled(f):
         return ((f.get("cpu_stats") or {}).get("throttling_data") or {}).get(
-            "throttled_time")
+            "throttled_time"
+        )
 
     if previous is None:
         return None
@@ -500,8 +518,7 @@ _RFC3339 = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:
 
 
 def _rfc3339(value: str | None) -> float | None:
-    """
-    One of Docker's timestamps (RFC 3339 with nanoseconds) as epoch seconds; ``None``
+    """One of Docker's timestamps (RFC 3339 with nanoseconds) as epoch seconds; ``None``
     for the zero time, which Docker gives a container that is not running, or for
     anything else.
     """
@@ -519,13 +536,12 @@ def _exec(container, cmd: list) -> tuple[int, str]:
     try:
         code, output = container.exec_run(cmd)
         return code, output.decode("utf-8", "replace")
-    except Exception as exc:                           # noqa: BLE001 - best effort
+    except Exception as exc:  # noqa: BLE001 - best effort
         return -1, str(exc)
 
 
 def _cpus(host: dict) -> float | None:
-    """
-    A container's CPU limit: Docker sets ``NanoCpus``, while Podman can report the
+    """A container's CPU limit: Docker sets ``NanoCpus``, while Podman can report the
     same limit as a CFS quota over its period.
     """
     if host.get("NanoCpus"):
@@ -536,8 +552,7 @@ def _cpus(host: dict) -> float | None:
 
 
 def parse_cgroup_counters(text: str) -> dict:
-    """
-    Parse ``CGROUP_COUNTERS_CMD`` output: ``io.stat`` lines (``<major:minor> wbytes=N
+    """Parse ``CGROUP_COUNTERS_CMD`` output: ``io.stat`` lines (``<major:minor> wbytes=N
     ...``, summed over devices) and ``<key> <value>`` lines from ``memory.stat`` and
     ``memory.events``; anything else is ignored.
     """
@@ -547,7 +562,7 @@ def parse_cgroup_counters(text: str) -> dict:
     for line in text.splitlines():
         fields = line.split()
 
-        if fields and ":" in fields[0]:                # io.stat: one line per device
+        if fields and ":" in fields[0]:  # io.stat: one line per device
             for item in fields[1:]:
                 key, _, value = item.partition("=")
 
@@ -564,10 +579,10 @@ def parse_cgroup_counters(text: str) -> dict:
 
 def _blkio(stats: dict) -> tuple[float, float]:
     read = write = 0.0
-    
+
     for entry in stats.get("blkio_stats", {}).get("io_service_bytes_recursive") or []:
         op = entry.get("op", "").lower()
-        
+
         if op == "read":
             read += entry.get("value", 0)
         elif op == "write":

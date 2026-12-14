@@ -1,14 +1,20 @@
-"""
-Tests for benchmarks.chris_api — the measured Collection+JSON adapter.
-"""
+"""Tests for benchmarks.chris_api — the measured Collection+JSON adapter."""
 
 import requests
 
-from benchmarks.chris_api import (ChrisApi, ChrisApiError, _items, _next_link,
-                                  _template, _total, _value)
+from benchmarks.chris_api import (
+    ChrisApi,
+    ChrisApiError,
+    _items,
+    _next_link,
+    _template,
+    _total,
+    _value,
+)
 
 
 # -- fakes -------------------------------------------------------------------------------
+
 
 class FakeResponse:
     def __init__(self, status=200, payload=None, text=""):
@@ -24,9 +30,7 @@ class FakeResponse:
 
 
 class FakeSession:
-    """
-    Scripted transport: pops one queued item per call; an Exception item is raised.
-    """
+    """Scripted transport: pops one queued item per call; an Exception item is raised."""
 
     def __init__(self, post=(), responses=()):
         self.headers = {}
@@ -34,7 +38,7 @@ class FakeSession:
         self.post_queue = list(post)
         self.response_queue = list(responses)
         self.post_calls = []
-        self.request_calls = []          # (method, url, kwargs)
+        self.request_calls = []  # (method, url, kwargs)
 
     def post(self, url, **kw):
         self.post_calls.append((url, kw))
@@ -52,12 +56,16 @@ class FakeSession:
 
 
 def cj(items=(), total=None, next_href=None):
-    """
-    Build a minimal Collection+JSON payload.
-    """
-    coll = {"items": [{"href": f"http://x/{d.get('id')}/",
-                       "data": [{"name": k, "value": v} for k, v in d.items()]}
-                      for d in items]}
+    """Build a minimal Collection+JSON payload."""
+    coll = {
+        "items": [
+            {
+                "href": f"http://x/{d.get('id')}/",
+                "data": [{"name": k, "value": v} for k, v in d.items()],
+            }
+            for d in items
+        ]
+    }
     if total is not None:
         coll["total"] = total
     if next_href:
@@ -76,12 +84,18 @@ def make_api(session, *, token="tok", observer=None):
 
 # -- pure helpers ------------------------------------------------------------------------
 
+
 def test_template_and_value_serialization():
-    t = _template({"previous_id": 7, "sleepLength": 1.5, "groupByInstance": True,
-                   "prefix": "x_"})
+    t = _template(
+        {"previous_id": 7, "sleepLength": 1.5, "groupByInstance": True, "prefix": "x_"}
+    )
     data = {d["name"]: d["value"] for d in t["template"]["data"]}
-    assert data == {"previous_id": "7", "sleepLength": "1.5",
-                    "groupByInstance": "true", "prefix": "x_"}
+    assert data == {
+        "previous_id": "7",
+        "sleepLength": "1.5",
+        "groupByInstance": "true",
+        "prefix": "x_",
+    }
     assert _value(False) == "false"
 
 
@@ -96,13 +110,16 @@ def test_items_total_next_link_parsing():
 
 # -- token authentication ----------------------------------------------------------------
 
+
 def test_token_fetched_once_and_used_as_header():
-    session = FakeSession(post=[FakeResponse(200, {"token": "abc"})],
-                          responses=[FakeResponse(200, cj()), FakeResponse(200, cj())])
+    session = FakeSession(
+        post=[FakeResponse(200, {"token": "abc"})],
+        responses=[FakeResponse(200, cj()), FakeResponse(200, cj())],
+    )
     api = make_api(session, token=None)
     api.health()
     api.health()
-    assert len(session.post_calls) == 1                      # fetched once
+    assert len(session.post_calls) == 1  # fetched once
     assert session.headers["Authorization"] == "Token abc"
     assert api.auth_mode == "token"
     # token requests carry no per-request basic auth
@@ -112,23 +129,26 @@ def test_token_fetched_once_and_used_as_header():
 def test_token_connection_error_falls_back_to_basic_and_retries():
     session = FakeSession(
         post=[requests.ConnectionError("down"), FakeResponse(200, {"token": "abc"})],
-        responses=[FakeResponse(200, cj()), FakeResponse(200, cj())])
+        responses=[FakeResponse(200, cj()), FakeResponse(200, cj())],
+    )
     api = make_api(session, token=None)
     api.health()
     assert api.auth_mode == "basic"
     assert session.request_calls[0][2]["auth"] == ("u", "p")  # basic for this call
-    api.health()                                              # retried and succeeded
+    api.health()  # retried and succeeded
     assert api.auth_mode == "token"
     assert len(session.post_calls) == 2
 
 
 def test_token_refused_stops_asking():
-    session = FakeSession(post=[FakeResponse(401, text="nope")],
-                          responses=[FakeResponse(200, cj()), FakeResponse(200, cj())])
+    session = FakeSession(
+        post=[FakeResponse(401, text="nope")],
+        responses=[FakeResponse(200, cj()), FakeResponse(200, cj())],
+    )
     api = make_api(session, token=None)
     api.health()
     api.health()
-    assert len(session.post_calls) == 1                      # 4xx -> never re-asked
+    assert len(session.post_calls) == 1  # 4xx -> never re-asked
     assert api.auth_mode == "basic"
 
 
@@ -150,6 +170,7 @@ def test_totals_tell_a_count_that_failed_from_zero():
 
 
 # -- measured call -----------------------------------------------------------------------
+
 
 def test_call_records_error_status_and_observer():
     seen = []
@@ -182,7 +203,9 @@ def test_create_plugin_instance_raises_on_error():
 def test_get_feed_instances_follows_pagination():
     page1 = cj([{"id": 1, "status": "started"}], next_href="http://cube/api/v1/p2/")
     page2 = cj([{"id": 2, "status": "created"}])
-    session = FakeSession(responses=[FakeResponse(200, page1), FakeResponse(200, page2)])
+    session = FakeSession(
+        responses=[FakeResponse(200, page1), FakeResponse(200, page2)]
+    )
     api = make_api(session)
     items = api.get_feed_instances(9)
     assert [i["id"] for i in items] == [1, 2]
@@ -193,26 +216,35 @@ def test_get_feed_instances_follows_pagination():
 
 # -- plugin resolution -------------------------------------------------------------------
 
+
 def test_get_plugin_selects_first_match_and_counts_versions():
     # two installed versions; CUBE returns them -version-ordered, harness takes the first
-    payload = cj([
-        {"id": 7, "name": "pl-x", "version": "1.0.13", "dock_image": "fnndsc/pl-x"},
-        {"id": 6, "name": "pl-x", "version": "1.0.12", "dock_image": "fnndsc/pl-x"},
-    ])
+    payload = cj(
+        [
+            {"id": 7, "name": "pl-x", "version": "1.0.13", "dock_image": "fnndsc/pl-x"},
+            {"id": 6, "name": "pl-x", "version": "1.0.12", "dock_image": "fnndsc/pl-x"},
+        ]
+    )
     api = make_api(FakeSession(responses=[FakeResponse(200, payload)]))
     assert api.get_plugin("pl-x") == {
-        "id": 7, "name": "pl-x", "version": "1.0.13",
-        "dock_image": "fnndsc/pl-x", "matches": 2,
-        "installed_versions": ["1.0.13", "1.0.12"]}
+        "id": 7,
+        "name": "pl-x",
+        "version": "1.0.13",
+        "dock_image": "fnndsc/pl-x",
+        "matches": 2,
+        "installed_versions": ["1.0.13", "1.0.12"],
+    }
 
 
 def test_get_plugin_single_match_and_id_delegates():
-    payload = cj([{"id": 5, "name": "pl-y", "version": "2.1.5",
-                   "dock_image": "fnndsc/pl-y"}])
-    api = make_api(FakeSession(responses=[FakeResponse(200, payload),
-                                          FakeResponse(200, payload)]))
+    payload = cj(
+        [{"id": 5, "name": "pl-y", "version": "2.1.5", "dock_image": "fnndsc/pl-y"}]
+    )
+    api = make_api(
+        FakeSession(responses=[FakeResponse(200, payload), FakeResponse(200, payload)])
+    )
     assert api.get_plugin("pl-y")["matches"] == 1
-    assert api.get_plugin_id("pl-y") == 5          # delegates to get_plugin
+    assert api.get_plugin_id("pl-y") == 5  # delegates to get_plugin
 
 
 def test_get_plugin_not_found_raises():
@@ -225,7 +257,8 @@ def test_get_plugin_not_found_raises():
 
 
 def test_get_plugin_missing_optional_fields_are_none():
-    api = make_api(FakeSession(
-        responses=[FakeResponse(200, cj([{"id": 1, "name": "pl-z"}]))]))
+    api = make_api(
+        FakeSession(responses=[FakeResponse(200, cj([{"id": 1, "name": "pl-z"}]))])
+    )
     p = api.get_plugin("pl-z")
     assert p["version"] is None and p["dock_image"] is None and p["matches"] == 1

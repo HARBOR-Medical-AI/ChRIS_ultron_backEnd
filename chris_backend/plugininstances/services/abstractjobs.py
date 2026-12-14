@@ -1,5 +1,4 @@
-"""
-Abstract job manager module that provides the base interface for submitting
+"""Abstract job manager module that provides the base interface for submitting
 and checking the execution status of jobs running in a remote compute
 environment (ChRIS / pfcon interface) as well as deleting them when finished.
 
@@ -27,8 +26,10 @@ from typing import Iterator, Optional
 from celery.exceptions import SoftTimeLimitExceeded
 from pfconclient import client as pfcon
 from pfconclient.client import JobType
-from pfconclient.exceptions import (PfconRequestException,
-                                    PfconRequestInvalidTokenException)
+from pfconclient.exceptions import (
+    PfconRequestException,
+    PfconRequestInvalidTokenException,
+)
 
 from django.conf import settings
 from django.utils import timezone
@@ -41,27 +42,25 @@ from plugininstances.enums import ARM_REMOTE_CLEANUP, INACTIVE_STATUSES
 logger = logging.getLogger(__name__)
 
 # the name of an environment variable set in a job description or printed in a job's logs
-_VARIABLE = re.compile(r'(?<![A-Za-z0-9_])([A-Z0-9_]+)=')
-_VALUE = re.compile(r'\S*')
+_VARIABLE = re.compile(r"(?<![A-Za-z0-9_])([A-Z0-9_]+)=")
+_VALUE = re.compile(r"\S*")
 
 
 def mask_tokens(text):
-    """
-    ``text`` without the value of any environment variable whose name has the word TOKEN
+    """``text`` without the value of any environment variable whose name has the word TOKEN
     (``CHRIS_USER_TOKEN=...``), also one inside another's value, in one pass.
     """
     out, end = [], 0
 
     for match in _VARIABLE.finditer(text):
-        if match.start() >= end and 'TOKEN' in match[1].split('_'):
-            out += [text[end:match.end()], '********']
+        if match.start() >= end and "TOKEN" in match[1].split("_"):
+            out += [text[end : match.end()], "********"]
             end = _VALUE.match(text, match.end()).end()
-    return ''.join(out) + text[end:]
+    return "".join(out) + text[end:]
 
 
 class LogJson:
-    """
-    A job description or a pfcon response for a DEBUG log line: formatted as JSON only
+    """A job description or a pfcon response for a DEBUG log line: formatted as JSON only
     when the line is emitted, without the value of an environment variable that holds a
     token (CHRIS_USER_TOKEN gives the job its owner's API access) in any of its strings:
     the description's environment, or the job's logs in a response.
@@ -85,8 +84,7 @@ class LogJson:
 
 
 class PluginInstanceJob(abc.ABC):
-    """
-    ``PluginInstanceJob`` provides an interface for managing remote jobs related to a
+    """``PluginInstanceJob`` provides an interface for managing remote jobs related to a
     plugin instance.
 
     ``PluginInstanceJob`` methods implement helper functions for submitting and checking
@@ -107,9 +105,7 @@ class PluginInstanceJob(abc.ABC):
     # not annotated as a PluginInstance yet: mypy would then flag each use of a relation
     # of it that may be null
     def __init__(self, plugin_instance):
-        """
-        A job of ``plugin_instance``, a ``PluginInstance``.
-        """
+        """A job of ``plugin_instance``, a ``PluginInstance``."""
         self.c_plugin_inst = plugin_instance
 
         self.str_job_id_prefix = ChrisInstance.load().job_id_prefix
@@ -126,21 +122,16 @@ class PluginInstanceJob(abc.ABC):
 
     @abc.abstractmethod
     def run(self):
-        """
-        Submit the job to the remote compute service for execution.
-        """
+        """Submit the job to the remote compute service for execution."""
         ...
 
     @abc.abstractmethod
     def check_exec_status(self):
-        """
-        Check the job's execution status in the remote compute service.
-        """
+        """Check the job's execution status in the remote compute service."""
         ...
- 
-    def cancel_exec(self, error_code='', source=None):
-        """
-        Cancel the plugin instance from the statuses ``source`` (any active one by
+
+    def cancel_exec(self, error_code="", source=None):
+        """Cancel the plugin instance from the statuses ``source`` (any active one by
         default; a status check gives the one it checked), with ``error_code`` when given,
         and make sure its remote cleanup is scheduled: ``PluginInstance.cancel`` arms it
         in the same UPDATE when the instance may have a job in the remote compute, and
@@ -148,28 +139,29 @@ class PluginInstanceJob(abc.ABC):
         that another writer has already ended only gets its cleanup scheduled, if nothing
         did. Returns the ``StatusWrite``.
         """
-        fields = {'error_code': error_code} if error_code else {}
+        fields = {"error_code": error_code} if error_code else {}
         ended = self.c_plugin_inst.cancel(source, job_id=self.str_job_id, **fields)
 
         if ended:
-            if self.c_plugin_inst.remote_cleanup_status == 'deletingData':
+            if self.c_plugin_inst.remote_cleanup_status == "deletingData":
                 self._submit_remote_cleanup()
         elif ended.status in INACTIVE_STATUSES:
             self.schedule_remote_cleanup()
         return ended
 
-    def end(self, to, source, error_code='', **fields):
-        """
-        Move the plugin instance from the statuses ``source``, in which it has or may
+    def end(self, to, source, error_code="", **fields):
+        """Move the plugin instance from the statuses ``source``, in which it has or may
         have a job in the remote compute, to the terminal status ``to``, with
         ``error_code`` when given and ``fields``, and its remote cleanup armed in the same
         UPDATE; the winner then logs the final status and submits the cleanup's first
         job. Returns the ``StatusWrite``.
         """
         if error_code:
-            fields['error_code'] = error_code
+            fields["error_code"] = error_code
 
-        ended = self.c_plugin_inst.transition(to, source, **fields, **ARM_REMOTE_CLEANUP)
+        ended = self.c_plugin_inst.transition(
+            to, source, **fields, **ARM_REMOTE_CLEANUP
+        )
 
         if ended:
             self.log_final_status()
@@ -177,27 +169,26 @@ class PluginInstanceJob(abc.ABC):
         return ended
 
     def log_final_status(self):
-        """
-        Log the terminal status, and the error code if any, that this job's write has
+        """Log the terminal status, and the error code if any, that this job's write has
         just given the plugin instance: the line that tells how the instance ended.
         """
         self.c_plugin_inst.log_final_status(self.str_job_id)
 
     def is_runnable(self):
-        """
-        Whether the plugin instance is in the status this job runs in: a task for one that
+        """Whether the plugin instance is in the status this job runs in: a task for one that
         another task has moved on, or cancelled, submits nothing.
         """
         if self.c_plugin_inst.status == self.status:
             return True
 
-        logger.info(f'Not running {type(self).__name__} {self.str_job_id}: the plugin '
-                    f'instance is {self.c_plugin_inst.status}, not {self.status}')
+        logger.info(
+            f"Not running {type(self).__name__} {self.str_job_id}: the plugin "
+            f"instance is {self.c_plugin_inst.status}, not {self.status}"
+        )
         return False
 
     def previous_output_path(self, check: bool = True) -> str:
-        """
-        The output folder of the previous plugin instance, the input of a 'ds' plugin's
+        """The output folder of the previous plugin instance, the input of a 'ds' plugin's
         job. With ``check``, on object storage, it first waits until a listing of the
         folder finds as many objects as the previous instance has files and link files
         registered there: a listing may miss objects written a moment before (eventual
@@ -211,15 +202,17 @@ class PluginInstanceJob(abc.ABC):
         """
         output_path = self.c_plugin_inst.previous.get_output_path()
 
-        if check and self.storage_env not in ('fslink', 'filesystem'):
+        if check and self.storage_env not in ("fslink", "filesystem"):
             self._wait_until_listed(output_path)
         return output_path
 
     def _wait_until_listed(self, folder: str) -> None:
         job_id = self.str_job_id
-        prefix = folder + '/'
-        count = (ChrisFile.objects.filter(fname__startswith=prefix).count()
-                 + ChrisLinkFile.objects.filter(fname__startswith=prefix).count())
+        prefix = folder + "/"
+        count = (
+            ChrisFile.objects.filter(fname__startswith=prefix).count()
+            + ChrisLinkFile.objects.filter(fname__startswith=prefix).count()
+        )
         if not count:
             return
 
@@ -230,17 +223,20 @@ class PluginInstanceJob(abc.ABC):
             except SoftTimeLimitExceeded:
                 raise
             except Exception as e:
-                logger.error(f'[CODE06,{job_id}]: Error while listing storage files '
-                             f'in {folder}, detail: {str(e)}')
+                logger.error(
+                    f"[CODE06,{job_id}]: Error while listing storage files "
+                    f"in {folder}, detail: {str(e)}"
+                )
 
-        logger.error(f'[CODE11,{job_id}]: Error while listing storage files in '
-                     f'{folder}, detail: Presumable eventual consistency problem')
-        self.c_plugin_inst.error_code = 'CODE11'
-        raise NameError('Presumable eventual consistency problem.')
+        logger.error(
+            f"[CODE11,{job_id}]: Error while listing storage files in "
+            f"{folder}, detail: Presumable eventual consistency problem"
+        )
+        self.c_plugin_inst.error_code = "CODE11"
+        raise NameError("Presumable eventual consistency problem.")
 
     def _lists_at_least(self, folder: str, count: int) -> bool:
-        """
-        Whether a listing of ``folder`` finds ``count`` objects, listing no further. A
+        """Whether a listing of ``folder`` finds ``count`` objects, listing no further. A
         name with commas is not counted: a listing may still show one that the folder's
         registration renamed, in place of a new name it does not show yet.
         """
@@ -254,8 +250,7 @@ class PluginInstanceJob(abc.ABC):
         return False
 
     def listing_tries(self) -> Iterator[None]:
-        """
-        When to list a folder in storage that may not show yet all the objects a job
+        """When to list a folder in storage that may not show yet all the objects a job
         expects there: an object store's listings are eventually consistent, and a
         network filesystem's caches can lag the writes of another node. It yields before
         each listing, the first at once, the next ones after each of LISTING_WAITS (the
@@ -266,16 +261,16 @@ class PluginInstanceJob(abc.ABC):
         yield
         deadline = time.monotonic() + self.LISTING_DEADLINE
 
-        for wait in itertools.chain(self.LISTING_WAITS,
-                                    itertools.repeat(self.LISTING_WAITS[-1])):
+        for wait in itertools.chain(
+            self.LISTING_WAITS, itertools.repeat(self.LISTING_WAITS[-1])
+        ):
             if time.monotonic() + wait > deadline:
                 return
             time.sleep(wait)
             yield
 
     def submitted(self, to=None, **fields):
-        """
-        Record what a successful submission returned (``fields``), moving the plugin
+        """Record what a successful submission returned (``fields``), moving the plugin
         instance to the status ``to`` when given, as long as it is still in this job's
         status. When it is not and it was cancelled meanwhile, the job just submitted may
         be the only one left in the remote, so its cleanup is scheduled again, also after it
@@ -287,13 +282,12 @@ class PluginInstanceJob(abc.ABC):
         else:
             written = self.c_plugin_inst.transition(to, self.status, **fields)
 
-        if not written and written.status == 'cancelled':
+        if not written and written.status == "cancelled":
             self.schedule_remote_cleanup(rearm=True)
         return written
 
     def enqueue_run(self, job_class_name, moved_to=None):
-        """
-        Have a task submit the job of the class named ``job_class_name`` for the plugin
+        """Have a task submit the job of the class named ``job_class_name`` for the plugin
         instance: the status checks of the copy, plugin and upload jobs never submit one
         themselves. ``moved_to`` is the status the caller has just moved the instance to,
         where only that task moves it on: a task that cannot be published then cancels the
@@ -303,39 +297,54 @@ class PluginInstanceJob(abc.ABC):
         cleanup's queue, and its status check, on that queue too, submits it again itself
         when the remote does not have it.
         """
-        from plugininstances.tasks import (publish_or_cancel,
-                                           run_plugin_instance_cleanup_job,
-                                           run_plugin_instance_job)
+        from plugininstances.tasks import (
+            publish_or_cancel,
+            run_plugin_instance_cleanup_job,
+            run_plugin_instance_job,
+        )
 
-        if job_class_name == 'PluginInstanceDeleteJob':
+        if job_class_name == "PluginInstanceDeleteJob":
             run_plugin_instance_cleanup_job.delay(self.c_plugin_inst.id)
         elif moved_to is None:
             run_plugin_instance_job.delay(self.c_plugin_inst.id, job_class_name)
         else:
-            publish_or_cancel(self.c_plugin_inst, moved_to, run_plugin_instance_job.delay,
-                              self.c_plugin_inst.id, job_class_name,
-                              job_id=self.str_job_id)
+            publish_or_cancel(
+                self.c_plugin_inst,
+                moved_to,
+                run_plugin_instance_job.delay,
+                self.c_plugin_inst.id,
+                job_class_name,
+                job_id=self.str_job_id,
+            )
 
     def enqueue_registration(self):
-        """
-        Have a task register the plugin instance's output files, on the queue of
+        """Have a task register the plugin instance's output files, on the queue of
         registrations: a status check never registers them itself. The caller has just moved
         the instance to 'registeringFiles', where only that task moves it on, so a task that
         cannot be published cancels the instance (publish_or_cancel).
         """
-        from plugininstances.tasks import publish_or_cancel, register_plugin_instance_output
+        from plugininstances.tasks import (
+            publish_or_cancel,
+            register_plugin_instance_output,
+        )
 
-        publish_or_cancel(self.c_plugin_inst, 'registeringFiles',
-                          register_plugin_instance_output.delay, self.c_plugin_inst.id,
-                          job_id=self.str_job_id)
-        logger.info(f'Queued the registration of the output files of job {self.str_job_id}: '
-                    f'its task, on the register queue or the one it sends it on to, saves '
-                    f'the final status')
+        publish_or_cancel(
+            self.c_plugin_inst,
+            "registeringFiles",
+            register_plugin_instance_output.delay,
+            self.c_plugin_inst.id,
+            job_id=self.str_job_id,
+        )
+        logger.info(
+            f"Queued the registration of the output files of job {self.str_job_id}: "
+            f"its task, on the register queue or the one it sends it on to, saves "
+            f"the final status"
+        )
 
-    def submitted_elsewhere(self, job_type: JobType, kind: str,
-                            error: PfconRequestException) -> dict | None:
-        """
-        After a submission of the ``kind`` job (copy, plugin, upload, data delete) that
+    def submitted_elsewhere(
+        self, job_type: JobType, kind: str, error: PfconRequestException
+    ) -> dict | None:
+        """After a submission of the ``kind`` job (copy, plugin, upload, data delete) that
         raised ``error``: the remote's status response for the job when another task (or
         an earlier try of this one that timed out) submitted it, which is no failure (a
         warning), or None, with the CODE01 error, when the remote has no such job.
@@ -344,17 +353,20 @@ class PluginInstanceJob(abc.ABC):
         d_resp = self.job_exists(job_type)
 
         if d_resp is None:
-            logger.error(f'[CODE01,{job_id}]: Error submitting {kind} job to pfcon url '
-                         f'-->{pfcon_url}<--, detail: {str(error)}')
+            logger.error(
+                f"[CODE01,{job_id}]: Error submitting {kind} job to pfcon url "
+                f"-->{pfcon_url}<--, detail: {str(error)}"
+            )
         else:
-            logger.warning(f'Submitting {kind} job {job_id} to pfcon url -->{pfcon_url}<-- '
-                           f'failed ({str(error)}), but pfcon has the job: another task, '
-                           f'or an earlier try of this one, submitted it')
+            logger.warning(
+                f"Submitting {kind} job {job_id} to pfcon url -->{pfcon_url}<-- "
+                f"failed ({str(error)}), but pfcon has the job: another task, "
+                f"or an earlier try of this one, submitted it"
+            )
         return d_resp
 
     def job_exists(self, job_type: JobType) -> dict | None:
-        """
-        The remote's status response for this job, or None when it has none (or does not
+        """The remote's status response for this job, or None when it has none (or does not
         answer): a submission that failed may still have created the job, as when two
         tasks submitted it at once and the remote refused only the second container.
         """
@@ -365,66 +377,62 @@ class PluginInstanceJob(abc.ABC):
 
     @abc.abstractmethod
     def delete(self):
-        """
-        Delete the job from the remote compute. It connects to the
+        """Delete the job from the remote compute. It connects to the
         remote compute service to delete the job.
         """
         ...
 
     @abc.abstractmethod
     def handle_finished_successfully_status(self):
-        """
-        Handle the 'finishedSuccessfully' status returned by the remote compute.
-        """
+        """Handle the 'finishedSuccessfully' status returned by the remote compute."""
         ...
 
     @abc.abstractmethod
     def handle_finished_with_error_status(self):
-        """
-        Handle the 'finishedWithError' status returned by the remote compute.
-        """
+        """Handle the 'finishedWithError' status returned by the remote compute."""
         ...
 
     @abc.abstractmethod
     def handle_undefined_status(self):
-        """
-        Handle the 'undefined' status returned by the remote compute.
-        """
+        """Handle the 'undefined' status returned by the remote compute."""
         ...
 
-    def get_job_status_summary(self, d_resp: dict | None = None, 
-                               push_path_status: bool | None = None, 
-                               pull_path_status: bool | None = None) -> dict:
-        """
-        Get a job status JSON summary from pfcon response.
-        """
+    def get_job_status_summary(
+        self,
+        d_resp: dict | None = None,
+        push_path_status: bool | None = None,
+        pull_path_status: bool | None = None,
+    ) -> dict:
+        """Get a job status JSON summary from pfcon response."""
         d_jobStatusSummary = self.c_plugin_inst.summary
 
         if push_path_status is not None:
-            d_jobStatusSummary['pushPath']['status'] = push_path_status
+            d_jobStatusSummary["pushPath"]["status"] = push_path_status
 
         if pull_path_status is not None:
-            d_jobStatusSummary['pullPath']['status'] = pull_path_status
+            d_jobStatusSummary["pullPath"]["status"] = pull_path_status
 
         if d_resp is not None:
-            d_c = d_resp['compute']
+            d_c = d_resp["compute"]
 
-            if d_c['status'] in ('undefined', 'finishedSuccessfully',
-                                'finishedWithError'):
-                d_jobStatusSummary['compute']['return']['status'] = True
+            if d_c["status"] in (
+                "undefined",
+                "finishedSuccessfully",
+                "finishedWithError",
+            ):
+                d_jobStatusSummary["compute"]["return"]["status"] = True
 
-            d_jobStatusSummary['compute']['return']['job_status'] = d_c['status']
-            logs = d_jobStatusSummary['compute']['return']['job_logs'] = d_c['logs']
+            d_jobStatusSummary["compute"]["return"]["job_status"] = d_c["status"]
+            logs = d_jobStatusSummary["compute"]["return"]["job_logs"] = d_c["logs"]
 
             # truncate logs, assuming worst case where every character needs
             # to be escaped
             if len(logs) > 1800:
-                d_jobStatusSummary['compute']['return']['job_logs'] = logs[-1800:]
+                d_jobStatusSummary["compute"]["return"]["job_logs"] = logs[-1800:]
         return d_jobStatusSummary
 
     def schedule_remote_cleanup(self, rearm=False):
-        """
-        Schedule a remote cleanup operation to delete storeBase data and all containers
+        """Schedule a remote cleanup operation to delete storeBase data and all containers
         from the remote compute environment, for a plugin instance in a terminal status
         whose cleanup has not started (or, with ``rearm``, has ended: a job submitted after
         it). Sets the remote_cleanup_status to 'deletingData' and submits the first
@@ -437,12 +445,11 @@ class PluginInstanceJob(abc.ABC):
         return True
 
     def _submit_remote_cleanup(self):
-        logger.info(f'Scheduling remote cleanup for job {self.str_job_id}')
-        self.enqueue_run('PluginInstanceDeleteJob')
+        logger.info(f"Scheduling remote cleanup for job {self.str_job_id}")
+        self.enqueue_run("PluginInstanceDeleteJob")
 
     def delete_all_remote_containers(self) -> Optional[bool]:
-        """
-        Delete all remote containers (copy, plugin, upload, delete) for this plugin
+        """Delete all remote containers (copy, plugin, upload, delete) for this plugin
         instance's job from the remote compute environment. Returns True if all
         deletions succeeded, False if any failed, and None at the first one the remote
         does not answer, without trying the others.
@@ -459,7 +466,7 @@ class PluginInstanceJob(abc.ABC):
 
         if cr.compute_requires_upload_job:
             job_types.append(JobType.UPLOAD)
-            
+
         job_types.append(JobType.DELETE)
 
         for job_type in job_types:
@@ -474,7 +481,7 @@ class PluginInstanceJob(abc.ABC):
                     return None
                 all_succeeded = False
         return all_succeeded
-    
+
     #: what pfcon answers only once it has accepted a request's token (it checks the
     #: token before any job endpoint and refuses a bad one with 401,
     #: ``PfconRequestInvalidTokenException``): no such job, or one that must wait for
@@ -482,33 +489,45 @@ class PluginInstanceJob(abc.ABC):
     ANSWERS_AFTER_AUTH = (404, 409)
 
     def _refresh_compute_resource_auth_token(self):
-        """
-        Get a new auth token from a remote pfcon service and update the DB.
-        """
+        """Get a new auth token from a remote pfcon service and update the DB."""
         cr = self.c_plugin_inst.compute_resource
-        token = pfcon.Client.get_auth_token(cr.compute_auth_url, cr.compute_user,
-                                            cr.compute_password)
+        token = pfcon.Client.get_auth_token(
+            cr.compute_auth_url, cr.compute_user, cr.compute_password
+        )
         self.pfcon_client.set_auth_token(token)
         cr.compute_auth_token = token
-        cr.save(update_fields=['compute_auth_token'])
+        cr.save(update_fields=["compute_auth_token"])
 
-    def _submit(self, job_type: JobType, job_id: str, job_descriptors: dict, 
-                dfile: io.BytesIO | None = None, timeout: int = 200) -> dict:
-        """
-        Submit job to a remote pfcon service. The job's description and pfcon's response
+    def _submit(
+        self,
+        job_type: JobType,
+        job_id: str,
+        job_descriptors: dict,
+        dfile: io.BytesIO | None = None,
+        timeout: int = 200,
+    ) -> dict:
+        """Submit job to a remote pfcon service. The job's description and pfcon's response
         are logged at DEBUG.
         """
-        logger.debug('Description of %s job %s: %s', job_type.value, job_id,
-                     LogJson(job_descriptors))
+        logger.debug(
+            "Description of %s job %s: %s",
+            job_type.value,
+            job_id,
+            LogJson(job_descriptors),
+        )
         try:
-            d_resp = self.pfcon_client.submit_job(job_type, job_id, job_descriptors, 
-                                                  dfile, timeout)
+            d_resp = self.pfcon_client.submit_job(
+                job_type, job_id, job_descriptors, dfile, timeout
+            )
         except PfconRequestInvalidTokenException:
-            logger.info(f'Auth token has expired while submitting {job_type} job '
-                        f'{job_id} to pfcon url -->{self.pfcon_client.url}<--')
+            logger.info(
+                f"Auth token has expired while submitting {job_type} job "
+                f"{job_id} to pfcon url -->{self.pfcon_client.url}<--"
+            )
             self._refresh_compute_resource_auth_token()
-            d_resp = self.pfcon_client.submit_job(job_type, job_id, job_descriptors, 
-                                                  dfile, timeout)
+            d_resp = self.pfcon_client.submit_job(
+                job_type, job_id, job_descriptors, dfile, timeout
+            )
         except PfconRequestException as e:
             if self.pfcon_client.requires_copy_job or e.code in self.ANSWERS_AFTER_AUTH:
                 raise
@@ -522,25 +541,29 @@ class PluginInstanceJob(abc.ABC):
                 # invalid, PfconRequestInvalidTokenException, however this exception
                 # is not correctly raised in all the situations where it should be.
                 #
-                logger.exception(f'Error while submitting {job_type} job {job_id} to pfcon '
-                                f'url -->{self.pfcon_client.url}<--, auth token might have '
-                                f'expired, will try refreshing token and resubmitting job')
+                logger.exception(
+                    f"Error while submitting {job_type} job {job_id} to pfcon "
+                    f"url -->{self.pfcon_client.url}<--, auth token might have "
+                    f"expired, will try refreshing token and resubmitting job"
+                )
                 self._refresh_compute_resource_auth_token()
-                d_resp = self.pfcon_client.submit_job(job_type, job_id, job_descriptors, 
-                                                    dfile, timeout)
-        logger.debug('pfcon response to %s job %s: %s', job_type.value, job_id,
-                     LogJson(d_resp))
+                d_resp = self.pfcon_client.submit_job(
+                    job_type, job_id, job_descriptors, dfile, timeout
+                )
+        logger.debug(
+            "pfcon response to %s job %s: %s", job_type.value, job_id, LogJson(d_resp)
+        )
         return d_resp
 
     def _get_status(self, job_type: JobType, job_id: str, timeout: int = 100) -> dict:
-        """
-        Get job status from a remote pfcon service. pfcon's response is logged at DEBUG.
-        """
+        """Get job status from a remote pfcon service. pfcon's response is logged at DEBUG."""
         try:
             d_resp = self.pfcon_client.get_job_status(job_type, job_id, timeout)
         except PfconRequestInvalidTokenException:
-            logger.info(f'Auth token has expired while getting status for {job_type} job '
-                        f'{job_id} from pfcon url -->{self.pfcon_client.url}<--')
+            logger.info(
+                f"Auth token has expired while getting status for {job_type} job "
+                f"{job_id} from pfcon url -->{self.pfcon_client.url}<--"
+            )
             self._refresh_compute_resource_auth_token()
             d_resp = self.pfcon_client.get_job_status(job_type, job_id, timeout)
         except PfconRequestException as e:
@@ -550,25 +573,31 @@ class PluginInstanceJob(abc.ABC):
                 # FIXME HACK
                 # Same as in above method.
                 #
-                logger.exception(f'Error while getting status for {job_type} job {job_id} '
-                                f'from pfcon url -->{self.pfcon_client.url}<--, auth token '
-                                f'might have expired, will try refreshing token and '
-                                f'resubmitting job status request')
+                logger.exception(
+                    f"Error while getting status for {job_type} job {job_id} "
+                    f"from pfcon url -->{self.pfcon_client.url}<--, auth token "
+                    f"might have expired, will try refreshing token and "
+                    f"resubmitting job status request"
+                )
                 self._refresh_compute_resource_auth_token()
                 d_resp = self.pfcon_client.get_job_status(job_type, job_id, timeout)
-        logger.debug('pfcon status response for %s job %s: %s', job_type.value, job_id,
-                     LogJson(d_resp))
+        logger.debug(
+            "pfcon status response for %s job %s: %s",
+            job_type.value,
+            job_id,
+            LogJson(d_resp),
+        )
         return d_resp
 
     def _delete(self, job_type: JobType, job_id: str, timeout: int = 200):
-        """
-        Delete a job from a remote pfcon service.
-        """
+        """Delete a job from a remote pfcon service."""
         try:
             self.pfcon_client.delete_job(job_type, job_id, timeout)
         except PfconRequestInvalidTokenException:
-            logger.info(f'Auth token has expired while requesting to delete {job_type} '
-                        f'job {job_id} from pfcon url -->{self.pfcon_client.url}<--')
+            logger.info(
+                f"Auth token has expired while requesting to delete {job_type} "
+                f"job {job_id} from pfcon url -->{self.pfcon_client.url}<--"
+            )
             self._refresh_compute_resource_auth_token()
             self.pfcon_client.delete_job(job_type, job_id, timeout)
         except PfconRequestException as e:
@@ -578,16 +607,17 @@ class PluginInstanceJob(abc.ABC):
                 # FIXME HACK (for legacy storage)
                 # Same as in above method.
                 #
-                logger.exception(f'Error while requesting to delete {job_type} job {job_id} '
-                                f'from pfcon url -->{self.pfcon_client.url}<--, auth token '
-                                f'might have expired, will try refreshing token and '
-                                f'resubmitting job delete request')
+                logger.exception(
+                    f"Error while requesting to delete {job_type} job {job_id} "
+                    f"from pfcon url -->{self.pfcon_client.url}<--, auth token "
+                    f"might have expired, will try refreshing token and "
+                    f"resubmitting job delete request"
+                )
                 self._refresh_compute_resource_auth_token()
                 self.pfcon_client.delete_job(job_type, job_id, timeout)
 
     def _job_has_timeout(self) -> bool:
-        """
-        Check if a job has timed out. If the associated job's execution time exceeds
+        """Check if a job has timed out. If the associated job's execution time exceeds
         the maximum set for the remote compute environment then the job has timed out.
         """
         max_job_exec_sec = self.c_plugin_inst.compute_resource.max_job_exec_seconds

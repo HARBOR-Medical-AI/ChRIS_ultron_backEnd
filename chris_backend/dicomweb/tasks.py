@@ -36,7 +36,7 @@ def _parse_dicom_date(value):
     if not value:
         return None
     try:
-        return datetime.strptime(str(value), '%Y%m%d').date()
+        return datetime.strptime(str(value), "%Y%m%d").date()
     except (TypeError, ValueError):
         return None
 
@@ -44,10 +44,10 @@ def _parse_dicom_date(value):
 def _parse_dicom_time(value):
     if not value:
         return None
-    raw = str(value).split('.', 1)[0]  # strip fractional seconds
+    raw = str(value).split(".", 1)[0]  # strip fractional seconds
     # DICOM TM VR allows truncation at HH, HHMM, or HHMMSS.
     # Dispatch on length rather than trusting strptime's greedy matching.
-    fmt_for_len = {6: '%H%M%S', 4: '%H%M', 2: '%H'}
+    fmt_for_len = {6: "%H%M%S", 4: "%H%M", 2: "%H"}
     fmt = fmt_for_len.get(len(raw))
     if fmt is None:
         return None
@@ -58,7 +58,7 @@ def _parse_dicom_time(value):
 
 
 def _as_int(value):
-    if value in (None, ''):
+    if value in (None, ""):
         return None
     try:
         return int(value)
@@ -73,7 +73,7 @@ def _transfer_syntax_uid(ds) -> str:
             return str(ds.file_meta.TransferSyntaxUID)
     except AttributeError:
         pass
-    return ''
+    return ""
 
 
 def _trunc(n):
@@ -85,18 +85,27 @@ def _trunc(n):
 # is_empty_fn  — True when the series field should be filled.
 # transform_fn — converts the raw DICOM value; return None to skip the field.
 _BACKFILL_FIELDS = [
-    ('StudyTime',                       lambda v: not v,     'StudyTime',                       _parse_dicom_time),
-    ('SeriesNumber',                    lambda v: v is None, 'SeriesNumber',                    _as_int),
-    ('Manufacturer',                    lambda v: not v,     'Manufacturer',                    _trunc(64)),
-    ('BodyPartExamined',                lambda v: not v,     'BodyPartExamined',                _trunc(16)),
-    ('PerformedProcedureStepStartDate', lambda v: v is None, 'PerformedProcedureStepStartDate', _parse_dicom_date),
-    ('PerformedProcedureStepStartTime', lambda v: v is None, 'PerformedProcedureStepStartTime', _parse_dicom_time),
+    ("StudyTime", lambda v: not v, "StudyTime", _parse_dicom_time),
+    ("SeriesNumber", lambda v: v is None, "SeriesNumber", _as_int),
+    ("Manufacturer", lambda v: not v, "Manufacturer", _trunc(64)),
+    ("BodyPartExamined", lambda v: not v, "BodyPartExamined", _trunc(16)),
+    (
+        "PerformedProcedureStepStartDate",
+        lambda v: v is None,
+        "PerformedProcedureStepStartDate",
+        _parse_dicom_date,
+    ),
+    (
+        "PerformedProcedureStepStartTime",
+        lambda v: v is None,
+        "PerformedProcedureStepStartTime",
+        _parse_dicom_time,
+    ),
 ]
 
 
 def _backfill_series_tags(series: PACSSeries, ds) -> None:
-    """
-    Populate QIDO-RS tags on PACSSeries that the original ingest path didn't
+    """Populate QIDO-RS tags on PACSSeries that the original ingest path didn't
     capture. Only writes empty/null columns; never overwrites existing values
     (the ingest path is authoritative for what it sets).
     """
@@ -116,13 +125,12 @@ def _backfill_series_tags(series: PACSSeries, ds) -> None:
 # nor PACSSeriesSerializer._ensure_study sets it at ingest, and it must be mirrored
 # onto the study to keep it in agreement with its series.
 _STUDY_BACKFILL_FIELDS = [
-    ('StudyTime', lambda v: not v, 'StudyTime', _parse_dicom_time),
+    ("StudyTime", lambda v: not v, "StudyTime", _parse_dicom_time),
 ]
 
 
 def _backfill_study_tags(study: PACSStudy, ds) -> None:
-    """
-    Populate study-level tags on the linked PACSStudy that the ingest path didn't
+    """Populate study-level tags on the linked PACSStudy that the ingest path didn't
     capture, mirroring _backfill_series_tags. Only empty/null columns are written,
     so a value chosen at ingest (e.g. the DEC-3 PatientName) is never overwritten.
     """
@@ -138,44 +146,43 @@ def _backfill_study_tags(study: PACSStudy, ds) -> None:
 
 @shared_task(bind=True, max_retries=3, default_retry_delay=30)
 def index_pacs_instance(self, pacs_file_id):
-    """
-    Read the DICOM header for pacs_file_id, upsert PACSInstance, and backfill
+    """Read the DICOM header for pacs_file_id, upsert PACSInstance, and backfill
     any QIDO-relevant tags on PACSSeries that weren't set at ingest time.
     Idempotent: safe to retry and safe to re-run against already-indexed files.
     """
     try:
-        pacs_file = (PACSFile.objects
-                     .select_related('parent_folder')
-                     .get(pk=pacs_file_id))
+        pacs_file = PACSFile.objects.select_related("parent_folder").get(
+            pk=pacs_file_id
+        )
     except PACSFile.DoesNotExist:
-        logger.warning('index_pacs_instance: PACSFile id=%s not found', pacs_file_id)
+        logger.warning("index_pacs_instance: PACSFile id=%s not found", pacs_file_id)
         return
 
     fname = pacs_file.fname.name
-    if not fname.endswith('.dcm'):
+    if not fname.endswith(".dcm"):
         return
 
     series = _find_series_for_file(pacs_file)
     if series is None:
-        logger.warning('index_pacs_instance: no parent PACSSeries for file=%s', fname)
+        logger.warning("index_pacs_instance: no parent PACSSeries for file=%s", fname)
         return
 
     storage = connect_storage(settings)
     try:
         raw = storage.download_obj(fname)
     except Exception as exc:
-        logger.error('index_pacs_instance: storage read failed for %s: %s', fname, exc)
+        logger.error("index_pacs_instance: storage read failed for %s: %s", fname, exc)
         raise self.retry(exc=exc)
 
     try:
         ds = pydicom.dcmread(io.BytesIO(raw), stop_before_pixels=True, force=True)
     except Exception as exc:
-        logger.error('index_pacs_instance: pydicom failed on %s: %s', fname, exc)
+        logger.error("index_pacs_instance: pydicom failed on %s: %s", fname, exc)
         return
 
-    sop_instance_uid = getattr(ds, 'SOPInstanceUID', None)
+    sop_instance_uid = getattr(ds, "SOPInstanceUID", None)
     if not sop_instance_uid:
-        logger.warning('index_pacs_instance: missing SOPInstanceUID in %s', fname)
+        logger.warning("index_pacs_instance: missing SOPInstanceUID in %s", fname)
         return
 
     # update_or_create is idempotent but two concurrent retries for the same file
@@ -188,13 +195,13 @@ def index_pacs_instance(self, pacs_file_id):
             SOPInstanceUID=str(sop_instance_uid),
             defaults=dict(
                 pacs_file=pacs_file,
-                SOPClassUID=str(getattr(ds, 'SOPClassUID', '') or ''),
-                InstanceNumber=_as_int(getattr(ds, 'InstanceNumber', None)),
-                Rows=_as_int(getattr(ds, 'Rows', None)),
-                Columns=_as_int(getattr(ds, 'Columns', None)),
-                BitsAllocated=_as_int(getattr(ds, 'BitsAllocated', None)),
+                SOPClassUID=str(getattr(ds, "SOPClassUID", "") or ""),
+                InstanceNumber=_as_int(getattr(ds, "InstanceNumber", None)),
+                Rows=_as_int(getattr(ds, "Rows", None)),
+                Columns=_as_int(getattr(ds, "Columns", None)),
+                BitsAllocated=_as_int(getattr(ds, "BitsAllocated", None)),
                 # DICOM mandates NumberOfFrames for multi-frame; absent means 1.
-                NumberOfFrames=_as_int(getattr(ds, 'NumberOfFrames', None)) or 1,
+                NumberOfFrames=_as_int(getattr(ds, "NumberOfFrames", None)) or 1,
                 TransferSyntaxUID=_transfer_syntax_uid(ds),
             ),
         )

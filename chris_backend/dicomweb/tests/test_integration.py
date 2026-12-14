@@ -1,5 +1,4 @@
-"""
-Integration tests for the dicomweb ingest → index pipeline.
+"""Integration tests for the dicomweb ingest → index pipeline.
 
 These tests address the gap identified in the architectural review (Jorge, 2026-06-13,
 §5.1 and §7): the existing test suite proved the read/serve path but no test registered
@@ -45,63 +44,62 @@ from core.storage import connect_storage
 from dicomweb.models import PACSInstance
 
 
-def _make_dicom_bytes(sop_uid='1.2.3.4.5001',
-                      study_uid='1.2.3.4.1',
-                      series_uid='1.2.3.4.2') -> bytes:
+def _make_dicom_bytes(
+    sop_uid="1.2.3.4.5001", study_uid="1.2.3.4.1", series_uid="1.2.3.4.2"
+) -> bytes:
     """Return bytes of a minimal valid DICOM P10 file with spec-compliant UIDs."""
     from pydicom.dataset import Dataset, FileMetaDataset
     from pydicom.uid import ExplicitVRLittleEndian
 
     file_meta = FileMetaDataset()
-    file_meta.MediaStorageSOPClassUID = '1.2.840.10008.5.1.4.1.1.2'
+    file_meta.MediaStorageSOPClassUID = "1.2.840.10008.5.1.4.1.1.2"
     file_meta.MediaStorageSOPInstanceUID = sop_uid
     file_meta.TransferSyntaxUID = ExplicitVRLittleEndian
 
     ds = Dataset()
     ds.file_meta = file_meta
-    ds.SOPClassUID = '1.2.840.10008.5.1.4.1.1.2'
+    ds.SOPClassUID = "1.2.840.10008.5.1.4.1.1.2"
     ds.SOPInstanceUID = sop_uid
     ds.StudyInstanceUID = study_uid
     ds.SeriesInstanceUID = series_uid
-    ds.PatientID = 'P001'
-    ds.PatientName = 'Test^Patient'
-    ds.StudyDate = '20230101'
-    ds.StudyTime = '120000'
+    ds.PatientID = "P001"
+    ds.PatientName = "Test^Patient"
+    ds.StudyDate = "20230101"
+    ds.StudyTime = "120000"
     ds.SeriesNumber = 1
-    ds.Modality = 'CT'
+    ds.Modality = "CT"
     ds.InstanceNumber = 1
     ds.Rows = 4
     ds.Columns = 4
     ds.BitsAllocated = 16
     ds.SamplesPerPixel = 1
-    ds.PhotometricInterpretation = 'MONOCHROME2'
-    ds.PixelData = b'\x00' * 32
+    ds.PhotometricInterpretation = "MONOCHROME2"
+    ds.PixelData = b"\x00" * 32
 
     buf = io.BytesIO()
     pydicom.dcmwrite(buf, ds)
     return buf.getvalue()
 
 
-@tag('integration')
+@tag("integration")
 class SerializerBulkCreateIndexIntegrationTest(TransactionTestCase):
-    """
-    End-to-end verification of the ingest → index path via register_pacs_series.
+    """End-to-end verification of the ingest → index path via register_pacs_series.
 
     Uses ``TransactionTestCase`` so that DB transactions actually commit and
     ``transaction.on_commit`` callbacks fire correctly.
     """
 
-    PACS_NAME = 'INTEGPACS'
-    STUDY_UID = '1.2.3.4.1'
-    SERIES_UID = '1.2.3.4.2'
-    SOP_UID = '1.2.3.4.5001'
-    PATH = 'SERVICES/PACS/INTEGPACS/P001/1.2.3.4.1/1.2.3.4.2'
+    PACS_NAME = "INTEGPACS"
+    STUDY_UID = "1.2.3.4.1"
+    SERIES_UID = "1.2.3.4.2"
+    SOP_UID = "1.2.3.4.5001"
+    PATH = "SERVICES/PACS/INTEGPACS/P001/1.2.3.4.1/1.2.3.4.2"
 
     def setUp(self):
         logging.disable(logging.WARNING)
-        Group.objects.get_or_create(name='pacs_users')
+        Group.objects.get_or_create(name="pacs_users")
         self.storage = connect_storage(settings)
-        self.dcm_path = self.PATH + '/0001.dcm'
+        self.dcm_path = self.PATH + "/0001.dcm"
         self.storage.upload_obj(
             self.dcm_path,
             _make_dicom_bytes(
@@ -109,48 +107,52 @@ class SerializerBulkCreateIndexIntegrationTest(TransactionTestCase):
                 study_uid=self.STUDY_UID,
                 series_uid=self.SERIES_UID,
             ),
-            content_type='application/dicom',
+            content_type="application/dicom",
         )
 
     def tearDown(self):
         try:
             self.storage.delete_obj(self.dcm_path)
         except Exception as exc:
-            logging.warning('tearDown: could not remove test file %s: %s', self.dcm_path, exc)
+            logging.warning(
+                "tearDown: could not remove test file %s: %s", self.dcm_path, exc
+            )
         logging.disable(logging.NOTSET)
 
     def _register(self):
         from pacsfiles.tasks import register_pacs_series
+
         register_pacs_series(
-            PatientID='P001',
-            PatientName='Test^Patient',
-            PatientSex='O',
-            StudyDate='20230101',
+            PatientID="P001",
+            PatientName="Test^Patient",
+            PatientSex="O",
+            StudyDate="20230101",
             StudyInstanceUID=self.STUDY_UID,
             SeriesInstanceUID=self.SERIES_UID,
             pacs_name=self.PACS_NAME,
             path=self.PATH,
             ndicom=1,
-            Modality='CT',
+            Modality="CT",
         )
 
     def test_bulk_create_returns_pks(self):
-        """
-        PACSFile.objects.bulk_create() populates PKs on PostgreSQL (Django 4.0+).
+        """PACSFile.objects.bulk_create() populates PKs on PostgreSQL (Django 4.0+).
         If PKs are None the on_commit fan-out lambda dispatches nothing, so this
         is the precondition for the indexing path to work at all.
         """
         from core.models import ChrisFolder
         from pacsfiles.models import PACS, PACSFile
 
-        owner = User.objects.get(username='chris')
+        owner = User.objects.get(username="chris")
         pacs_folder, _ = ChrisFolder.objects.get_or_create(
-            path=f'SERVICES/PACS/{self.PACS_NAME}', owner=owner)
+            path=f"SERVICES/PACS/{self.PACS_NAME}", owner=owner
+        )
         pacs = PACS(folder=pacs_folder, identifier=self.PACS_NAME)
         pacs.save()
 
         series_folder, _ = ChrisFolder.objects.get_or_create(
-            path=self.PATH, owner=owner)
+            path=self.PATH, owner=owner
+        )
 
         pf = PACSFile(owner=owner, parent_folder=series_folder)
         pf.fname.name = self.dcm_path
@@ -159,12 +161,11 @@ class SerializerBulkCreateIndexIntegrationTest(TransactionTestCase):
         self.assertEqual(len(created), 1)
         self.assertIsNotNone(
             created[0].pk,
-            'bulk_create did not populate PK — on_commit fan-out will be a no-op',
+            "bulk_create did not populate PK — on_commit fan-out will be a no-op",
         )
 
     def test_on_commit_fan_out_dispatches_task(self):
-        """
-        transaction.on_commit fires after bulk_create inside
+        """transaction.on_commit fires after bulk_create inside
         PACSSeriesSerializer.create and calls index_pacs_instance.delay() with
         the correct PACSFile PKs.
 
@@ -178,20 +179,20 @@ class SerializerBulkCreateIndexIntegrationTest(TransactionTestCase):
 
         dispatched_ids = []
         with patch(
-            'dicomweb.tasks.index_pacs_instance.delay',
+            "dicomweb.tasks.index_pacs_instance.delay",
             side_effect=lambda pk: dispatched_ids.append(pk),
         ):
             self._register()
 
         self.assertGreater(
-            len(dispatched_ids), 0,
-            'on_commit fan-out dispatched 0 tasks — the ingest hook is not working. '
-            'This is the §5.1 defect.',
+            len(dispatched_ids),
+            0,
+            "on_commit fan-out dispatched 0 tasks — the ingest hook is not working. "
+            "This is the §5.1 defect.",
         )
 
     def test_task_creates_pacs_instance_after_series_registered(self):
-        """
-        index_pacs_instance creates a PACSInstance row when given the PACSFile PK
+        """index_pacs_instance creates a PACSInstance row when given the PACSFile PK
         produced by the bulk_create path.
 
         Called via apply() after register_pacs_series returns so that PACSSeries
@@ -204,7 +205,7 @@ class SerializerBulkCreateIndexIntegrationTest(TransactionTestCase):
         self._register()
 
         # PACSSeries now committed; task can find it via _find_series_for_file
-        pf = PACSFile.objects.get(fname__endswith='0001.dcm')
+        pf = PACSFile.objects.get(fname__endswith="0001.dcm")
         result = index_pacs_instance.apply(args=[pf.pk])
         result.get()  # raises if task errored (CELERY_TASK_EAGER_PROPAGATES=True)
 
@@ -213,13 +214,13 @@ class SerializerBulkCreateIndexIntegrationTest(TransactionTestCase):
             SOPInstanceUID=self.SOP_UID,
         ).count()
         self.assertEqual(
-            count, 1,
-            f'PACSInstance not created by index_pacs_instance for PACSFile pk={pf.pk}.',
+            count,
+            1,
+            f"PACSInstance not created by index_pacs_instance for PACSFile pk={pf.pk}.",
         )
 
     def test_series_tags_backfilled_after_ingest(self):
-        """
-        The indexing task backfills QIDO-required tags onto PACSSeries that the
+        """The indexing task backfills QIDO-required tags onto PACSSeries that the
         original ingest path didn't capture (SeriesNumber, Manufacturer, etc.).
         """
         from pacsfiles.models import PACSFile, PACSSeries
@@ -227,7 +228,7 @@ class SerializerBulkCreateIndexIntegrationTest(TransactionTestCase):
 
         self._register()
 
-        pf = PACSFile.objects.get(fname__endswith='0001.dcm')
+        pf = PACSFile.objects.get(fname__endswith="0001.dcm")
         index_pacs_instance.apply(args=[pf.pk]).get()
 
         series = PACSSeries.objects.get(
@@ -235,11 +236,10 @@ class SerializerBulkCreateIndexIntegrationTest(TransactionTestCase):
             SeriesInstanceUID=self.SERIES_UID,
         )
         self.assertEqual(series.SeriesNumber, 1)
-        self.assertEqual(series.Modality, 'CT')
+        self.assertEqual(series.Modality, "CT")
 
     def test_study_tags_agree_with_series(self):
-        """
-        Every Patient/Study tag denormalized onto PACSStudy must equal the value
+        """Every Patient/Study tag denormalized onto PACSStudy must equal the value
         on the linked PACSSeries after ingest + indexing. PACSStudy is a
         study-level cache of these tags, so any disagreement is a data-integrity
         bug (e.g. the indexing task backfills StudyTime onto the series but not
@@ -249,7 +249,7 @@ class SerializerBulkCreateIndexIntegrationTest(TransactionTestCase):
         from dicomweb.tasks import index_pacs_instance
 
         self._register()
-        pf = PACSFile.objects.get(fname__endswith='0001.dcm')
+        pf = PACSFile.objects.get(fname__endswith="0001.dcm")
         index_pacs_instance.apply(args=[pf.pk]).get()
 
         series = PACSSeries.objects.get(
@@ -257,13 +257,19 @@ class SerializerBulkCreateIndexIntegrationTest(TransactionTestCase):
             SeriesInstanceUID=self.SERIES_UID,
         )
         study = series.study
-        self.assertIsNotNone(study, 'ingest did not create/link a PACSStudy')
+        self.assertIsNotNone(study, "ingest did not create/link a PACSStudy")
 
         # Patient/Study tags present on both models — must be identical.
         shared_tags = [
-            'PatientID', 'PatientName', 'PatientBirthDate', 'PatientSex',
-            'StudyInstanceUID', 'StudyDate', 'StudyTime', 'AccessionNumber',
-            'StudyDescription',
+            "PatientID",
+            "PatientName",
+            "PatientBirthDate",
+            "PatientSex",
+            "StudyInstanceUID",
+            "StudyDate",
+            "StudyTime",
+            "AccessionNumber",
+            "StudyDescription",
         ]
         mismatches = {
             tag: (getattr(study, tag), getattr(series, tag))
@@ -271,7 +277,8 @@ class SerializerBulkCreateIndexIntegrationTest(TransactionTestCase):
             if getattr(study, tag) != getattr(series, tag)
         }
         self.assertEqual(
-            mismatches, {},
-            'PACSStudy tags must equal the related PACSSeries; '
-            'mismatched (study, series): %s' % mismatches,
+            mismatches,
+            {},
+            "PACSStudy tags must equal the related PACSSeries; "
+            "mismatched (study, series): %s" % mismatches,
         )

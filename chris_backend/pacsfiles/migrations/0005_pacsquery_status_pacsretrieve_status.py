@@ -4,20 +4,37 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('pacsfiles', '0004_pacsretrieve'),
+        ("pacsfiles", "0004_pacsretrieve"),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='pacsquery',
-            name='status',
-            field=models.CharField(choices=[('created', 'Default initial'), ('sent', 'Sent to PACS'), ('succeeded', 'Finished successfully'), ('errored', 'Finished with error')], default='created', max_length=10),
+            model_name="pacsquery",
+            name="status",
+            field=models.CharField(
+                choices=[
+                    ("created", "Default initial"),
+                    ("sent", "Sent to PACS"),
+                    ("succeeded", "Finished successfully"),
+                    ("errored", "Finished with error"),
+                ],
+                default="created",
+                max_length=10,
+            ),
         ),
         migrations.AddField(
-            model_name='pacsretrieve',
-            name='status',
-            field=models.CharField(choices=[('created', 'Default initial'), ('sent', 'Sent to PACS'), ('succeeded', 'Finished successfully'), ('errored', 'Finished with error')], default='created', max_length=10),
+            model_name="pacsretrieve",
+            name="status",
+            field=models.CharField(
+                choices=[
+                    ("created", "Default initial"),
+                    ("sent", "Sent to PACS"),
+                    ("succeeded", "Finished successfully"),
+                    ("errored", "Finished with error"),
+                ],
+                default="created",
+                max_length=10,
+            ),
         ),
     ]

@@ -1,5 +1,4 @@
-"""
-Per-scenario ``pg_stat_statements`` snapshots (best-effort).
+"""Per-scenario ``pg_stat_statements`` snapshots (best-effort).
 
 Turns "db CPU at 210%" into named queries: the runner resets the statement stats at
 scenario start and snapshots every statement recorded since, most total execution time
@@ -59,8 +58,16 @@ UNKNOWN_FLAGS = ("reset", "unreadable")
 
 #: per statement: calls, time, rows, the temp blocks it wrote (a sort or hash that spilled
 #: past work_mem) and the WAL it generated, full-page images included
-STATEMENT_COLUMNS = ("calls", "total_ms", "mean_ms", "rows", "temp_blks_written",
-                     "wal_bytes", "wal_fpi", "query")
+STATEMENT_COLUMNS = (
+    "calls",
+    "total_ms",
+    "mean_ms",
+    "rows",
+    "temp_blks_written",
+    "wal_bytes",
+    "wal_fpi",
+    "query",
+)
 
 #: a name in the text of the statements a harness sampler runs (a column alias), which
 #: ``pg_stats.json`` leaves out, as it leaves out the statements that read it
@@ -85,9 +92,7 @@ CONNECTION_STATES_SQL = (
 
 
 def parse_psql_rows(output: str, columns: tuple[str, ...]) -> list[dict]:
-    """
-    Parse ``psql -At -F<tab>`` output into row dicts (numeric where possible).
-    """
+    """Parse ``psql -At -F<tab>`` output into row dicts (numeric where possible)."""
     rows = []
 
     for line in output.splitlines():
@@ -111,29 +116,27 @@ def parse_psql_rows(output: str, columns: tuple[str, ...]) -> list[dict]:
 
 
 def psql_role(env: dict) -> tuple[str, str]:
-    """
-    The user and the database psql connects as inside the db container: its own
+    """The user and the database psql connects as inside the db container: its own
     ``POSTGRES_USER`` and ``POSTGRES_DB``, given its environment ``env``.
     """
     return env.get("POSTGRES_USER", "chris"), env.get("POSTGRES_DB", "chris_dev")
 
 
-def psql(docker: DockerClient, sql: str, *, service: str = "db",
-         env: Optional[dict] = None) -> tuple[int, str]:
-    """
-    Run one statement with ``psql -At -F<tab>`` inside the db container, as its own
+def psql(
+    docker: DockerClient, sql: str, *, service: str = "db", env: Optional[dict] = None
+) -> tuple[int, str]:
+    """Run one statement with ``psql -At -F<tab>`` inside the db container, as its own
     ``POSTGRES_USER`` on its ``POSTGRES_DB`` (read from ``env``, else the container).
     """
     user, database = psql_role(docker.service_env(service) if env is None else env)
 
     return docker.exec_in_service(
-        service, ["psql", "-U", user, "-d", database, "-At", "-F", "\t", "-c", sql])
+        service, ["psql", "-U", user, "-d", database, "-At", "-F", "\t", "-c", sql]
+    )
 
 
 def connection_states(docker: DockerClient, service: str = "db") -> list[dict]:
-    """
-    Connections to the database by client address and state; [] when psql cannot run.
-    """
+    """Connections to the database by client address and state; [] when psql cannot run."""
     code, out = psql(docker, CONNECTION_STATES_SQL, service=service)
 
     if code != 0:
@@ -199,10 +202,10 @@ COUNTERS_SQL = (
 )
 
 
-def _psql_json(docker: DockerClient, sql: str, *, service: str,
-               env: Optional[dict]) -> tuple[object, Optional[str]]:
-    """
-    The JSON document a one-value query prints, and ``None``; or ``None`` and why it
+def _psql_json(
+    docker: DockerClient, sql: str, *, service: str, env: Optional[dict]
+) -> tuple[object, Optional[str]]:
+    """The JSON document a one-value query prints, and ``None``; or ``None`` and why it
     could not be read (psql's own output, trimmed).
     """
     code, out = psql(docker, sql, service=service, env=env)
@@ -210,17 +213,21 @@ def _psql_json(docker: DockerClient, sql: str, *, service: str,
 
     if code == 0 and lines:
         try:
-            return json.loads(lines[-1]), None   # exec output also carries psql's stderr
+            return json.loads(lines[-1]), None  # exec output also carries psql's stderr
         except ValueError:
             pass
     return None, out.strip()[:300] or f"psql exit {code}"
 
 
-def server_settings(docker: DockerClient, names: Iterable[str], *,
-                    tables: Iterable[str] = TRACKED_TABLES, service: str = "db",
-                    env: Optional[dict] = None) -> dict:
-    """
-    What the server runs with. ``settings`` maps every setting to its value as ``SHOW``
+def server_settings(
+    docker: DockerClient,
+    names: Iterable[str],
+    *,
+    tables: Iterable[str] = TRACKED_TABLES,
+    service: str = "db",
+    env: Optional[dict] = None,
+) -> dict:
+    """What the server runs with. ``settings`` maps every setting to its value as ``SHOW``
     prints it; values stay strings, so archived runs compare as text, and a setting
     missing from one run means a different server version, never a different source.
     ``key_settings`` names the ones a report shows: ``names`` and every setting a
@@ -239,17 +246,24 @@ def server_settings(docker: DockerClient, names: Iterable[str], *,
     key_settings.update(doc.get("configured") or [])
     options = doc.get("table_options") or {}
 
-    return {"settings": settings,
-            "key_settings": sorted(key_settings, key=str.lower),
-            "altered": doc.get("altered") or [],
-            "table_options": {table: options[table] for table in tables
-                              if table in options}}
+    return {
+        "settings": settings,
+        "key_settings": sorted(key_settings, key=str.lower),
+        "altered": doc.get("altered") or [],
+        "table_options": {
+            table: options[table] for table in tables if table in options
+        },
+    }
 
 
-def server_counters(docker: DockerClient, *, tables: Iterable[str] = TRACKED_TABLES,
-                    service: str = "db", env: Optional[dict] = None) -> dict:
-    """
-    One snapshot of the server's cumulative counters (``COUNTERS_SQL``), with
+def server_counters(
+    docker: DockerClient,
+    *,
+    tables: Iterable[str] = TRACKED_TABLES,
+    service: str = "db",
+    env: Optional[dict] = None,
+) -> dict:
+    """One snapshot of the server's cumulative counters (``COUNTERS_SQL``), with
     ``autovacuum_count`` and ``autoanalyze_count`` summed over ``tables``; ``{}`` when
     psql cannot run or the server predates PostgreSQL 18's ``pg_stat_io`` byte columns.
     Backends publish their counters between transactions, up to ~10 s after they go
@@ -270,10 +284,10 @@ def server_counters(docker: DockerClient, *, tables: Iterable[str] = TRACKED_TAB
     return doc
 
 
-def server_counters_error(docker: DockerClient, *, service: str = "db",
-                          env: Optional[dict] = None) -> Optional[str]:
-    """
-    Why ``server_counters`` reads nothing (psql's output: no such view on a server
+def server_counters_error(
+    docker: DockerClient, *, service: str = "db", env: Optional[dict] = None
+) -> Optional[str]:
+    """Why ``server_counters`` reads nothing (psql's output: no such view on a server
     before PostgreSQL 18, too many clients, crash recovery...); ``None`` when it works.
     """
     doc, error = _psql_json(docker, COUNTERS_SQL, service=service, env=env)
@@ -288,8 +302,7 @@ def _is_number(value: object) -> bool:
 
 
 def counter_delta(before: dict, after: dict) -> Optional[dict]:
-    """
-    ``after - before`` for every numeric counter in both snapshots (an
+    """``after - before`` for every numeric counter in both snapshots (an
     ``io_write_bytes:`` counter missing from ``before`` counts from 0), plus the
     ``seconds`` between them; ``None`` when a snapshot is missing.
 
@@ -308,10 +321,14 @@ def counter_delta(before: dict, after: dict) -> Optional[dict]:
         return None
 
     pg_readable = SERVER_START_KEY in before and SERVER_START_KEY in after
-    restarted = any(key in before and key in after and before[key] != after[key]
-                    for key in (SERVER_START_KEY, CONTAINER_START_KEY))
+    restarted = any(
+        key in before and key in after and before[key] != after[key]
+        for key in (SERVER_START_KEY, CONTAINER_START_KEY)
+    )
     stats_reset = restarted or (
-        pg_readable and any(before.get(key) != after.get(key) for key in STATS_EPOCH_KEYS))
+        pg_readable
+        and any(before.get(key) != after.get(key) for key in STATS_EPOCH_KEYS)
+    )
 
     pg: dict = {}
     cgroup: dict = {}
@@ -320,11 +337,15 @@ def counter_delta(before: dict, after: dict) -> Optional[dict]:
         in_cgroup = key.startswith(CGROUP_PREFIX)
         prior = before.get(key, 0 if key.startswith(IO_PREFIX) else None)
 
-        if (key == "at" or not _is_number(value) or not _is_number(prior)
-                or not (in_cgroup or pg_readable)):
+        if (
+            key == "at"
+            or not _is_number(value)
+            or not _is_number(prior)
+            or not (in_cgroup or pg_readable)
+        ):
             continue
 
-        if value < prior:                    # counters only grow until they restart
+        if value < prior:  # counters only grow until they restart
             if in_cgroup:
                 restarted = True
             else:
@@ -332,8 +353,9 @@ def counter_delta(before: dict, after: dict) -> Optional[dict]:
             continue
 
         diff = value - prior
-        (cgroup if in_cgroup else pg)[key] = round(diff, 1) if isinstance(diff,
-                                                                          float) else diff
+        (cgroup if in_cgroup else pg)[key] = (
+            round(diff, 1) if isinstance(diff, float) else diff
+        )
 
     if not pg_readable:
         delta = {"unreadable": True}
@@ -351,8 +373,7 @@ def counter_delta(before: dict, after: dict) -> Optional[dict]:
 
 
 def max_deltas(deltas: Iterable[dict]) -> dict:
-    """
-    Each counter's largest delta across several windows (a level's repeats), so the
+    """Each counter's largest delta across several windows (a level's repeats), so the
     counters of one result may come from different windows. When Postgres's counters
     are unknown for any window (a statistics reset, or Postgres unreadable), only the
     cgroup counters and ``seconds`` survive, with that window's ``UNKNOWN_FLAGS``.
@@ -365,36 +386,45 @@ def max_deltas(deltas: Iterable[dict]) -> dict:
             if key not in UNKNOWN_FLAGS:
                 merged[key] = max(merged.get(key, value), value)
 
-    flags = {flag: True for flag in UNKNOWN_FLAGS
-             if any(delta.get(flag) for delta in deltas)}
+    flags = {
+        flag: True for flag in UNKNOWN_FLAGS if any(delta.get(flag) for delta in deltas)
+    }
 
     if flags:
-        merged = {**flags, **{key: value for key, value in merged.items()
-                              if key.startswith(CGROUP_PREFIX) or key == "seconds"}}
+        merged = {
+            **flags,
+            **{
+                key: value
+                for key, value in merged.items()
+                if key.startswith(CGROUP_PREFIX) or key == "seconds"
+            },
+        }
     return merged
 
 
-def counter_windows(start: dict, workload_end: dict,
-                    cleanup_end: Optional[dict]) -> dict:
-    """
-    A scenario's counter deltas, with the raw ``snapshots``. ``workload`` runs from
+def counter_windows(
+    start: dict, workload_end: dict, cleanup_end: Optional[dict]
+) -> dict:
+    """A scenario's counter deltas, with the raw ``snapshots``. ``workload`` runs from
     scenario start to the end of the workload, the window of the resource samples.
     ``cleanup`` covers feed deletion and quiescence, and is ``None`` when the scenario
     keeps its feeds.
     """
     return {
         "workload": counter_delta(start, workload_end),
-        "cleanup": None if cleanup_end is None else counter_delta(workload_end,
-                                                                  cleanup_end),
-        "snapshots": {"start": start, "workload_end": workload_end,
-                      "cleanup_end": cleanup_end},
+        "cleanup": None
+        if cleanup_end is None
+        else counter_delta(workload_end, cleanup_end),
+        "snapshots": {
+            "start": start,
+            "workload_end": workload_end,
+            "cleanup_end": cleanup_end,
+        },
     }
 
 
 class PgStatStatements:
-    """
-    Reset/snapshot interface over the db container; no-op when unavailable.
-    """
+    """Reset/snapshot interface over the db container; no-op when unavailable."""
 
     def __init__(self, docker: DockerClient, service: str = "db"):
         self._docker = docker
@@ -402,9 +432,9 @@ class PgStatStatements:
         self.unavailable_reason: Optional[str] = None
 
         self._env = docker.service_env(service)
-        
+
         code, out = self._psql("CREATE EXTENSION IF NOT EXISTS pg_stat_statements")
-        
+
         if code != 0:
             # most commonly: a db that does not preload pg_stat_statements
             self.unavailable_reason = out.strip()[:300] or f"psql exit {code}"
@@ -418,8 +448,7 @@ class PgStatStatements:
             self._psql("SELECT pg_stat_statements_reset()")
 
     def snapshot(self, limit: Optional[int] = None) -> list[dict]:
-        """
-        Statements since the last reset, most total execution time first: all of them
+        """Statements since the last reset, most total execution time first: all of them
         unless ``limit`` is given. Two kinds of statement can still be missing: entries
         evicted by ``pg_stat_statements.max`` (5,000 by default), and statements that
         failed with an error, which ``pg_stat_statements`` never records.
@@ -427,7 +456,9 @@ class PgStatStatements:
         if not self.available:
             return []
 
-        sql = STATEMENTS_SQL if limit is None else f"{STATEMENTS_SQL} LIMIT {int(limit)}"
+        sql = (
+            STATEMENTS_SQL if limit is None else f"{STATEMENTS_SQL} LIMIT {int(limit)}"
+        )
         code, out = self._psql(sql)
 
         if code != 0:

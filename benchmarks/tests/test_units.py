@@ -1,6 +1,4 @@
-"""
-Tests for benchmarks.units — file-size parsing and dbg-bigfiles param sizing.
-"""
+"""Tests for benchmarks.units — file-size parsing and dbg-bigfiles param sizing."""
 
 import pytest
 
@@ -9,17 +7,21 @@ from benchmarks.units import parse_size, to_dbg_params
 
 # -- parse_size ------------------------------------------------------------------------
 
-@pytest.mark.parametrize("text,expected", [
-    ("1024B", 1024),
-    ("1KiB", 1024),
-    ("1MiB", 1024 ** 2),
-    ("1GiB", 1024 ** 3),
-    ("1k", 1024),            # bare k -> binary
-    ("1mb", 1000 ** 2),      # decimal mb
-    ("100KiB", 100 * 1024),
-    ("512", 512),            # bare number -> bytes
-    ("1.5MiB", int(1.5 * 1024 ** 2)),
-])
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("1024B", 1024),
+        ("1KiB", 1024),
+        ("1MiB", 1024**2),
+        ("1GiB", 1024**3),
+        ("1k", 1024),  # bare k -> binary
+        ("1mb", 1000**2),  # decimal mb
+        ("100KiB", 100 * 1024),
+        ("512", 512),  # bare number -> bytes
+        ("1.5MiB", int(1.5 * 1024**2)),
+    ],
+)
 def test_parse_size(text, expected):
     assert parse_size(text) == expected
 
@@ -34,6 +36,7 @@ def test_parse_size_rejects_garbage():
 
 
 # -- to_dbg_params ---------------------------------------------------------------------
+
 
 def test_to_dbg_params_exact_count():
     # total = count * size guarantees exactly `count` files in dbg-bigfiles

@@ -1,19 +1,16 @@
-
 from collections import deque
 
 
 class EdgeNode:
-
     def __init__(self, vert):
         self.vert = vert  # int >= 1
         self.next = None
 
     def __repr__(self):
-        return f'vertice: {self.vert}'
+        return f"vertice: {self.vert}"
 
 
 class Graph:
-
     def __init__(self, nvert, directed=False):
         length = nvert + 1  # values start at pos 1
 
@@ -149,7 +146,7 @@ class Graph:
     def _dfs_process_edge2(self, x, y):
         # find cycle
         if self.directed:
-            if self._directed_graph_edge_clasification(x, y) == 'back':
+            if self._directed_graph_edge_clasification(x, y) == "back":
                 # directed cycle from {y} to {x}
                 self.find_path(y, x)
                 self.cycle.append(self.cycle[0])
@@ -163,13 +160,13 @@ class Graph:
 
     def _directed_graph_edge_clasification(self, x, y):
         if self._parent[y] == x:
-            return 'tree'
+            return "tree"
         if self._discovered[y] and not self._processed[y]:
-            return 'back'
+            return "back"
         if self._processed[y] and (self._entry_time[y] > self._entry_time[x]):
-            return 'forward'
+            return "forward"
         if self._processed[y] and (self._entry_time[y] < self._entry_time[x]):
-            return 'cross'
+            return "cross"
         print(f"Warning: unclassified edge ({x},{y})\n")
 
     def find_path(self, start, end):
@@ -186,21 +183,20 @@ class Graph:
         for i in range(1, length):
             if not discovered[i]:
                 c += 1
-                print(f'Component {c}:')
+                print(f"Component {c}:")
                 self.bfs(i)
-                discovered = [discovered[j] or
-                              self._discovered[j]
-                              for j in range(length)]
-                print('\n')
-
+                discovered = [
+                    discovered[j] or self._discovered[j] for j in range(length)
+                ]
+                print("\n")
 
     def __repr__(self):
-        rep = ''
+        rep = ""
         for i in range(1, self.nvert + 1):
-            rep += f'{i}: --> '
+            rep += f"{i}: --> "
             node = self.edges[i]
             while node:
-                rep += f'{node.vert} --> '
+                rep += f"{node.vert} --> "
                 node = node.next
-            rep += 'None\n'
+            rep += "None\n"
         return rep

@@ -1,5 +1,4 @@
-"""
-Tests for benchmarks.docker_client — the image record of a workload plugin, and the
+"""Tests for benchmarks.docker_client — the image record of a workload plugin, and the
 stats reads and samples of the resource sampler.
 """
 
@@ -9,14 +8,21 @@ from types import SimpleNamespace
 import pytest
 from docker.errors import APIError, ImageNotFound, NotFound
 
-from benchmarks.docker_client import (JOB_LABEL, ContainerRef, DockerClient, _rfc3339,
-                                      counters_went_back, image_record, resource_sample,
-                                      short_window)
+from benchmarks.docker_client import (
+    JOB_LABEL,
+    ContainerRef,
+    DockerClient,
+    _rfc3339,
+    counters_went_back,
+    image_record,
+    resource_sample,
+    short_window,
+)
 from benchmarks.tests._frames import frame
 
 
 def _client(docker):
-    client = DockerClient.__new__(DockerClient)          # no Docker connection needed
+    client = DockerClient.__new__(DockerClient)  # no Docker connection needed
     client._docker = docker
     return client
 
@@ -28,6 +34,7 @@ def _images(get):
 def _raise(error):
     def get(ref):
         raise error
+
     return get
 
 
@@ -51,14 +58,19 @@ def test_exec_stream_returns_the_output_of_a_command_in_a_service_as_it_comes():
 
 
 def test_image_record_sorts_the_digests_and_keeps_the_architecture():
-    image = SimpleNamespace(id="sha256:1c45", attrs={
-        "RepoDigests": ["localhost/x@sha256:bb", "fnndsc/x@sha256:aa"],
-        "Architecture": "amd64"})
+    image = SimpleNamespace(
+        id="sha256:1c45",
+        attrs={
+            "RepoDigests": ["localhost/x@sha256:bb", "fnndsc/x@sha256:aa"],
+            "Architecture": "amd64",
+        },
+    )
 
     assert image_record(image) == {  # nosec B101 - pytest assertion
         "image_id": "sha256:1c45",
         "repo_digests": ["fnndsc/x@sha256:aa", "localhost/x@sha256:bb"],
-        "architecture": "amd64"}
+        "architecture": "amd64",
+    }
 
 
 def test_image_record_of_an_image_without_digests():
@@ -85,7 +97,9 @@ def test_image_info_reports_an_error_rather_than_an_absent_image():
 
 
 def test_image_info_records_the_image_a_reference_resolves_to():
-    image = SimpleNamespace(id="sha256:3329", attrs={"RepoDigests": ["fnndsc/x@sha256:35"]})
+    image = SimpleNamespace(
+        id="sha256:3329", attrs={"RepoDigests": ["fnndsc/x@sha256:35"]}
+    )
     client = _images({"fnndsc/x@sha256:35": image}.get)
     record = client.image_info("fnndsc/x@sha256:35")
 
@@ -98,15 +112,24 @@ SERVICE = ContainerRef("c1", "db", "service", started_at=100.0)
 
 
 def test_a_services_first_reading_has_no_cpu_window():
-    sample = resource_sample(SERVICE, frame(200.0, 5e9, written=4096), None, since=150.0)
+    sample = resource_sample(
+        SERVICE, frame(200.0, 5e9, written=4096), None, since=150.0
+    )
 
     assert (sample.cpu_pct, sample.cpu_window_s) == (None, None)  # nosec B101 - pytest assertion
     assert sample.t == pytest.approx(200.0)  # nosec B101 - pytest assertion
     assert sample.cpu_total_ns == 5_000_000_000  # nosec B101 - pytest assertion
     assert (sample.container, sample.kind, sample.started_at) == (  # nosec B101 - pytest assertion
-        "db", "service", 100.0)
-    measured = (sample.mem_bytes, sample.mem_anon_bytes, sample.blkio_write_bytes,
-                sample.pids)
+        "db",
+        "service",
+        100.0,
+    )
+    measured = (
+        sample.mem_bytes,
+        sample.mem_anon_bytes,
+        sample.blkio_write_bytes,
+        sample.pids,
+    )
     assert measured == (100, 50, 4096, 3)  # nosec B101 - pytest assertion
 
 
@@ -115,12 +138,15 @@ def test_cpu_is_over_the_time_since_the_previous_reading():
     half = resource_sample(SERVICE, frame(203.0, 7e9), frame(201.0, 6e9))
 
     assert (one_core.cpu_pct, one_core.cpu_window_s) == (  # nosec B101 - pytest assertion
-        100.0, 1.0)
+        100.0,
+        1.0,
+    )
     assert (half.cpu_pct, half.cpu_window_s) == (50.0, 2.0)  # nosec B101 - pytest assertion
 
     # the host's CPU time, which some engines leave out, is not needed
-    bare = resource_sample(SERVICE, frame(201.0, 6e9, system=False),
-                           frame(200.0, 5e9, system=False))
+    bare = resource_sample(
+        SERVICE, frame(201.0, 6e9, system=False), frame(200.0, 5e9, system=False)
+    )
     assert bare.cpu_pct == 100.0  # nosec B101 - pytest assertion
 
 
@@ -151,7 +177,10 @@ def test_a_window_too_short_gives_no_cpu():
 
 def test_counters_that_went_backwards_give_no_cpu_or_throttling():
     # a restart in place, which the sampler meets by inspecting the start time again
-    before, after = frame(200.0, 5e9, throttled_ns=2e9), frame(201.0, 1e9, throttled_ns=0)
+    before, after = (
+        frame(200.0, 5e9, throttled_ns=2e9),
+        frame(201.0, 1e9, throttled_ns=0),
+    )
     sample = resource_sample(SERVICE, after, before)
 
     assert (sample.cpu_pct, sample.cpu_throttled_s) == (None, None)  # nosec B101 - pytest assertion
@@ -172,17 +201,23 @@ def test_only_a_window_too_short_keeps_its_start_for_the_next_reading():
 
 def test_throttling_is_over_the_window_just_before_the_reading_when_given():
     # the CPU over the 1.7 s since the reading at 201.3, the throttling since 202.0's
-    sample = resource_sample(SERVICE, frame(203.0, 6.4e9, throttled_ns=0.5e9),
-                             frame(201.3, 5e9, throttled_ns=0.1e9),
-                             last=frame(202.0, 6.4e9, throttled_ns=0.3e9))
+    sample = resource_sample(
+        SERVICE,
+        frame(203.0, 6.4e9, throttled_ns=0.5e9),
+        frame(201.3, 5e9, throttled_ns=0.1e9),
+        last=frame(202.0, 6.4e9, throttled_ns=0.3e9),
+    )
 
     assert (sample.cpu_pct, sample.cpu_window_s) == (82.35, 1.7)  # nosec B101 - pytest assertion
     assert sample.cpu_throttled_s == 0.2  # nosec B101 - pytest assertion
 
 
 def test_throttling_is_the_time_the_limit_held_the_container_back_in_the_window():
-    sample = resource_sample(SERVICE, frame(201.0, 5.5e9, throttled_ns=3.5e9),
-                             frame(200.0, 5e9, throttled_ns=3e9))
+    sample = resource_sample(
+        SERVICE,
+        frame(201.0, 5.5e9, throttled_ns=3.5e9),
+        frame(200.0, 5e9, throttled_ns=3e9),
+    )
 
     assert sample.cpu_throttled_s == 0.5  # nosec B101 - pytest assertion
     first = resource_sample(SERVICE, frame(201.0, 6e9), None)
@@ -206,6 +241,7 @@ def _stats_client(stats):
 def _failing(error):
     def stats(container_id, **kwargs):
         raise error
+
     return stats
 
 
@@ -217,12 +253,15 @@ def test_read_stats_tells_a_vanished_container_from_a_failed_read():
         return frame(200.0, 1e9)
 
     read = _stats_client(stats).read_stats("c1")
-    exited = _stats_client(lambda cid, **kw: {"read": "0001-01-01T00:00:00Z"}).read_stats("c1")
+    exited = _stats_client(
+        lambda cid, **kw: {"read": "0001-01-01T00:00:00Z"}
+    ).read_stats("c1")
     removed = _stats_client(_failing(NotFound("no such container"))).read_stats("c1")
     failed = _stats_client(_failing(APIError("500 Server Error"))).read_stats("c1")
     # Podman's answer for a container that is no longer running
-    stopped = _stats_client(_failing(APIError(
-        "409 Conflict", response=SimpleNamespace(status_code=409)))).read_stats("c1")
+    stopped = _stats_client(
+        _failing(APIError("409 Conflict", response=SimpleNamespace(status_code=409)))
+    ).read_stats("c1")
 
     assert calls == [("c1", {"stream": False, "one_shot": True})]  # nosec B101 - pytest assertion
     assert read.frame is not None and not read.vanished  # nosec B101 - pytest assertion
@@ -233,9 +272,7 @@ def test_read_stats_tells_a_vanished_container_from_a_failed_read():
 
 
 class ListingApi:
-    """
-    The low-level API the listing and the inspect use, answering from canned containers.
-    """
+    """The low-level API the listing and the inspect use, answering from canned containers."""
 
     def __init__(self, by_filter, states=None):
         self._by_filter = by_filter
@@ -259,13 +296,26 @@ def _listed(cid, name, labels):
 def test_sampled_containers_names_each_once_and_leaves_out_the_excluded():
     project = "com.docker.compose.project=chris_ultron_backend"
     compose = {"com.docker.compose.project": "chris_ultron_backend"}
-    db = _listed("c1", "chris_ultron_backend-db-1", {**compose,
-                                                     "com.docker.compose.service": "db"})
-    bench = _listed("c2", "chris_ultron_backend-benchmark-run-1",
-                    {**compose, "com.docker.compose.service": "benchmark"})
+    db = _listed(
+        "c1",
+        "chris_ultron_backend-db-1",
+        {**compose, "com.docker.compose.service": "db"},
+    )
+    bench = _listed(
+        "c2",
+        "chris_ultron_backend-benchmark-run-1",
+        {**compose, "com.docker.compose.service": "benchmark"},
+    )
     # a job container whose image carries compose labels is in both listings
-    job = _listed("j1", "chris-jid-7", {**compose, "com.docker.compose.service": "benchmark",
-                                        "org.chrisproject.miniChRIS": "plugininstance"})
+    job = _listed(
+        "j1",
+        "chris-jid-7",
+        {
+            **compose,
+            "com.docker.compose.service": "benchmark",
+            "org.chrisproject.miniChRIS": "plugininstance",
+        },
+    )
     api = ListingApi({project: [db, bench, job], JOB_LABEL: [job]})
     client = _client(SimpleNamespace(api=api))
     client.project, client.job_label = "chris_ultron_backend", JOB_LABEL
@@ -273,7 +323,8 @@ def test_sampled_containers_names_each_once_and_leaves_out_the_excluded():
 
     assert client.sampled_containers() == [  # nosec B101 - pytest assertion
         ContainerRef("c1", "db", "service", None),
-        ContainerRef("j1", "chris-jid-7", "job", None)]
+        ContainerRef("j1", "chris-jid-7", "job", None),
+    ]
     filters = [{"label": project}, {"label": JOB_LABEL}]
     assert api.filters == filters  # nosec B101 - pytest assertion
     assert _client(None).sampled_containers() == []  # nosec B101 - pytest assertion
@@ -315,8 +366,10 @@ def test_the_listings_for_others_leave_out_a_container_removed_meanwhile():
 def test_the_timeout_reaches_the_docker_client(monkeypatch):
     seen = []
     fake = SimpleNamespace(ping=lambda: True)
-    monkeypatch.setattr("benchmarks.docker_client.docker.from_env",
-                        lambda **kwargs: seen.append(kwargs) or fake)
+    monkeypatch.setattr(
+        "benchmarks.docker_client.docker.from_env",
+        lambda **kwargs: seen.append(kwargs) or fake,
+    )
 
     DockerClient(timeout=10)
     DockerClient()

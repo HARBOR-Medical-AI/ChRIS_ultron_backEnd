@@ -1,5 +1,4 @@
-"""
-The assembly of a plugin instance's output from objects elsewhere in storage. Once the
+"""The assembly of a plugin instance's output from objects elsewhere in storage. Once the
 registration of the output has found every file the plugin wrote, it copies objects into
 the output and writes link files there, and registers them with the plugin's files. The
 output of a 'ts' plugin instance is assembled whole from the outputs of its input
@@ -62,9 +61,7 @@ Fail = Callable[[str, str], None]
 
 
 def _held_by(path: str, folders: Set[str]) -> Optional[str]:
-    """
-    The folder of ``folders`` above ``path``, if there is one.
-    """
+    """The folder of ``folders`` above ``path``, if there is one."""
     above = path.rpartition("/")[0]
     while above and above not in folders:
         above = above.rpartition("/")[0]
@@ -72,8 +69,7 @@ def _held_by(path: str, folders: Set[str]) -> Optional[str]:
 
 
 class InputObject(NamedTuple):
-    """
-    An object that a walk of an input meets: its path and size, and for a link file the
+    """An object that a walk of an input meets: its path and size, and for a link file the
     path it links (``link``), which the walk checked (``LinkTargets``).
     """
 
@@ -83,8 +79,7 @@ class InputObject(NamedTuple):
 
 
 class LinkTargets:
-    """
-    Checks the paths that an assembly of the output folder ``output``, or a zip of a
+    """Checks the paths that an assembly of the output folder ``output``, or a zip of a
     job's inputs, reads or links: the paths that the link files it meets lead to, the
     paths its own link files lead to, and the paths whose objects it copies. Each
     distinct path is checked once, as the access rule reads it.
@@ -122,8 +117,7 @@ class LinkTargets:
         self._existing: Dict[str, bool] = {}
 
     def check(self, target: str) -> str:
-        """
-        Check ``target`` as a path that a link file may lead to, and return it as
+        """Check ``target`` as a path that a link file may lead to, and return it as
         ``validate_path_access`` normalizes it (white space, then slashes, stripped from
         both ends).
         """
@@ -154,8 +148,7 @@ class LinkTargets:
         return path
 
     def trees(self, target: str) -> Tuple[str, List[str]]:
-        """
-        Check ``target`` as a path whose objects are read (``check``, then the refusal of
+        """Check ``target`` as a path whose objects are read (``check``, then the refusal of
         a path in an output that may still be written), and return its path with the
         folders whose walks list its objects (``_read_trees``).
         """
@@ -173,8 +166,7 @@ class LinkTargets:
         return path, trees
 
     def _read_trees(self, target: str, path: str) -> List[str]:
-        """
-        The folders to walk for the objects of ``path``, the checked path of ``target``.
+        """The folders to walk for the objects of ``path``, the checked path of ``target``.
         For a path in a feed's folder and in no output folder, they are the output
         folders found under it (``_outputs``). Any other path is walked whole, and
         refused when it holds an output that may still be written. No path above feeds'
@@ -188,8 +180,7 @@ class LinkTargets:
         return [path]
 
     def _outputs(self, target: str, path: str) -> List[str]:
-        """
-        The output folders under ``path``, the checked path of ``target``, in path order,
+        """The output folders under ``path``, the checked path of ``target``, in path order,
         but for those whose plugins may still write them and what they hold, which are
         left out with a warning. ``target`` is refused, with CODE17, when an output folder
         left in holds one of those. A path with no output folder under it gives none,
@@ -247,16 +238,14 @@ class LinkTargets:
         return read
 
     def check_input(self, path: str) -> None:
-        """
-        Check the output folder ``path`` of an input instance, whose own job has ended:
+        """Check the output folder ``path`` of an input instance, whose own job has ended:
         it is refused, with CODE17, when it holds the output folder of a plugin instance
         whose plugin may still write it (``holds_running_output``).
         """
         self._refuse_holding(path, path)
 
     def _refuse_holding(self, target: str, path: str) -> None:
-        """
-        Refuse ``target``, with CODE17, when its checked path ``path`` holds the output
+        """Refuse ``target``, with CODE17, when its checked path ``path`` holds the output
         folder of a plugin instance whose plugin may still write it
         (``holds_running_output``).
         """
@@ -272,8 +261,7 @@ class LinkTargets:
         raise ValueError(f"Invalid input path: {target}")
 
     def exists(self, path: str) -> bool:
-        """
-        Whether a folder or a file is at the checked ``path``: a folder's row, or else
+        """Whether a folder or a file is at the checked ``path``: a folder's row, or else
         the file's object in storage.
         """
         if path not in self._existing:
@@ -284,8 +272,7 @@ class LinkTargets:
 
 
 class InputWalker:
-    """
-    The objects of a path in storage and of the paths its link files lead to, as their
+    """The objects of a path in storage and of the paths its link files lead to, as their
     listings go (``objects``). Each link file is read once by a walker (``target``). What
     it links is checked (``LinkTargets.trees``) and walked after the listing that met it,
     unless it is in the tree of a path walked already in the same walk, which also ends a
@@ -298,8 +285,7 @@ class InputWalker:
         self._linked: Dict[str, str] = {}
 
     def objects(self, path: str) -> Iterator[InputObject]:
-        """
-        Every object of ``path`` and of the paths its link files lead to. An object in
+        """Every object of ``path`` and of the paths its link files lead to. An object in
         the trees of two link targets that overlap is met twice when the inner one is
         walked first.
         """
@@ -322,8 +308,7 @@ class InputWalker:
                     yield InputObject(obj.path, obj.size)
 
     def listed(self, path: str) -> Iterator[StorageObject]:
-        """
-        What ``StorageManager.tree`` lists at ``path``; a listing that fails is logged
+        """What ``StorageManager.tree`` lists at ``path``; a listing that fails is logged
         and raised, with CODE06.
         """
         try:
@@ -338,8 +323,7 @@ class InputWalker:
             raise
 
     def read(self, path: str) -> bytes:
-        """
-        The contents of the object at ``path``; a read that fails is logged and raised,
+        """The contents of the object at ``path``; a read that fails is logged and raised,
         with CODE08.
         """
         try:
@@ -354,8 +338,7 @@ class InputWalker:
             raise
 
     def target(self, path: str) -> str:
-        """
-        What the link file at ``path`` holds, the path it links, read once. A link file
+        """What the link file at ``path`` holds, the path it links, read once. A link file
         whose contents are not UTF-8 fails as a read does, with CODE08.
         """
         linked = self._linked.get(path)
@@ -373,8 +356,7 @@ class InputWalker:
 
 
 class OutputAssembly:
-    """
-    What the registration of the output folder ``output`` adds to it from elsewhere in
+    """What the registration of the output folder ``output`` adds to it from elsewhere in
     storage, once it has found the files the plugin wrote (``plugin_files``, their paths
     in the folder): copies of objects (``copy``) and link files (``link``), whose rows
     ``files`` and ``links`` insert.
@@ -424,15 +406,13 @@ class OutputAssembly:
         self.copies = 0
 
     def scope(self) -> None:
-        """
-        Forget the paths filled so far: the copies that follow go where none of them can
+        """Forget the paths filled so far: the copies that follow go where none of them can
         land (a folder of the output for each input, say).
         """
         self._filled = set()
 
     def copy(self, source: StorageObject, destination: str) -> None:
-        """
-        Have the object ``source`` copied to ``destination`` in the output folder, with
+        """Have the object ``source`` copied to ``destination`` in the output folder, with
         the chunk it fills, unless that destination keeps what it has or gets no copy.
         """
         path = registered_path(destination[len(self.output) + 1 :])
@@ -446,8 +426,7 @@ class OutputAssembly:
             self._copy_chunk()
 
     def copy_tree(self, path: str) -> None:
-        """
-        Copy the object at the path ``path`` leads to, or the objects under the folder
+        """Copy the object at the path ``path`` leads to, or the objects under the folder
         there, into a folder of the output named after that folder (for an object, the
         folder it is in), its slashes replaced by underscores. For a path in a feed's
         folder but in no output folder, only the objects of the output folders under it
@@ -466,8 +445,7 @@ class OutputAssembly:
             self.copy(obj, f"{prefix}/{obj.path[len(path) :].lstrip('/')}")
 
     def link(self, target: str, folder: str) -> None:
-        """
-        Write a link file in the folder ``folder`` (the output folder or one under it) to
+        """Write a link file in the folder ``folder`` (the output folder or one under it) to
         the path ``target`` leads to (``LinkTargets.check``), if a folder or a file is
         there. It is named after that path, its slashes replaced: a link file per path
         and folder.
@@ -487,9 +465,7 @@ class OutputAssembly:
             raise
 
     def close(self) -> None:
-        """
-        Make the copies and write the link files still due.
-        """
+        """Make the copies and write the link files still due."""
         self._copy_chunk()
         try:
             self._links.close()
@@ -542,8 +518,7 @@ class OutputAssembly:
 
 
 class TopologicalMerge:
-    """
-    The output of a 'ts' plugin instance, which CUBE assembles itself from the outputs
+    """The output of a 'ts' plugin instance, which CUBE assembles itself from the outputs
     of its input instances (``inputs``, in the order of its 'plugininstances' parameter,
     each with the regular expression of its 'filter' parameter at the same position, or
     None for every object): the plugin's container is not given them. Every object of an
@@ -575,8 +550,7 @@ class TopologicalMerge:
         assembly: OutputAssembly,
         fail: Fail,
     ) -> "TopologicalMerge":
-        """
-        The merge of the input instances with ``ids``, each with the regular expression
+        """The merge of the input instances with ``ids``, each with the regular expression
         at its position in ``regexes`` (an empty one, or none, for every object). An id
         given twice is one input, with the expression of its last position. An input
         instance that is not there fails it, with CODE05, before any of its inputs is

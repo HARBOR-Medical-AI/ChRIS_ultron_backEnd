@@ -4,14 +4,13 @@ from django.db import migrations
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('plugins', '0001_initial'),
+        ("plugins", "0001_initial"),
     ]
 
     operations = [
         migrations.AlterModelOptions(
-            name='plugin',
-            options={'ordering': ('meta', '-version')},
+            name="plugin",
+            options={"ordering": ("meta", "-version")},
         ),
     ]

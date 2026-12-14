@@ -1,5 +1,4 @@
-"""
-DICOM native-model helpers.
+"""DICOM native-model helpers.
 
 Builds a framework-free, natively-typed intermediate representation of a DICOM
 dataset — a ``list[DicomAttribute]`` — which ``dicomweb.renderers`` encodes into
@@ -17,6 +16,7 @@ makes it unit-testable in isolation.
 VR classification is taken from pydicom (generated from PS3.5) so it never drifts
 from the standard.
 """
+
 import base64
 import logging
 from dataclasses import dataclass
@@ -42,8 +42,9 @@ def _check_vr(vr):
         # (e.g. a value bound into the vr slot); the type check rejects
         # non-strings (e.g. raw bytes). Unreachable for the fixed QIDO
         # attribute set.
-        raise ValueError(f'Ambiguous or invalid VR {vr!r}; a concrete 2-char VR is '
-                         f'required')
+        raise ValueError(
+            f"Ambiguous or invalid VR {vr!r}; a concrete 2-char VR is required"
+        )
 
 
 @dataclass
@@ -53,28 +54,30 @@ class DicomAttribute:
     value: Optional[list] = None
     item: Optional[list[list["DicomAttribute"]]] = None
     person_name: Optional[list[dict[str, str]]] = None
-    bulk_data: Optional[str] = None     # uuid or uri
+    bulk_data: Optional[str] = None  # uuid or uri
     inline_binary: Optional[bytes] = None
 
     def __post_init__(self):
         # Validated here, not only in dicom_attribute(), so a hand-built
         # attribute cannot carry a bogus VR into the renderer.
         _check_vr(self.VR)
-        value_fields_count = sum([
-            self.value is not None,
-            self.item is not None,
-            self.person_name is not None,
-            self.bulk_data is not None,
-            self.inline_binary is not None,
-        ])
+        value_fields_count = sum(
+            [
+                self.value is not None,
+                self.item is not None,
+                self.person_name is not None,
+                self.bulk_data is not None,
+                self.inline_binary is not None,
+            ]
+        )
         if value_fields_count > 1:
-            raise ValueError(f"Invalid DicomAttribute: {self}. Only one of [value, item, "
-                             f"person_name, bulk_data, inline_binary] may be set.")
+            raise ValueError(
+                f"Invalid DicomAttribute: {self}. Only one of [value, item, "
+                f"person_name, bulk_data, inline_binary] may be set."
+            )
 
     def get_value(self):
-        """
-        Get the non-binary value if there is one
-        """
+        """Get the non-binary value if there is one"""
         for val in [self.value, self.item, self.person_name]:
             if val is not None:
                 return val
@@ -88,17 +91,15 @@ class DicomAttribute:
 
 
 def normalize_tag(tag: TagType) -> str:
-    """
-    Canonical 8-char uppercase hex for any tag ``pydicom.tag.Tag`` accepts:
+    """Canonical 8-char uppercase hex for any tag ``pydicom.tag.Tag`` accepts:
     an int, a ``'00100010'`` hex string, a ``(group, elem)``
     tuple, or a DICOM keyword such as ``'PatientName'``.
     """
-    return f'{Tag(tag):08X}'
+    return f"{Tag(tag):08X}"
 
 
 def dicom_attribute(tag, value, vr=None) -> DicomAttribute:
-    """
-    Build a :class:`DicomAttribute` for ``tag``/``value``.
+    """Build a :class:`DicomAttribute` for ``tag``/``value``.
 
     ``vr`` defaults to the DICOM data-dictionary VR of ``tag``. The value is
     stored in its multi-value shape: a single value is wrapped as a
@@ -118,13 +119,15 @@ def dicom_attribute(tag, value, vr=None) -> DicomAttribute:
         except KeyError:
             # Unknown/private tag (e.g. (0009,1001)) or group length —
             # unreachable for the fixed QIDO attribute set.
-            err_msg = f'Unknown tag {tag!r}; no VR in the DICOM data dictionary'
+            err_msg = f"Unknown tag {tag!r}; no VR in the DICOM data dictionary"
             raise ValueError(err_msg) from None
     # Checked before the VR-specific branches, which assume a hashable VR.
     _check_vr(vr)
-    if vr == 'PN':
-        return DicomAttribute(tag_hex, vr, person_name=_as_value_list(_encode_pn(value)))
-    if vr == 'SQ':
+    if vr == "PN":
+        return DicomAttribute(
+            tag_hex, vr, person_name=_as_value_list(_encode_pn(value))
+        )
+    if vr == "SQ":
         return DicomAttribute(tag_hex, vr, item=_as_sq_items(value))
     if vr in BYTES_VR:
         return DicomAttribute(tag_hex, vr, inline_binary=value)
@@ -132,12 +135,11 @@ def dicom_attribute(tag, value, vr=None) -> DicomAttribute:
     return DicomAttribute(tag_hex, vr, value=_as_value_list(value))
 
 
-_PN_COMPONENT_LABELS = ['Alphabetic', 'Ideographic', 'Phonetic']
+_PN_COMPONENT_LABELS = ["Alphabetic", "Ideographic", "Phonetic"]
 
 
 def _encode_pn(value):
-    """
-    Native-model Person Name: map of component groups to ^-delimited
+    """Native-model Person Name: map of component groups to ^-delimited
     strings. Empty values are left untouched for the renderer's §F.2.5
     empty/null handling.
     """
@@ -150,19 +152,22 @@ def _encode_pn(value):
     if isinstance(value, dict):
         for key in value.keys():
             if key not in component_labels:
-                raise ValueError(f'Unexpected key in PN value: {key}')
+                raise ValueError(f"Unexpected key in PN value: {key}")
         return value
     # At this point, we should only have a string
     if not isinstance(value, str):
-        raise ValueError(f'Unable to encode PN value: {value}')
-    component_groups = value.split('=')
+        raise ValueError(f"Unable to encode PN value: {value}")
+    component_groups = value.split("=")
     if len(component_groups) > len(component_labels):
         # PS3.5 §6.2 allows at most two "=" group delimiters. Keep the first
         # three groups, as pydicom does: PN values come from stored PACS data,
         # so raising would fail a whole QIDO response over one malformed name.
         # The value itself is PHI and is deliberately not logged.
-        logger.warning('PN value has %d component groups; only the first %d are kept',
-                       len(component_groups), len(component_labels))
+        logger.warning(
+            "PN value has %d component groups; only the first %d are kept",
+            len(component_groups),
+            len(component_labels),
+        )
     encoded_pn = {}
     for label, group in zip(component_labels, component_groups):
         # A non-empty group string is kept verbatim, delimiters included: a
@@ -175,8 +180,7 @@ def _encode_pn(value):
 
 
 def _as_value_list(value):
-    """
-    The value fields of :class:`DicomAttribute` are always lists (the DICOM
+    """The value fields of :class:`DicomAttribute` are always lists (the DICOM
     JSON Model ``Value`` is an array): ``None`` (empty attribute) and lists
     pass through unchanged, tuples are converted to lists, and any other
     single value is wrapped as a single-element list.
@@ -189,8 +193,7 @@ def _as_value_list(value):
 
 
 def _as_sq_items(value):
-    """
-    SQ shape distinction: a sequence's items are themselves datasets
+    """SQ shape distinction: a sequence's items are themselves datasets
     (``list[DicomAttribute]``), so a bare single-item dataset — itself a
     list — is indistinguishable from a list of items by type alone. A list
     whose elements are all :class:`DicomAttribute` is therefore a bare item
@@ -198,8 +201,11 @@ def _as_sq_items(value):
     through unchanged. ``None`` and ``[]`` (empty sequence) stay as
     supplied — the renderer omits their ``Value`` (§F.2.5).
     """
-    if (isinstance(value, list) and value
-            and all(isinstance(elem, DicomAttribute) for elem in value)):
+    if (
+        isinstance(value, list)
+        and value
+        and all(isinstance(elem, DicomAttribute) for elem in value)
+    ):
         return [value]
     return _as_value_list(value)
 
@@ -207,8 +213,7 @@ def _as_sq_items(value):
 def dataset(
     attributes: list[DicomAttribute | tuple[TagType, Any] | tuple[TagType, str, Any]],
 ) -> list[DicomAttribute]:
-    """
-    Build a ``list[DicomAttribute]`` from an iterable of ``(tag, value)`` or
+    """Build a ``list[DicomAttribute]`` from an iterable of ``(tag, value)`` or
     ``(tag, vr, value)`` items. When VR is omitted it is looked up in the DICOM
     data dictionary. An already-built :class:`DicomAttribute` is passed through
     unchanged.

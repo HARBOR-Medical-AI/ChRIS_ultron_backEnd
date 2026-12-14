@@ -5,30 +5,29 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('pipelines', '0001_initial'),
+        ("pipelines", "0001_initial"),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='pluginpiping',
-            name='cpu_limit',
+            model_name="pluginpiping",
+            name="cpu_limit",
             field=plugins.fields.CPUField(null=True),
         ),
         migrations.AddField(
-            model_name='pluginpiping',
-            name='gpu_limit',
+            model_name="pluginpiping",
+            name="gpu_limit",
             field=models.IntegerField(null=True),
         ),
         migrations.AddField(
-            model_name='pluginpiping',
-            name='memory_limit',
+            model_name="pluginpiping",
+            name="memory_limit",
             field=plugins.fields.MemoryField(null=True),
         ),
         migrations.AddField(
-            model_name='pluginpiping',
-            name='number_of_workers',
+            model_name="pluginpiping",
+            name="number_of_workers",
             field=models.IntegerField(null=True),
         ),
     ]
