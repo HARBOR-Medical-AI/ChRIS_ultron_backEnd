@@ -1,4 +1,4 @@
-"""Tests for the locustfile's step-health hooks: the recovery record and the exit code."""
+"""Tests for the locustfile's step-health hooks: the recovery record and exit code."""
 
 import json
 import os
@@ -22,7 +22,7 @@ class FakeRunner:
 
 
 class FakeWorkerRunner(WorkerRunner):
-    """A runner of a ``--processes`` worker that connects to nothing and owns no greenlets."""
+    """A runner of a ``--processes`` worker: no connections, no greenlets."""
 
     def __init__(self):
         self.greenlet = None
@@ -71,12 +71,12 @@ def test_a_recovered_step_is_recorded_and_keeps_locusts_exit_code(
     locustfile._record_recovery(env)
 
     rec = record(tmp_path)
-    assert rec["healthy_at_start"] is True  # nosec B101 - pytest assertion
-    assert rec["recovered"] is True  # nosec B101 - pytest assertion
-    assert "CUBE_DEBUG" in rec["envelope"]  # nosec B101 - pytest assertion
-    assert env.process_exit_code is None  # nosec B101 - pytest assertion
+    assert rec["healthy_at_start"] is True
+    assert rec["recovered"] is True
+    assert "CUBE_DEBUG" in rec["envelope"]
+    assert env.process_exit_code is None
     # the users were stopped before the API was probed
-    assert env.runner.stopped  # nosec B101 - pytest assertion
+    assert env.runner.stopped
 
 
 def test_a_step_records_the_postgres_settings(tmp_path, monkeypatch):
@@ -90,7 +90,7 @@ def test_a_step_records_the_postgres_settings(tmp_path, monkeypatch):
     locustfile._record_recovery(step_environment(tmp_path))
 
     rec = record(tmp_path)
-    assert rec["postgres"] == {"settings": {"work_mem": "32MB"}}  # nosec B101 - pytest assertion
+    assert rec["postgres"] == {"settings": {"work_mem": "32MB"}}
 
 
 def test_unreadable_postgres_settings_do_not_change_the_verdict(tmp_path, monkeypatch):
@@ -101,9 +101,9 @@ def test_unreadable_postgres_settings_do_not_change_the_verdict(tmp_path, monkey
     locustfile._record_recovery(env)
 
     rec = record(tmp_path)
-    assert rec["recovered"] is True  # nosec B101 - pytest assertion
-    assert rec["postgres"] == {}  # nosec B101 - pytest assertion
-    assert env.process_exit_code is None  # nosec B101 - pytest assertion
+    assert rec["recovered"] is True
+    assert rec["postgres"] == {}
+    assert env.process_exit_code is None
 
 
 def test_a_step_that_did_not_recover_exits_3(tmp_path, monkeypatch):
@@ -112,9 +112,9 @@ def test_a_step_that_did_not_recover_exits_3(tmp_path, monkeypatch):
 
     locustfile._record_recovery(env)
 
-    assert record(tmp_path)["recovered"] is False  # nosec B101 - pytest assertion
-    assert env.process_exit_code == locustfile.UNHEALTHY_EXIT_CODE  # nosec B101 - pytest assertion
-    assert locustfile.UNHEALTHY_EXIT_CODE == 3  # nosec B101 - pytest assertion
+    assert record(tmp_path)["recovered"] is False
+    assert env.process_exit_code == locustfile.UNHEALTHY_EXIT_CODE
+    assert locustfile.UNHEALTHY_EXIT_CODE == 3
 
 
 def test_a_step_that_started_on_an_unhealthy_api_exits_3(tmp_path, monkeypatch):
@@ -124,8 +124,8 @@ def test_a_step_that_started_on_an_unhealthy_api_exits_3(tmp_path, monkeypatch):
 
     locustfile._record_recovery(env)
 
-    assert record(tmp_path)["healthy_at_start"] is False  # nosec B101 - pytest assertion
-    assert env.process_exit_code == 3  # nosec B101 - pytest assertion
+    assert record(tmp_path)["healthy_at_start"] is False
+    assert env.process_exit_code == 3
 
 
 def test_a_check_that_fails_is_recorded_as_not_recovered(tmp_path, monkeypatch):
@@ -138,9 +138,9 @@ def test_a_check_that_fails_is_recorded_as_not_recovered(tmp_path, monkeypatch):
     locustfile._record_recovery(env)
 
     rec = record(tmp_path)
-    assert rec["recovered"] is False  # nosec B101 - pytest assertion
-    assert "docker socket gone" in rec["error"]  # nosec B101 - pytest assertion
-    assert env.process_exit_code == 3  # nosec B101 - pytest assertion
+    assert rec["recovered"] is False
+    assert "docker socket gone" in rec["error"]
+    assert env.process_exit_code == 3
 
 
 def test_both_probes_use_the_host_locust_was_given(tmp_path, monkeypatch):
@@ -154,7 +154,7 @@ def test_both_probes_use_the_host_locust_was_given(tmp_path, monkeypatch):
     locustfile._probe_before_step(env)
     locustfile._record_recovery(env)
 
-    assert seen == ["http://other:8000/api/v1/"] * 2  # nosec B101 - pytest assertion
+    assert seen == ["http://other:8000/api/v1/"] * 2
 
 
 def test_no_check_with_a_zero_window(tmp_path, monkeypatch):
@@ -164,8 +164,8 @@ def test_no_check_with_a_zero_window(tmp_path, monkeypatch):
 
     locustfile._record_recovery(env)
 
-    assert not (tmp_path / "read_u10_recovery.json").exists()  # nosec B101 - pytest assertion
-    assert env.process_exit_code is None  # nosec B101 - pytest assertion
+    assert not (tmp_path / "read_u10_recovery.json").exists()
+    assert env.process_exit_code is None
 
 
 def test_no_check_in_a_worker_process(tmp_path, monkeypatch):
@@ -174,5 +174,5 @@ def test_no_check_in_a_worker_process(tmp_path, monkeypatch):
 
     locustfile._record_recovery(env)
 
-    assert not (tmp_path / "read_u10_recovery.json").exists()  # nosec B101 - pytest assertion
-    assert env.process_exit_code is None  # nosec B101 - pytest assertion
+    assert not (tmp_path / "read_u10_recovery.json").exists()
+    assert env.process_exit_code is None

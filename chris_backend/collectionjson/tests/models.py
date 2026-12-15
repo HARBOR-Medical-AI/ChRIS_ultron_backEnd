@@ -26,7 +26,7 @@ class Person(models.Model):
 class Dummy(models.Model):
     name = models.CharField(max_length=100)
     employee = models.ForeignKey("Employee", on_delete=models.CASCADE)
-    persons = models.ManyToManyField("Person")
+    persons = models.ManyToManyField(Person)
 
     class Meta:
         app_label = "collectionjson"

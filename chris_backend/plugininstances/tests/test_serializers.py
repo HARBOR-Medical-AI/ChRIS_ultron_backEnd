@@ -9,7 +9,6 @@ from rest_framework import serializers
 from plugins.models import PluginMeta, Plugin, PluginParameter, ComputeResource
 from plugininstances.models import PluginInstance, ACTIVE_STATUSES, INACTIVE_STATUSES
 from core.models import ChrisFolder
-from core.storage.helpers import mock_storage
 from plugininstances.serializers import PluginInstanceSerializer
 from plugininstances.serializers import (
     PathParameterSerializer,
@@ -31,7 +30,7 @@ class SerializerTests(TestCase):
         self.chris_password = CHRIS_SUPERUSER_PASSWORD
 
         self.username = "foo"
-        self.password = "foopassword"
+        self.password = "foopassword"  # nosemgrep - a test password
         self.plugin_name = "simplefsapp"
         plugin_parameters = [
             {
@@ -116,9 +115,7 @@ class PluginInstanceSerializerTests(SerializerTests):
         }
 
     def test_validate_previous(self):
-        """Test whether custom validate_previous method returns a previous instance or
-        raises a serializers.ValidationError.
-        """
+        """Test that validate_previous returns the instance and refuses a missing id."""
         plugin = self.plugin
         # create an 'fs' plugin instance
         pl_inst_fs = PluginInstance.objects.create(
@@ -155,8 +152,9 @@ class PluginInstanceSerializerTests(SerializerTests):
             plg_inst_serializer.validate_previous("")
 
     def test_validate_compute_resource_name(self):
-        """Test whether overriden validate_compute_resource_name method checks that the
-        provided compute resource name is registered with the corresponding plugin.
+        """Test that validate_compute_resource_name checks the plugin's resources.
+
+        It returns the name of one the plugin is registered with, and refuses another.
         """
         plugin = self.plugin
         data = {
@@ -178,9 +176,10 @@ class PluginInstanceSerializerTests(SerializerTests):
             plg_inst_serializer.validate_compute_resource_name("new")
 
     def test_validate_status(self):
-        """Test whether overriden validate_status method raises a serializers.ValidationError
-        when the status is not 'cancelled' or the current instance status is
-        'finishedSuccessfully' or 'finishedWithError.
+        """Test that validate_status refuses any change but a cancel.
+
+        It also refuses a cancel of an instance that has ended
+        'finishedSuccessfully' or 'finishedWithError'.
         """
         plugin = self.plugin
         owner = self.user
@@ -208,9 +207,7 @@ class PluginInstanceSerializerTests(SerializerTests):
             plg_inst_serializer.validate_status("cancelled")
 
     def test_validate_gpu_limit(self):
-        """Test whether overriden validate_gpu_limit raises a serializers.ValidationError when
-        the gpu_limit is not within the limits provided by the corresponding plugin.
-        """
+        """Test whether validate_gpu_limit refuses a value out of the plugin's range."""
         data = self.data
         plugin = self.plugin
         plg_inst_serializer = PluginInstanceSerializer(data=data)
@@ -224,10 +221,7 @@ class PluginInstanceSerializerTests(SerializerTests):
         self.assertIsNone(plg_inst_serializer.validate_gpu_limit(None))
 
     def test_validate_number_of_workers(self):
-        """Test whether overriden validate_number_of_workers raises a serializers.ValidationError
-        when the number_of_workers is not within the limits provided by the corresponding
-        plugin.
-        """
+        """Test whether validate_number_of_workers refuses a count out of range."""
         data = self.data
         plugin = self.plugin
         plg_inst_serializer = PluginInstanceSerializer(data=data)
@@ -245,9 +239,7 @@ class PluginInstanceSerializerTests(SerializerTests):
         self.assertIsNone(plg_inst_serializer.validate_number_of_workers(None))
 
     def test_validate_cpu_limit(self):
-        """Test whether overriden validate_cpu_limit raises a serializers.ValidationError when
-        the cpu_limit is not within the limits provided by the corresponding plugin.
-        """
+        """Test whether validate_cpu_limit refuses a value out of the plugin's range."""
         data = self.data
         plugin = self.plugin
         plg_inst_serializer = PluginInstanceSerializer(data=data)
@@ -261,10 +253,7 @@ class PluginInstanceSerializerTests(SerializerTests):
         self.assertIsNone(plg_inst_serializer.validate_cpu_limit(None))
 
     def test_validate_memory_limit(self):
-        """Test whether overriden validate_memory_limit raises a serializers.ValidationError
-        when the memory_limit is not within the limits provided by the corresponding
-        plugin.
-        """
+        """Test whether validate_memory_limit refuses a value out of range."""
         data = self.data
         plugin = self.plugin
         plg_inst_serializer = PluginInstanceSerializer(data=data)
@@ -278,10 +267,7 @@ class PluginInstanceSerializerTests(SerializerTests):
         self.assertIsNone(plg_inst_serializer.validate_memory_limit(None))
 
     def test_validate_value_within_interval(self):
-        """Test whether custom validate_value_within_interval raises a
-        serializers.ValidationError when the first argument is not within the interval
-        provided by the second and third argument.
-        """
+        """Test whether validate_value_within_interval refuses a value out of bounds."""
         plugin = self.plugin
         plg_inst_serializer = PluginInstanceSerializer(plugin)
         with self.assertRaises(serializers.ValidationError):
@@ -290,9 +276,7 @@ class PluginInstanceSerializerTests(SerializerTests):
             plg_inst_serializer.validate_value_within_interval(5, 2, 4)
 
     def test_get_active(self):
-        """Test whether overriden get_active method correctly returns the "active"
-        status of the plugin instance.
-        """
+        """Test whether get_active is true for an active status only."""
         data = self.data
         plg_inst_serializer = PluginInstanceSerializer(data=data)
         plg_inst_mock = mock.Mock()
@@ -315,9 +299,7 @@ class PathParameterSerializerTests(SerializerTests):
         self.other_password = "far"
 
     def test_validate_value_fail_acces_denied_to_root(self):
-        """Test whether overriden validate_value method raises a serializers.ValidationError
-        when user tries to access an invalid root path.
-        """
+        """Test whether validate_value refuses a root path."""
         path_parm_serializer = PathParameterSerializer(user=self.user)
         with self.assertRaises(serializers.ValidationError):
             path_parm_serializer.validate_value("./")
@@ -327,9 +309,7 @@ class PathParameterSerializerTests(SerializerTests):
             path_parm_serializer.validate_value("/")
 
     def test_validate_value_fail_denied_acces_other_user_space(self):
-        """Test whether overriden validate_value method raises a serializers.ValidationError
-        when user tries to access another user's space.
-        """
+        """Test whether validate_value refuses a path in another user's space."""
         path_parm_serializer = PathParameterSerializer(user=self.user)
         with self.assertRaises(serializers.ValidationError):
             value = "home/{}/uploads, anotheruser".format(self.username)
@@ -339,9 +319,7 @@ class PathParameterSerializerTests(SerializerTests):
             path_parm_serializer.validate_value(value)
 
     def test_validate_value_fail_invalid_feed_path(self):
-        """Test whether overriden validate_value method raises a serializers.ValidationError
-        when user tries to access another user's invalid feed path.
-        """
+        """Test whether validate_value refuses an invalid feed path of another user."""
         user = User.objects.get(username=self.username)
         user1 = User.objects.create_user(
             username=self.other_username, password=self.other_password
@@ -368,18 +346,14 @@ class PathParameterSerializerTests(SerializerTests):
             )
 
     def test_validate_value_fail_path_does_not_exist(self):
-        """Test whether overriden validate_value method raises a serializers.ValidationError
-        when user tries to access a path that does not exist in the internal storage.
-        """
+        """Test whether validate_value raises for a path not in the internal storage."""
         user = User.objects.get(username=self.username)
         path_parm_serializer = PathParameterSerializer(user=user)
         with self.assertRaises(serializers.ValidationError):
             path_parm_serializer.validate_value(self.username)
 
     def test_validate_value_success(self):
-        """Test whether overriden validate_value method successfully returns a valid
-        string of paths separated by comma.
-        """
+        """Test that validate_value returns the valid paths, separated by commas."""
         user = User.objects.get(username=self.username)
         user1 = User.objects.create_user(
             username=self.other_username, password=self.other_password
@@ -418,9 +392,7 @@ class UnextpathParameterSerializerTests(SerializerTests):
         self.other_password = "far"
 
     def test_validate_value_fail_acces_denied_to_root(self):
-        """Test whether overriden validate_value method raises a serializers.ValidationError
-        when user tries to access an invalid root path.
-        """
+        """Test whether validate_value refuses a root path."""
         path_parm_serializer = UnextpathParameterSerializer(user=self.user)
         with self.assertRaises(serializers.ValidationError):
             path_parm_serializer.validate_value("./")
@@ -430,9 +402,7 @@ class UnextpathParameterSerializerTests(SerializerTests):
             path_parm_serializer.validate_value("/")
 
     def test_validate_value_fail_denied_acces_other_user_space(self):
-        """Test whether overriden validate_value method raises a serializers.ValidationError
-        when user tries to access another user's space.
-        """
+        """Test whether validate_value refuses a path in another user's space."""
         path_parm_serializer = UnextpathParameterSerializer(user=self.user)
         with self.assertRaises(serializers.ValidationError):
             value = "home/{}/uploads, anotheruser".format(self.username)
@@ -442,9 +412,7 @@ class UnextpathParameterSerializerTests(SerializerTests):
             path_parm_serializer.validate_value(value)
 
     def test_validate_value_fail_invalid_feed_path(self):
-        """Test whether overriden validate_value method raises a serializers.ValidationError
-        when user tries to access another user's invalid feed path.
-        """
+        """Test whether validate_value refuses an invalid feed path of another user."""
         user = User.objects.get(username=self.username)
         user1 = User.objects.create_user(
             username=self.other_username, password=self.other_password
@@ -471,18 +439,14 @@ class UnextpathParameterSerializerTests(SerializerTests):
             )
 
     def test_validate_value_fail_path_does_not_exist(self):
-        """Test whether overriden validate_value method raises a serializers.ValidationError
-        when user tries to access a path that does not exist in the internal storage.
-        """
+        """Test whether validate_value raises for a path not in the internal storage."""
         user = User.objects.get(username=self.username)
         path_parm_serializer = UnextpathParameterSerializer(user=user)
         with self.assertRaises(serializers.ValidationError):
             path_parm_serializer.validate_value(self.username)
 
     def test_validate_value_success(self):
-        """Test whether overriden validate_value method successfully returns a valid
-        string of paths separated by comma.
-        """
+        """Test that validate_value returns the valid paths, separated by commas."""
         user = User.objects.get(username=self.username)
         user1 = User.objects.create_user(
             username=self.other_username, password=self.other_password

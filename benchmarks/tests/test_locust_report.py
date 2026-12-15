@@ -1,4 +1,4 @@
-"""Tests for the Locust control-plane report renderer (pure CSV -> Markdown transform)."""
+"""Tests for the Locust control-plane report renderer (pure CSV -> Markdown)."""
 
 import json
 
@@ -8,7 +8,8 @@ STATS_HEADER = "Type,Name,Request Count,Failure Count,Requests/s,50%,95%,99%\n"
 
 
 def _write_stats(path, rows):
-    """rows: list of (name, count, fails, rps, p50, p95, p99)."""
+    """Write a Locust stats CSV of the given rows."""
+    # a row is `(name, count, fails, rps, p50, p95, p99)`
     with open(path, "w") as fh:
         fh.write(STATS_HEADER)
         for r in rows:
@@ -16,14 +17,15 @@ def _write_stats(path, rows):
 
 
 def _write_failures(path, rows):
-    """rows: list of (name, error, occurrences)."""
+    """Write a Locust failures CSV of the given rows."""
+    # a row is `(name, error, occurrences)`
     with open(path, "w") as fh:
         fh.write("Method,Name,Error,Occurrences\n")
         for name, err, occ in rows:
             fh.write(f"GET,{name},{err},{occ}\n")
 
 
-# -- pure helpers ------------------------------------------------------------------------
+# -- pure helpers ----------------------------------------------------------------------
 
 
 def test_users_matches_stats_and_failures():
@@ -54,7 +56,7 @@ def test_agg_prefers_aggregated_else_last_row(tmp_path):
     assert _agg(str(p2))["Request Count"] == "7"  # falls back to last row
 
 
-# -- rendering ---------------------------------------------------------------------------
+# -- rendering -------------------------------------------------------------------------
 
 
 def test_saturation_sweep_sorted_with_fail_pct(tmp_path):
@@ -84,7 +86,8 @@ def test_top_failures_uses_highest_level(tmp_path):
 
 
 def test_generic_run_table_rendered(tmp_path):
-    # the recipe's default `--csv .../run` must still produce a real report (R1 regression)
+    # the recipe's default `--csv .../run` must still produce a real report (R1
+    # regression)
     _write_stats(
         tmp_path / "run_stats.csv",
         [
@@ -132,11 +135,11 @@ def test_sweep_says_whether_each_step_started_healthy_and_recovered(tmp_path):
     md = render(str(tmp_path))
 
     stats = "900 | 9 | 1.0% | 10 | 1 | 2 | 3"
-    assert "| Healthy before | Recovered |" in md  # nosec B101 - pytest assertion
-    assert f"| 100 | {stats} | yes | yes, 6 s |" in md  # nosec B101 - pytest assertion
-    assert f"| 200 | {stats} | yes | **no** |" in md  # nosec B101 - pytest assertion
+    assert "| Healthy before | Recovered |" in md
+    assert f"| 100 | {stats} | yes | yes, 6 s |" in md
+    assert f"| 200 | {stats} | yes | **no** |" in md
     # the 400-user step has no recovery file
-    assert f"| 400 | {stats} | ? | ? |" in md  # nosec B101 - pytest assertion
+    assert f"| 400 | {stats} | ? | ? |" in md
 
 
 def test_sweep_without_recovery_files_keeps_its_columns(tmp_path):
@@ -146,8 +149,8 @@ def test_sweep_without_recovery_files_keeps_its_columns(tmp_path):
     )
     md = render(str(tmp_path))
 
-    assert "Recovered" not in md  # nosec B101 - pytest assertion
-    assert "| 25 | 500 | 0 | 0.0% | 67 | 22 | 61 | 190 |\n" in md  # nosec B101 - pytest assertion
+    assert "Recovered" not in md
+    assert "| 25 | 500 | 0 | 0.0% | 67 | 22 | 61 | 190 |\n" in md
 
 
 def test_recovery_without_pool_counters_is_flagged(tmp_path):
@@ -156,4 +159,4 @@ def test_recovery_without_pool_counters_is_flagged(tmp_path):
     md = render(str(tmp_path))
 
     expected = "Healthy before: **no**. Recovered: yes, 0 s (pools not checked)."
-    assert expected in md  # nosec B101 - pytest assertion
+    assert expected in md

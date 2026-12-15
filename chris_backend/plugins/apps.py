@@ -1,8 +1,12 @@
+from typing import override
+
 from django.apps import AppConfig
 
 
 class PluginsConfig(AppConfig):
     name = "plugins"
 
+    @override
     def ready(self):
-        from plugins import handlers
+        # the import connects the signal handlers
+        from plugins import handlers  # noqa: F401

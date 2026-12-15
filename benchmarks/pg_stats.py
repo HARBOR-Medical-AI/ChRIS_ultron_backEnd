@@ -1,25 +1,26 @@
 """Per-scenario ``pg_stat_statements`` snapshots (best-effort).
 
-Turns "db CPU at 210%" into named queries: the runner resets the statement stats at
-scenario start and snapshots every statement recorded since, most total execution time
-first, persisting them under ``scenarios/<id>/pg_stats.json``. Keeping all of them, not
-just the expensive ones, is what lets a run show that a cheap statement no longer runs.
+Turns "db CPU at 210%" into named queries. The runner resets the statement stats at
+scenario start. It then snapshots every statement recorded since, most total execution
+time first, and persists them under ``scenarios/<id>/pg_stats.json``. Keeping all of
+them, not just the expensive ones, is what lets a run show that a cheap statement no
+longer runs.
 
 Runs ``psql`` *inside* the db container via the Docker socket (no client-side
-postgres dependency); credentials come from the container's own ``POSTGRES_*`` env.
-Requires ``shared_preload_libraries=pg_stat_statements`` — ``postgres/cube.conf`` sets it
-on both compose stacks — and degrades to unavailable (with the reason recorded once)
-otherwise.
+postgres dependency). Credentials come from the container's own ``POSTGRES_*`` env.
+It requires ``shared_preload_libraries=pg_stat_statements``, which
+``postgres/cube.conf`` sets on both compose stacks. Otherwise it degrades to
+unavailable, with the reason recorded once.
 
-``connection_states`` uses the same access for ``pg_stat_activity``: how many connections
-each client holds and in which state, which tells idle pooled connections apart from ones
-left ``idle in transaction``.
+``connection_states`` uses the same access for ``pg_stat_activity``. It counts the
+connections each client holds in each state. That tells idle pooled connections apart
+from ones left ``idle in transaction``.
 
-``server_settings`` and ``server_counters`` use it too: the settings the server runs with,
-which the environment manifest records, and its cumulative counters (checkpoints, WAL,
-temp files, writes by process type, autovacuum runs), which the runner snapshots around
-each scenario, together with the db container's cgroup counters, and turns into per-window
-deltas with ``counter_windows``.
+``server_settings`` and ``server_counters`` use it too. The environment manifest records
+the settings the server runs with. The runner snapshots the server's cumulative counters
+around each scenario, together with the db container's cgroup counters. It turns them
+into per-window deltas with ``counter_windows``. The counters cover checkpoints and WAL,
+temp files, writes by process type and autovacuum runs.
 """
 
 from __future__ import annotations
@@ -38,26 +39,26 @@ TRACKED_TABLES = ("core_chrisfile", "core_chrisfolder")
 #: Postgres reset its counters in between (a crash restart, or ``pg_stat_reset_shared``)
 STATS_EPOCH_KEYS = ("checkpointer_reset", "wal_reset")
 
-#: the server's start time: it changes when the server, and with it the db container,
-#: restarts, which also restarts the container's cgroup counters
+#: the server's start time. It changes when the server restarts, and the db container
+#: with it, which also restarts the container's cgroup counters.
 SERVER_START_KEY = "server_start"
 
-#: the db container's cgroup counters (``DockerClient.cgroup_counters``): a Postgres crash
-#: restart keeps the container, so they keep counting across it
+#: the db container's cgroup counters (``DockerClient.cgroup_counters``): a Postgres
+#: crash restart keeps the container, so they keep counting across it
 CGROUP_PREFIX = "cgroup_"
 
-#: per-process-type write counters (``io_write_bytes:<object>:<process_type>``, spaces as
-#: underscores), present in a snapshot only once they are non-zero, so one missing from
-#: the earlier snapshot counts from 0; any other counter missing from either snapshot is
-#: left out of the delta
+#: per-process-type write counters (``io_write_bytes:<object>:<process_type>``). A
+#: snapshot has one only once it is non-zero, so one missing from the earlier snapshot
+#: counts from 0. Other counters missing from either snapshot are left out of the delta.
 IO_PREFIX = "io_write_bytes:"
 
-#: a delta's markers for Postgres counters it cannot give: ``reset`` (its statistics were
-#: reset in the window) and ``unreadable`` (psql failed at one end of the window)
+#: a delta's markers for Postgres counters it cannot give. ``reset``: its statistics
+#: were reset in the window. ``unreadable``: psql failed at one end of the window.
 UNKNOWN_FLAGS = ("reset", "unreadable")
 
-#: per statement: calls, time, rows, the temp blocks it wrote (a sort or hash that spilled
-#: past work_mem) and the WAL it generated, full-page images included
+#: per statement: calls, time and rows, the temp blocks it wrote and the WAL it
+#: generated (full-page images included). Temp blocks are written by a sort or hash
+#: that spilled past work_mem.
 STATEMENT_COLUMNS = (
     "calls",
     "total_ms",
@@ -69,8 +70,9 @@ STATEMENT_COLUMNS = (
     "query",
 )
 
-#: a name in the text of the statements a harness sampler runs (a column alias), which
-#: ``pg_stats.json`` leaves out, as it leaves out the statements that read it
+#: a name (a column alias) in the text of the statements a harness sampler runs, so
+#: that ``pg_stats.json`` leaves them out. It also leaves out the statements that read
+#: ``pg_stat_statements``.
 HARNESS_MARKER = "bench_harness"
 
 STATEMENTS_SQL = (
@@ -101,7 +103,7 @@ def parse_psql_rows(output: str, columns: tuple[str, ...]) -> list[dict]:
         if len(parts) != len(columns):
             continue
 
-        row = {}
+        row: dict[str, int | float | str] = {}
         for name, value in zip(columns, parts):
             try:
                 row[name] = int(value)
@@ -116,18 +118,16 @@ def parse_psql_rows(output: str, columns: tuple[str, ...]) -> list[dict]:
 
 
 def psql_role(env: dict) -> tuple[str, str]:
-    """The user and the database psql connects as inside the db container: its own
-    ``POSTGRES_USER`` and ``POSTGRES_DB``, given its environment ``env``.
-    """
+    """Return the user and database psql connects as inside the db container."""
+    # its own POSTGRES_USER and POSTGRES_DB, given its environment
     return env.get("POSTGRES_USER", "chris"), env.get("POSTGRES_DB", "chris_dev")
 
 
 def psql(
     docker: DockerClient, sql: str, *, service: str = "db", env: Optional[dict] = None
 ) -> tuple[int, str]:
-    """Run one statement with ``psql -At -F<tab>`` inside the db container, as its own
-    ``POSTGRES_USER`` on its ``POSTGRES_DB`` (read from ``env``, else the container).
-    """
+    """Run one statement with ``psql -At -F<tab>`` inside the db container."""
+    # as its own POSTGRES_USER on its POSTGRES_DB, read from env, else the container
     user, database = psql_role(docker.service_env(service) if env is None else env)
 
     return docker.exec_in_service(
@@ -136,20 +136,18 @@ def psql(
 
 
 def connection_states(docker: DockerClient, service: str = "db") -> list[dict]:
-    """Connections to the database by client address and state; [] when psql cannot run."""
+    """Count the connections to the database by client address and state."""
     code, out = psql(docker, CONNECTION_STATES_SQL, service=service)
 
     if code != 0:
-        return []
+        return []  # psql cannot run
     return parse_psql_rows(out, ("client_addr", "state", "count"))
 
 
-# -- server settings and cumulative counters ---------------------------------------------
+# -- server settings and cumulative counters -------------------------------------------
 
-#: one JSON document: the value ``SHOW`` prints for every setting; ``configured``, the
-#: settings a configuration file or the command line sets; ``altered``, the settings in
-#: effect from ``ALTER SYSTEM``; and the storage parameters of every table in ``public``.
-#: A constant, like every query here: ``server_settings`` picks what it needs in Python.
+#: one JSON document of the settings and tables ``server_settings`` reads. A constant,
+#: like every query here: ``server_settings`` picks what it needs in Python.
 SETTINGS_SQL = (
     "SELECT json_build_object("
     "'settings', (SELECT json_object_agg(name, current_setting(name) ORDER BY name) "
@@ -163,17 +161,7 @@ SETTINGS_SQL = (
     "WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace))"
 )
 
-#: one JSON document of the server's cumulative counters: checkpoints, WAL, the current
-#: database's temp files and sessions, autovacuum and autoanalyze runs per table in
-#: ``public`` (``autovacuum_by_table``, which ``server_counters`` sums over the tracked
-#: tables), and the bytes each process type wrote or extended per object
-#: (``io_write_bytes:<object>:<process_type>``, from ``pg_stat_io``, non-zero ones only,
-#: spaces as underscores so the key passes through a shell unquoted).
-#: ``wal_init_bytes`` is the part of the WAL writes that only zero-fills new WAL segment
-#: files, paid whenever the WAL between checkpoints outgrows the pool of segments kept
-#: for reuse (on a fresh volume, and after lighter load or a restart has shrunk the
-#: pool). ``at`` is the server clock, ``server_start`` the ``SERVER_START_KEY`` and the
-#: ``*_reset`` keys the ``STATS_EPOCH_KEYS``.
+#: one JSON document of the server's cumulative counters, as ``server_counters`` says
 COUNTERS_SQL = (
     "SELECT jsonb_build_object("
     "'at', extract(epoch FROM clock_timestamp()), "
@@ -205,8 +193,10 @@ COUNTERS_SQL = (
 def _psql_json(
     docker: DockerClient, sql: str, *, service: str, env: Optional[dict]
 ) -> tuple[object, Optional[str]]:
-    """The JSON document a one-value query prints, and ``None``; or ``None`` and why it
-    could not be read (psql's own output, trimmed).
+    """Return the JSON document a one-value query prints, and ``None``.
+
+    On failure return ``None`` and why it could not be read: psql's own output,
+    trimmed.
     """
     code, out = psql(docker, sql, service=service, env=env)
     lines = [line for line in out.splitlines() if line.strip()]
@@ -227,14 +217,19 @@ def server_settings(
     service: str = "db",
     env: Optional[dict] = None,
 ) -> dict:
-    """What the server runs with. ``settings`` maps every setting to its value as ``SHOW``
-    prints it; values stay strings, so archived runs compare as text, and a setting
-    missing from one run means a different server version, never a different source.
-    ``key_settings`` names the ones a report shows: ``names`` and every setting a
-    configuration file or the command line sets. ``altered`` lists the settings in
-    effect from ``ALTER SYSTEM`` (``postgresql.auto.conf`` wins over the configuration
-    file), and ``table_options`` holds the storage parameters of ``tables``. Returns
-    ``{}`` when psql cannot run.
+    """Return what the server runs with, from one query (``SETTINGS_SQL``).
+
+    - ``settings`` maps every setting to its value as ``SHOW`` prints it. Values stay
+      strings, so archived runs compare as text. A setting missing from one run means
+      a different server version, never a different source.
+    - ``key_settings`` names the ones a report shows: ``names`` and every setting a
+      configuration file or the command line sets (``configured`` in the query).
+    - ``altered`` lists the settings in effect from ``ALTER SYSTEM``:
+      ``postgresql.auto.conf`` wins over the configuration file.
+    - ``table_options`` holds the storage parameters of ``tables``. The query reads
+      those of every table in ``public``.
+
+    Returns ``{}`` when psql cannot run.
     """
     doc, _ = _psql_json(docker, SETTINGS_SQL, service=service, env=env)
 
@@ -263,12 +258,29 @@ def server_counters(
     service: str = "db",
     env: Optional[dict] = None,
 ) -> dict:
-    """One snapshot of the server's cumulative counters (``COUNTERS_SQL``), with
-    ``autovacuum_count`` and ``autoanalyze_count`` summed over ``tables``; ``{}`` when
-    psql cannot run or the server predates PostgreSQL 18's ``pg_stat_io`` byte columns.
-    Backends publish their counters between transactions, up to ~10 s after they go
-    idle, so a snapshot can miss a few seconds of short transactions; a long statement
-    shows up when it ends.
+    """Take one snapshot of the server's cumulative counters (``COUNTERS_SQL``).
+
+    The query prints one JSON document of:
+
+    - checkpoints and WAL;
+    - the current database's temp files and sessions;
+    - autovacuum and autoanalyze runs per table in ``public``
+      (``autovacuum_by_table``). The snapshot sums them over ``tables`` into
+      ``autovacuum_count`` and ``autoanalyze_count``.
+    - the bytes each process type wrote or extended per object, from ``pg_stat_io``
+      (``io_write_bytes:<object>:<process_type>``). Only non-zero ones are there.
+      Spaces become underscores, so the key passes through a shell unquoted.
+    - ``wal_init_bytes``: the part of the WAL writes that only zero-fills new WAL
+      segment files. It is paid whenever the WAL between checkpoints outgrows the pool
+      of segments kept for reuse. That happens on a fresh volume, and after lighter
+      load or a restart has shrunk the pool.
+    - ``at``: the server clock. ``server_start`` is the ``SERVER_START_KEY``, and the
+      ``*_reset`` keys are the ``STATS_EPOCH_KEYS``.
+
+    Returns ``{}`` when psql cannot run or the server predates PostgreSQL 18's
+    ``pg_stat_io`` byte columns. Backends publish their counters between transactions,
+    up to ~10 s after they go idle. A snapshot can thus miss a few seconds of short
+    transactions. A long statement shows up when it ends.
     """
     doc, _ = _psql_json(docker, COUNTERS_SQL, service=service, env=env)
 
@@ -287,13 +299,12 @@ def server_counters(
 def server_counters_error(
     docker: DockerClient, *, service: str = "db", env: Optional[dict] = None
 ) -> Optional[str]:
-    """Why ``server_counters`` reads nothing (psql's output: no such view on a server
-    before PostgreSQL 18, too many clients, crash recovery...); ``None`` when it works.
-    """
+    """Return why the server's counters read nothing, as psql's output tells it."""
     doc, error = _psql_json(docker, COUNTERS_SQL, service=service, env=env)
 
     if isinstance(doc, dict):
-        return None
+        return None  # the counters work
+    # no such view on a server before PostgreSQL 18, too many clients, crash recovery...
     return error or f"unexpected output: {doc!r}"[:300]
 
 
@@ -302,20 +313,21 @@ def _is_number(value: object) -> bool:
 
 
 def counter_delta(before: dict, after: dict) -> Optional[dict]:
-    """``after - before`` for every numeric counter in both snapshots (an
-    ``io_write_bytes:`` counter missing from ``before`` counts from 0), plus the
-    ``seconds`` between them; ``None`` when a snapshot is missing.
+    """Return ``after - before`` for every numeric counter in both snapshots.
+
+    An ``io_write_bytes:`` counter missing from ``before`` counts from 0. The delta
+    also holds the ``seconds`` between them. ``None`` when a snapshot is missing.
 
     Postgres's counters and the db container's cgroup counters reset independently. A
-    crash restart, or ``pg_stat_reset_shared``, zeroes Postgres's statistics: the
-    ``STATS_EPOCH_KEYS`` change, or a counter goes down, and the delta reads
+    crash restart or ``pg_stat_reset_shared`` zeroes Postgres's statistics: the
+    ``STATS_EPOCH_KEYS`` change, or a counter goes down. The delta then reads
     ``"reset": True`` instead of Postgres's counters, which are unknown. After a crash
     ``num_requested`` can even read the same, because the end-of-recovery checkpoint is
     counted after the reset. The container keeps running through a crash, so its
-    counters, OOM kills included, still have a delta. A server or container restart
+    counters still have a delta, OOM kills included. A server or container restart
     (``SERVER_START_KEY`` or ``CONTAINER_START_KEY`` changes) invalidates both. When
     Postgres could not be read at either end, the delta reads ``"unreadable": True``
-    instead of its counters, and the container's counters remain.
+    instead of its counters. The container's counters remain.
     """
     if not before or not after:
         return None
@@ -373,10 +385,12 @@ def counter_delta(before: dict, after: dict) -> Optional[dict]:
 
 
 def max_deltas(deltas: Iterable[dict]) -> dict:
-    """Each counter's largest delta across several windows (a level's repeats), so the
-    counters of one result may come from different windows. When Postgres's counters
-    are unknown for any window (a statistics reset, or Postgres unreadable), only the
-    cgroup counters and ``seconds`` survive, with that window's ``UNKNOWN_FLAGS``.
+    """Return each counter's largest delta across several windows (a level's repeats).
+
+    Each counter may take its largest from a different window. Postgres's counters may
+    be unknown for a window: a statistics reset, or Postgres unreadable. The result
+    then keeps only the cgroup counters and ``seconds``, with that window's
+    ``UNKNOWN_FLAGS``.
     """
     deltas = list(deltas)
     merged: dict = {}
@@ -405,10 +419,11 @@ def max_deltas(deltas: Iterable[dict]) -> dict:
 def counter_windows(
     start: dict, workload_end: dict, cleanup_end: Optional[dict]
 ) -> dict:
-    """A scenario's counter deltas, with the raw ``snapshots``. ``workload`` runs from
-    scenario start to the end of the workload, the window of the resource samples.
-    ``cleanup`` covers feed deletion and quiescence, and is ``None`` when the scenario
-    keeps its feeds.
+    """Return a scenario's counter deltas, with the raw ``snapshots``.
+
+    ``workload`` runs from scenario start to the end of the workload, the window of the
+    resource samples. ``cleanup`` covers feed deletion and quiescence. It is ``None``
+    when the scenario keeps its feeds.
     """
     return {
         "workload": counter_delta(start, workload_end),
@@ -448,10 +463,12 @@ class PgStatStatements:
             self._psql("SELECT pg_stat_statements_reset()")
 
     def snapshot(self, limit: Optional[int] = None) -> list[dict]:
-        """Statements since the last reset, most total execution time first: all of them
-        unless ``limit`` is given. Two kinds of statement can still be missing: entries
-        evicted by ``pg_stat_statements.max`` (5,000 by default), and statements that
-        failed with an error, which ``pg_stat_statements`` never records.
+        """Return the statements since the last reset, most total execution time first.
+
+        All of them unless ``limit`` is given. Two kinds of statement can still be
+        missing. One is entries evicted by ``pg_stat_statements.max`` (5,000 by
+        default). The other is statements that failed with an error, which
+        ``pg_stat_statements`` never records.
         """
         if not self.available:
             return []

@@ -1,9 +1,11 @@
-"""Delete job manager module that provides the interface for submitting and
-checking the execution status of data delete jobs running in a remote compute
-environment (ChRIS / pfcon interface) as well as deleting them when finished.
+"""Manage the data delete jobs of plugin instances in a remote compute environment.
+
+It submits them, checks their execution status and deletes them (ChRIS / pfcon
+interface).
 """
 
 import logging
+from typing import override
 
 from pfconclient.client import JobType
 from pfconclient.exceptions import PfconRequestException
@@ -18,18 +20,27 @@ logger = logging.getLogger(__name__)
 
 
 class PluginInstanceDeleteJob(PluginInstanceJob):
-    """``PluginInstanceDeleteJob`` provides a concrete implementation for managing a remote
-    data delete job related to a plugin instance. This job runs AFTER the plugin instance
-    has reached a terminal status. It must NEVER modify ``self.c_plugin_inst.status``.
-    It uses ``remote_cleanup_status`` as its state tracker, which it moves on only from the
-    value it expects. A failure is counted, and the periodic task handle_remote_cleanup
-    checks it again at its next pass: a check that finds the job not submitted, gone,
-    failed or undefined, or whose status request gets an error answer, submits it again,
-    once; one whose request gets no answer only counts the failure.
+    """Manage the remote data delete job of a plugin instance.
+
+    This job runs AFTER the plugin instance has reached a terminal status. It must NEVER
+    modify ``self.c_plugin_inst.status``. It uses ``remote_cleanup_status`` as its state
+    tracker, which it moves on only from the value it expects.
+
+    A failure is counted, and the periodic task handle_remote_cleanup checks it again at
+    its next pass. A check that finds the job not submitted, gone, failed or undefined
+    submits it again once. A check whose status request gets an error answer also
+    submits it again once. One whose request gets no answer only counts the failure.
+
+    The cleanup of a cancelled instance whose job no longer runs deletes everything
+    under its output directory. That removes any orphan files left there. A directory
+    not in storage is no error. An instance cancelled before its job ran never had one:
+    pfcon then skips the delete job, and the deletion comes at once. A cleanup run again
+    finds the directory deleted.
     """
 
+    @override
     def run(self):
-        """Run the plugin instance data delete job via a call to a remote pfcon service."""
+        """Run the plugin instance data delete job with a call to a remote pfcon."""
         if self.c_plugin_inst.remote_cleanup_status != "deletingData":
             return
 
@@ -43,16 +54,16 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
             d_resp = self._submit(JobType.DELETE, job_id, {})
         except PfconRequestException as e:
             if e.code == 409:
-                # a job of this instance is still running in the remote (a cancel does not
-                # stop it): try again once it has ended, without using up a retry
+                # a job of this instance still runs in the remote: a cancel does not
+                # stop it. Try again once it has ended, without using up a retry.
                 logger.info(
                     f"Data delete job {job_id} has to wait for the instance's "
                     f"other jobs at pfcon url -->{pfcon_url}<--: {str(e)}"
                 )
                 return
 
-            # the check's submission and the run task's can race: the remote then refuses
-            # the second container, which is no failure
+            # the check's submission and the run task's can race: the remote then
+            # refuses the second container, which is no failure
             if self.submitted_elsewhere(JobType.DELETE, "data delete", e) is None:
                 self.count_failure()
             return
@@ -74,10 +85,12 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
         if d_resp["compute"]["status"] == "finishedSuccessfully":
             self.handle_finished_successfully_status()
 
+    @override
     def check_exec_status(self):
-        """Check a plugin instance data delete job's execution status. The job's execution
-        status is fetched from the remote. Uses retry count instead of timeout to bound
-        retries.
+        """Check a plugin instance data delete job's execution status.
+
+        The job's execution status is fetched from the remote. A retry count rather than
+        a timeout bounds the retries.
         """
         if self.c_plugin_inst.remote_cleanup_status != "deletingData":
             return self.c_plugin_inst.remote_cleanup_status
@@ -141,18 +154,16 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
 
         return self.c_plugin_inst.remote_cleanup_status
 
+    @override
     def cancel_exec(self, error_code="", source=None):
-        """Cancel a plugin instance data delete job execution: its cleanup fails at once,
-        without the wait of ``_give_up`` for a plugin job that may still run. Nothing
-        calls it: the periodic task ends each cleanup. Does NOT modify plugin instance
-        status.
-        """
+        """Cancel the data delete job: its cleanup fails at once, without waiting."""
+        # unlike _give_up, no wait for a plugin job that may still run. Nothing calls
+        # it: the periodic task ends each cleanup. It does NOT modify the status.
         self.complete("failed")
 
+    @override
     def delete(self):
-        """Delete a plugin instance data delete job from the remote compute. It connects to
-        the remote service to delete the job.
-        """
+        """Delete a plugin instance data delete job from the remote compute."""
         pfcon_url = self.pfcon_client.url
         job_id = self.str_job_id
         logger.info(
@@ -174,10 +185,11 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
             if self.c_plugin_inst.error_code == "CODE12":
                 self.c_plugin_inst.error_code = ""
 
+    @override
     def handle_finished_successfully_status(self):
         """Handle the 'finishedSuccessfully' status returned by the remote compute.
-        Transitions to 'deletingContainers' phase and attempts to delete all remote
-        containers.
+
+        Move to the 'deletingContainers' phase and try to delete all remote containers.
         """
         job_id = self.str_job_id
         logger.info(f"Delete data job {job_id} finished successfully")
@@ -190,11 +202,13 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
 
         if self.delete_all_remote_containers():
             self.complete("complete")
-        # else: stays 'deletingContainers' for periodic task retry
+        # otherwise it stays 'deletingContainers' for the periodic task to retry
 
+    @override
     def handle_finished_with_error_status(self):
-        """Handle the 'finishedWithError' status returned by the remote compute: count a
-        failure, and submit the delete job again unless the cleanup has ended
+        """Handle the 'finishedWithError' status returned by the remote compute.
+
+        Count a failure, and submit the delete job again unless the cleanup has ended
         (``count_failure``).
         """
         job_id = self.str_job_id
@@ -206,9 +220,12 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
         if not self.count_failure():
             self.run()
 
+    @override
     def handle_undefined_status(self):
-        """Handle the 'undefined' status returned by the remote compute: count a failure,
-        and submit the delete job again unless the cleanup has ended (``count_failure``).
+        """Handle the 'undefined' status returned by the remote compute.
+
+        Count a failure, and submit the delete job again unless the cleanup has ended
+        (``count_failure``).
         """
         job_id = self.str_job_id
         logger.error(
@@ -220,13 +237,19 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
             self.run()
 
     def complete(self, final, job_active=None):
-        """End the remote cleanup with ``final`` ('complete' or 'failed'), from either of its
-        running phases, after what comes with it, which is safe to do twice and so goes
-        first (a task killed in the middle leaves the cleanup running, for the periodic task
-        to end): delete the output of a cancelled instance whose remote job is no longer
-        running (``job_active``: whether it may still run, when the caller knows it;
-        None: this call asks the remote), and grant the feed's sharing permissions on the
-        instance's output folder. Returns whether this call ended it.
+        """End the remote cleanup as ``final``, 'complete' or 'failed'.
+
+        It ends from either of its running phases. What comes with it is safe to do
+        twice, so it goes first. A task killed in the middle leaves the cleanup running,
+        for the periodic task to end. What comes with it:
+
+        - Delete the output of a cancelled instance whose remote job is no longer
+          running. ``job_active`` says whether that job may still run, when the caller
+          knows it. With None, this call asks the remote.
+        - Grant the feed's sharing permissions on the instance's folder, the one above
+          its output folder.
+
+        Return whether this call ended it.
         """
         job_id = self.str_job_id
         instance = PluginInstance.objects.filter(pk=self.c_plugin_inst.pk)
@@ -256,9 +279,9 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
         return True
 
     def _plugin_job_active(self):
-        """Whether the instance's plugin job may still be running in the remote: unless the
-        remote says it has ended, or does not know it, its output folder stays.
-        """
+        """Check whether the plugin job may still be running in the remote."""
+        # its output folder stays unless the remote says the job has ended, or does not
+        # know it
         try:
             d_resp = self._get_status(JobType.PLUGIN, self.str_job_id)
         except PfconRequestException as e:
@@ -266,8 +289,10 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
         return d_resp["compute"]["status"] in ("notStarted", "started")
 
     def _grant_feed_permissions(self):
-        """Set the plugin instance's output folder permissions recursively from its feed's
-        sharing.
+        """Set the permissions of the instance's folder from its feed's sharing.
+
+        That folder holds the output folder and the folders of the descendants. The
+        permissions apply to everything under it.
         """
         feed = self.c_plugin_inst.feed
         folder = self.c_plugin_inst.output_folder.parent
@@ -282,27 +307,30 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
             folder.grant_public_access()
 
     def count_failure(self, job_active=None):
-        """Count a failure of the remote cleanup and, past the max retries, end it as
-        failed unless a cancelled instance's job may still run (``_give_up``, given
-        ``job_active``). Returns whether the cleanup has ended: False below the max.
-        """
+        """Count a cleanup failure, and return whether the cleanup has ended."""
         retries = self.c_plugin_inst.increment("remote_cleanup_retry_count")
 
         if retries <= PluginInstance.MAX_REMOTE_CLEANUP_RETRIES:
             return False
+        # past the max it fails, unless a cancelled instance's job may still run
         return self._give_up(job_active)
 
     def _give_up(self, job_active=None):
-        """End the remote cleanup as failed once its retries are used up. A cancelled
-        instance whose plugin job may still run in the remote is the exception: the
-        remote does not answer, answers with an error other than 404, or says that the
-        job has not started or is running (``_plugin_job_active``, not asked when the
-        caller passes what it knows as ``job_active``). That job may still write the
-        output, which only a cleanup that has not ended keeps from being read or moved
-        (``plugininstances.enums.may_write_output``). So the cleanup goes on, checked by
-        the periodic task, for MAX_REMOTE_CLEANUP_WAIT_RETRIES more failures (about four
-        hours), then fails anyway with an ERROR. Returns whether the cleanup has ended,
-        by this call or by another task.
+        """End the remote cleanup as failed once its retries are used up.
+
+        A cancelled instance whose job may still run is the exception. The remote may
+        say the job has not started or is running. It may also not answer, or answer
+        with an error other than 404. In all three cases the job may still run.
+        ``_plugin_job_active`` asks the remote, unless the caller passes what it knows
+        as ``job_active``.
+
+        That job may still write the output. Only a cleanup that has not ended keeps the
+        output from being read or moved (``plugininstances.enums.may_write_output``). So
+        the cleanup goes on, checked by the periodic task, for
+        MAX_REMOTE_CLEANUP_WAIT_RETRIES more failures (about four hours). Then it fails
+        anyway with an ERROR.
+
+        Return whether the cleanup has ended, by this call or by another task.
         """
         inst = self.c_plugin_inst
         retries = inst.remote_cleanup_retry_count
@@ -349,11 +377,6 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
         return True
 
     def _cleanup_plugin_instance_output_dir(self):
-        """Clean up the plugin instance output directory by deleting all files and folders
-        under it, their rows in one deletion and their objects at once. This is needed to
-        remove any orphan files that might be left in the output dir. A directory that is
-        not in storage is no error: one cancelled before its job ran was never created
-        (pfcon then skips the delete job and the cleanup comes here at once), and a
-        cleanup run again finds it deleted.
-        """
+        """Delete all files and folders under the plugin instance's output directory."""
+        # their rows in one deletion and their objects at once (see the class docstring)
         self.c_plugin_inst.output_folder.delete_contents()

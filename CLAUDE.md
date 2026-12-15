@@ -34,22 +34,22 @@ just test-unit-coverage   # writes chris_backend/coverage.xml (what CI uploads t
 
 just shell / just bash    # Django shell / bash inside the chris container
 just run <cmd>            # docker-compose run --rm chris <cmd>
-just makemigrations / just migrate
+just makemigrations / just migrate   # makemigrations then formats every Python file git lists
 
 just openapi > /dev/null        # CI fails on ANY drf-spectacular warning or error
 just openapi-split > /dev/null  # same, with SPECTACULAR_SPLIT_REQUEST=true
 
-just lint [--all] [--base REF]  # issues Codacy would call new: files changed since the merge-base
-                          #   with origin/master, uncommitted included; exit 1 on any, 2 if a tool
-                          #   failed (scripts/lint.py); advisories marked ? may still be new to Codacy
-just lint-fix [--unsafe]  # Ruff's fixes for the new pyflakes issues only, then lint again
-just format [--base REF]  # Ruff's default style on the lines changed since the merge-base (and
-                          #   the statements they are in), files new to git whole
-                          #   (scripts/reformat.py); `just format-check` prints the diff, exit 1
-just typecheck [--strict] [--tests] [--all] [--base REF]  # mypy errors the branch adds:
-                          #   the whole project, working tree vs merge-base, settings in
-                          #   [tool.mypy] (scripts/typecheck.py); exit 1 on any, 2 on failure
+just check                # format-check, lint, typecheck and scripts-test, as CI's Checks job
+just format               # Ruff's default style on every Python file git lists
+just format-check         # what `just format` would change, as a diff; exit 1 if anything
+just lint                 # every issue of every Python file: Bandit, pyflakes, dodgy and Pylint as
+                          #   Codacy runs them, Ruff's docstring rules and scripts/comments.py;
+                          #   exit 1 on any, 2 if a tool failed (scripts/lint.py)
+just lint-fix [--unsafe]  # Ruff's fixes for the pyflakes and docstring-layout issues, then lint
+just typecheck            # mypy with [tool.mypy]; tests and migrations left out
 just scripts-test         # scripts/test_*.py, in the dev image (no stack)
+just audit                # known advisories of both lockfiles (CI: daily, never a gate)
+just code-setup           # once per clone: .githooks/pre-push runs `just check` before a push
 
 just lock                 # re-resolve both uv.lock files after editing a pyproject.toml
 just lock-upgrade <pkg>   # bump one dependency
@@ -59,15 +59,18 @@ just set-storage s3|swift|fslink   # persist storage mode (.storage); default fs
 just prefer docker|podman          # persist engine choice (.preference)
 just dev-uvicorn          # serve via ASGI on :8000 (runserver is WSGI and cannot serve WebSockets)
 
-just bench-start / bench-run --tier smoke / bench-test / bench-down   # benchmarks/ harness (pytest)
+just bench-start / bench-run --tier smoke / bench-test / bench-down   # benchmarks/ harness
+                          #   (bench-test: mypy with benchmarks/pyproject.toml, then pytest)
 just bench-nuke           # bench-down, reap jobs, remove volumes (the dev stack's too)
 ```
 
 The dev API is at http://localhost:8000/api/v1/ (superuser `chris`/`chris1234`, user
 `cube`/`cube1234`). `uv sync` on the host is only for editor/LSP support; tests need the stack.
-There is no lint configuration and no lint step in CI: Codacy checks pull requests, and its
-Python tools are dev dependencies for `just lint`. `[tool.mypy]` in `pyproject.toml` is for
-`just typecheck` only; Codacy runs no type checker.
+CI's `Checks` job runs `just check`'s four recipes, each even when one before it failed; the
+tree must stay clean. Codacy still checks pull requests with its other tools (Opengrep,
+ShellCheck, Hadolint, markdownlint...). Its own Bandit, Prospector and Pylint (on Python 3.14)
+can also report what `just lint` misses. No CI job runs `just bench-test`: the pre-push hook
+does when a push changes `benchmarks/`.
 
 ## Testing conventions
 
@@ -98,6 +101,19 @@ Python tools are dev dependencies for `just lint`. `[tool.mypy]` in `pyproject.t
   states (the descendant walk's one query per node). Their detail views use `assertNumQueries`.
   Give the added rows every relation the serializer reads, or a missing join goes unnoticed.
 
+## Comments and docstrings
+
+- Comment why, not what. Code that explains itself gets no comment.
+- Docstrings follow PEP 257: a one-line imperative summary on the line of the opening quotes.
+- A function of 5 code lines or fewer gets a one-line docstring, if any. It says what the function is for, without repeating names from its own code.
+- Sentences: aim for 20 words and one comma; the checks refuse more than 25 words or 2 commas.
+  Comment blocks: 3 lines at most.
+- A method that overrides one of a base class carries `@override` (`typing`). mypy requires
+  it where it sees the base; add it by hand on an untyped one (Celery, channels,
+  django-auth-ldap). Tests and migrations go without it. Its docstring says what the method
+  does, not that it overrides.
+- Run `just check` before reporting work as done.
+
 ## Architecture
 
 ### Settings and entry points
@@ -105,7 +121,10 @@ Python tools are dev dependencies for `just lint`. `[tool.mypy]` in `pyproject.t
   hard-coded service hostnames that match compose network aliases: `chris_dev_db`,
   `pfcon.remote`, `nats`, `chris-broker`, `chris-cache`, `lldap`), `production.py`
   (everything via `get_secret` from env; missing vars raise `ImproperlyConfigured`),
-  `benchmark.py` (local + env-driven DB pool). Both `local` and `production` verify the storage
+  `benchmark.py` (local + env-driven DB pool), and `typecheck.py`, which only mypy's Django
+  plugin reads: it gives placeholders to the settings that CUBE reads from
+  `django.conf.settings` and only `local.py` and `production.py` set. A new one goes there
+  too. Both `local` and `production` verify the storage
   connection at import time, and the cache's with
   `core.cache.verify_cache_connection`, which raises only for a wrong configuration and only
   warns when the cache server does not answer or is a full Dragonfly, so CUBE starts without it.
@@ -131,9 +150,10 @@ Python tools are dev dependencies for `just lint`. `[tool.mypy]` in `pyproject.t
   and `Feed.add_jobs_status_count`. A list built in Python (the descendants walk) uses
   `prefetch_serializer_relations` on its page instead. `PluginInstanceSerializer` reads its ids
   from the FK columns (`ReadOnlyField()` named `<fk>_id`), so they need no join.
-- Auth: DRF token (`/api/v1/auth-token/`), basic, and session. File downloads and WebSockets use
-  short-lived `downloadtokens` (JWT signed with a key derived from `SECRET_KEY`, see
-  `core/utils.py`) passed as `?token=`. The superuser named `chris` is special-cased everywhere
+- Auth: DRF token (`/api/v1/auth-token/`), basic, and session. File downloads and
+  WebSockets use short-lived, single-use `downloadtokens` (JWT signed with a key
+  derived from `SECRET_KEY`, see `core/utils.py`), passed as `?download_token=` (`?token=`
+  for WebSockets). The superuser named `chris` is special-cased everywhere
   (`core.permissions.IsOwnerOrChris`, `core.models.user_can_access_obj`).
 
 ### Virtual filesystem (`core/models.py`)
@@ -322,12 +342,12 @@ Python tools are dev dependencies for `just lint`. `[tool.mypy]` in `pyproject.t
   edit it by hand.
 - Codacy (`gh/HARBOR-Medical-AI`) fails a pull request on any new issue. Its Pylint passes no
   `--rcfile`, so a root `pylintrc`, `.pylintrc`, `setup.cfg` or `[tool.pylint]` would change
-  what it reports, and its Bandit reads `pyproject.toml`, which has no `[tool.bandit]`: every
-  test runs, B101 in tests too. Silence a false positive with `# nosec <ID> - <reason>` (new
-  pytest asserts in `benchmarks/tests` carry `# nosec B101 - pytest assertion`; older ones are
-  issues Codacy already has), or for Opengrep, whose
-  ~1,400 rules `just lint` doesn't run, `nosemgrep` in a comment on the reported line.
-  `scripts/lint.py` copies Codacy's 80 Pylint rules; keep them in step with its standard.
+  what it reports. Its Bandit reads `[tool.bandit]` of `pyproject.toml`, which leaves test
+  folders out. Silence a false positive with `# nosec <ID> - <reason>`, a dodgy one with a
+  bare `# noqa` before it (`# noqa  # nosec ...`: Prospector ignores a noqa followed by
+  anything but another comment), or, for Opengrep, whose ~1,400 rules `just lint` doesn't run,
+  `nosemgrep` in a comment on the reported line. `scripts/lint.py` copies Codacy's 80 Pylint
+  rules; keep them in step with its standard.
 - The `README.md` "Documentation" section (Sphinx under `docs/`) is marked outdated upstream; the
   OpenAPI schema generated by `just openapi` is the current API reference.
 - `docker-compose.yml` comments flag hostnames and ports that are hard-coded in

@@ -122,8 +122,8 @@ class PACSStudyModelTests(TestCase):
             with transaction.atomic():
                 PACSStudy.objects.create(pacs=self.pacs, StudyInstanceUID="dup.study")
 
-        # The constraint is the (pacs, StudyInstanceUID) pair, not StudyInstanceUID
-        # alone, so a different PACS may hold the same StudyInstanceUID.
+        # The constraint is on the pacs and StudyInstanceUID pair, not StudyInstanceUID
+        # alone. So a different PACS may hold the same StudyInstanceUID.
         pacs2_folder, _ = ChrisFolder.objects.get_or_create(
             path="SERVICES/PACS/MODELPACS2", owner=self.owner
         )

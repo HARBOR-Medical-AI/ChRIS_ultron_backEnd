@@ -1,8 +1,9 @@
-"""Tests for the shared cache's helpers (core/cache.py) against the stack's cache server.
+"""Tests for the shared cache's helpers (core/cache.py) on the stack's cache server.
 
-They share it with a running dev stack so every test uses names of its own, every key
-expires and nothing calls cache.clear(), which is FLUSHDB of the whole database, or SCRIPT
-FLUSH, which can wedge a Dragonfly that is running scripts at the time.
+They share it with a running dev stack. So every test uses names of its own, and every
+key expires. Nothing calls cache.clear(), which is FLUSHDB of the whole database. Nor
+does anything call SCRIPT FLUSH, which can wedge a Dragonfly that is running scripts at
+the time.
 """
 
 import json
@@ -13,7 +14,7 @@ import selectors
 import signal
 import socket
 import struct
-import subprocess  # nosec B404 - runs this interpreter on a literal program
+import subprocess
 import sys
 import tempfile
 import threading
@@ -46,14 +47,13 @@ from core.cache import (
 
 
 class CacheProxy:
-    """A TCP proxy between the cache client and its server so that a test can take the server
-    away mid-test.
+    """A TCP proxy between the cache client and its server.
 
-    ``stop()`` closes the listener and resets every live connection, as a killed server does
-    (pooled connections see a reset, then a refused reconnect). ``pause()`` forwards nothing
-    while the kernel still completes new connections, as a hung server does (calls run into
-    the socket timeout); ``resume()`` forwards what was sent meanwhile. ``start()`` serves
-    again on the same port.
+    A test can take the server away mid-test with it. ``stop()`` closes the listener and
+    resets every live connection, as a killed server does. Pooled connections see a
+    reset, then a refused reconnect. ``pause()`` forwards nothing while the kernel still
+    completes new connections, as a hung server does: calls time out. ``resume()``
+    forwards what was sent meanwhile. ``start()`` serves again on the same port.
     """
 
     def __init__(self, upstream):
@@ -137,7 +137,7 @@ def _name():
 
 
 def _raw():
-    """The redis-py client the helpers use, for checks behind their back."""
+    """Return the redis-py client the helpers use, for checks behind their back."""
     return caches["default"]._cache.get_client(write=True)
 
 
@@ -146,12 +146,16 @@ def _key(namespace, name):
 
 
 def _unseen(script):
-    """``script`` under a SHA of its own, which the server does not hold, as after its restart."""
+    """Return a script under a SHA of its own, which the server does not hold."""
+    # as after a restart of the server
     return Script(None, script.script + f"\n-- {uuid.uuid4().hex}".encode())
 
 
 def _run_threads(count, target):
-    """Run ``target(i)`` in ``count`` threads and re-raise the first exception one raised."""
+    """Run ``target(i)`` in ``count`` threads.
+
+    Re-raise the first exception one raised.
+    """
     errors = []
 
     def run(i):
@@ -175,8 +179,9 @@ def _run_threads(count, target):
 
 
 def _contend(threads, rounds, attempt):
-    """Call ``attempt(round)`` from ``threads`` threads released together, ``rounds`` times;
-    returns each round's results.
+    """Call ``attempt(round)`` from threads released together, and return the results.
+
+    ``threads`` threads call it in each of ``rounds`` rounds. The results come by round.
     """
     barrier = threading.Barrier(threads)
     results = [[None] * threads for _ in range(rounds)]
@@ -195,8 +200,10 @@ def _contend(threads, rounds, attempt):
 
 
 def _successes_while(duration, attempt, threads=2):
-    """The (before, after) times of the calls to ``attempt()`` that returned true, in order,
-    from ``threads`` threads calling it every 5 ms for ``duration`` seconds.
+    """Return the times of the calls to ``attempt()`` that returned true, in order.
+
+    Each is a (before, after) pair. The calls come from ``threads`` threads calling it
+    every 5 ms for ``duration`` seconds.
     """
     successes, lock = [], threading.Lock()
     end = time.monotonic() + duration
@@ -215,8 +222,9 @@ def _successes_while(duration, attempt, threads=2):
 
 
 class CacheTestCase(SimpleTestCase):
-    """Each test starts with this process's view of the cache reset, and a short pause after a
-    failure.
+    """Tests that each start with this process's view of the cache reset.
+
+    The pause after a failure is short.
     """
 
     RETRY_AFTER = 0.3
@@ -235,8 +243,9 @@ class CacheTestCase(SimpleTestCase):
         time.sleep(self.RETRY_AFTER + 0.05)
 
     def acl_user(self, keys, commands=()):
-        """The cache's URL for a user of its own whom its ACL limits to the keys ``keys``
-        (and denies the ``commands`` given as ``-name``).
+        """Return the cache's URL for a user of its own that its ACL limits to ``keys``.
+
+        The ACL also denies the ``commands`` given as ``-name``.
         """
         user, password = _name(), _name()
         _raw().acl_setuser(
@@ -260,9 +269,7 @@ class CacheTestCase(SimpleTestCase):
         )
 
     def assertOncePerTtl(self, successes, ttl, duration):
-        """The successes of ``_successes_while`` are one per ``ttl`` seconds: at least two in
-        ``duration``, and none sooner than ``ttl`` after the one before.
-        """
+        """Assert at least two ``_successes_while`` successes, at most one per TTL."""
         self.assertGreaterEqual(len(successes), 2)
         self.assertLessEqual(len(successes), math.floor(duration / ttl) + 1)
         for (before, _), (_, after) in zip(successes, successes[1:]):
@@ -270,8 +277,9 @@ class CacheTestCase(SimpleTestCase):
 
 
 class ProxiedCacheTestCase(CacheTestCase):
-    """Tests whose cache goes through a ``CacheProxy`` in front of its server, with a 0.2 s
-    socket timeout.
+    """Tests whose cache goes through a ``CacheProxy`` in front of its server.
+
+    Their socket timeout is 0.2 s.
     """
 
     @classmethod
@@ -745,9 +753,8 @@ class CacheHealthTests(CacheTestCase):
         with health._lock:
             pid = os.fork()
             if pid == 0:  # the child
-                signal.alarm(
-                    5
-                )  # stuck on the lock it inherited, it dies and the test fails
+                # stuck on the lock it inherited, it dies and the test fails
+                signal.alarm(5)
                 state = (
                     health.available(),
                     not health._pending,
@@ -1135,8 +1142,9 @@ class DegradedModeTests(ProxiedCacheTestCase):
 
 class ReplayTests(ProxiedCacheTestCase):
     def kept_releases(self, count, acquire=acquire_lock, release=release_lock):
-        """``count`` leases, of locks by default, whose releases could not reach the cache,
-        which is back and past its pause.
+        """Return ``count`` leases whose releases could not reach the cache.
+
+        They are of locks by default. The cache is back and past its pause.
         """
         leases = [acquire(_name(), 30) for _ in range(count)]
         self.proxy.stop()
@@ -1155,7 +1163,7 @@ class ReplayTests(ProxiedCacheTestCase):
 
     @staticmethod
     def pipelines_sent():
-        """A patch of ``Pipeline.execute`` and the list it adds each pipeline's size to."""
+        """Return a pipeline patch and the list it adds each pipeline's size to."""
         sizes, execute = [], redis.client.Pipeline.execute
 
         def counted(pipeline, raise_on_error=True):
@@ -1451,8 +1459,8 @@ class SplitCredentialsTests(CacheTestCase):
             self.assertTrue(release_lock(lease))
 
     def test_the_server_sees_the_user_the_options_name(self):
-        # a user kept from the helpers' keys: only a login as that user explains the
-        # refusal, where a connection without the credentials would be the default user
+        # A user kept from the helpers' keys: only a login as that user explains the
+        # refusal. A connection without the credentials would be the default user.
         location, options = split_credentials(self.acl_user("elsewhere:*"))
         conf = settings.CACHES["default"]
 
@@ -1658,7 +1666,7 @@ class StartupCheckTests(CacheTestCase):
         self.assertIn("does not answer", logs.output[0])
 
     def test_a_url_redis_py_cannot_parse_keeps_its_password_out_of_the_error(self):
-        # an unescaped / ends the netloc: redis-py's own error quotes what came before it
+        # an unescaped / ends the netloc: redis-py's own error quotes what precedes it
         location = f"redis://:Pa55/w0rd@{self.host}:6379/0"
 
         with self.assertRaisesRegex(ImproperlyConfigured, "percent-encoded") as raised:
@@ -1795,8 +1803,8 @@ class StartupCheckTests(CacheTestCase):
         )
 
     def test_a_cache_full_at_start_up_only_warns(self):
-        # Dragonfly's -ERR inside the script's error, and the -OOM that redis-py raises as
-        # OutOfMemoryError (Redis and Valkey run these scripts even when full)
+        # Dragonfly's -ERR inside the script's error, and the -OOM that redis-py
+        # raises as OutOfMemoryError (Redis and Valkey run these scripts even when full)
         for full in (
             redis.exceptions.ResponseError(
                 "Error running script (call to f_0123): @user_script:9: "
@@ -1836,7 +1844,7 @@ class ProxiedStartupCheckTests(ProxiedCacheTestCase):
                 self.assertLess(time.monotonic() - started, 1.0)
 
     def test_the_check_disconnects_the_connection_it_opened(self):
-        # the client stays referenced here, so only the explicit disconnect closes its socket
+        # the client stays referenced: only the explicit disconnect closes its socket
         self.proxy.stop()  # drops the connections earlier tests left
         self.proxy.start()
         made, real = [], core_cache.RedisCacheClient
@@ -1847,8 +1855,8 @@ class ProxiedStartupCheckTests(ProxiedCacheTestCase):
 
         with (
             mock.patch.object(core_cache, "RedisCacheClient", side_effect=keep),
-            self.assertNoLogs("core.cache", "WARNING"),
-        ):  # it did reach the cache
+            self.assertNoLogs("core.cache", "WARNING"),  # it did reach the cache
+        ):
             verify_cache_connection(settings.CACHES["default"])
 
         self.assertEqual(len(made), 1)
@@ -1879,8 +1887,8 @@ class CacheSettingsTests(SimpleTestCase):
         self.assertEqual(kwargs["socket_timeout"], 0.5)
 
     def test_the_helpers_connections_never_retry(self):
-        # a SET NX retried after its reply was lost finds its own key; the settings say so
-        # rather than count on redis-py's default
+        # A SET NX retried after its reply was lost finds its own key. The settings
+        # say so rather than count on redis-py's default.
         self.assertEqual(
             settings.CACHES["default"]["OPTIONS"]["retry"].get_retries(), 0
         )
@@ -1914,8 +1922,9 @@ class CacheSettingsTests(SimpleTestCase):
 
 
 class ProductionSettingsTests(SimpleTestCase):
-    """``config.settings.production`` in a process of its own: importing it here would change
-    the ``CACHES`` of ``common.py`` that these tests run with.
+    """Tests of ``config.settings.production``, in a process of its own.
+
+    Importing it here would change the ``CACHES`` these tests take from ``common.py``.
     """
 
     # reports what the settings made of the cache, what a helper does with it and every
@@ -1949,8 +1958,9 @@ print(json.dumps({'backend': type(caches['default']).__name__, 'degraded': lease
 """
 
     def start(self, program=PROGRAM, **cache_env):
-        """Run ``program`` under the settings with their required variables, none of which they
-        connect to at import, and ``cache_env``.
+        """Run ``program`` under the settings with their required variables.
+
+        The settings connect to none of them at import. ``cache_env`` is added to them.
         """
         with tempfile.TemporaryDirectory() as media_root:
             env = {
@@ -1978,7 +1988,7 @@ print(json.dumps({'backend': type(caches['default']).__name__, 'degraded': lease
                 "DISABLE_USER_ACCOUNT_CREATION": "false",
                 **cache_env,
             }
-            return subprocess.run(  # nosec B603 nosemgrep - a literal program
+            return subprocess.run(  # nosemgrep - a literal program
                 [sys.executable, "-c", program],
                 env=env,
                 text=True,

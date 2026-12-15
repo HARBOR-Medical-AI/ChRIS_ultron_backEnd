@@ -1,7 +1,6 @@
 import logging
-from unittest import mock
 
-from django.test import TestCase, tag
+from django.test import TestCase
 from django.conf import settings
 
 from core.models import ChrisFolder
@@ -24,7 +23,7 @@ class ModelTests(TestCase):
         self.chris_password = CHRIS_SUPERUSER_PASSWORD
 
         self.username = "foo"
-        self.password = "foo-pass"
+        self.password = "foo-pass"  # nosemgrep - a test password
         self.email = "foo@gmail.com"
 
     def tearDown(self):
@@ -34,10 +33,8 @@ class ModelTests(TestCase):
 
 class UserProxyModelTests(ModelTests):
     def test_save_assigns_predefined_groups_first_time_user_is_saved(self):
-        """Test whether overriden save method assigns predefined groups to the user the
-        first time the user is saved.
-        """
-        with mock_storage("users.models.settings") as storage_manager:
+        """Test that save assigns predefined groups to a user saved the first time."""
+        with mock_storage("users.models.settings"):
             # create user
             user = UserProxy.objects.create_user(
                 username=self.username, password=self.password
@@ -56,10 +53,8 @@ class UserProxyModelTests(ModelTests):
             self.assertIn("pacs_users", user_grp_names)
 
     def test_save_creates_predefined_folders_under_home_first_time_user_is_saved(self):
-        """Test whether overriden save method creates predefined folders under the
-        user's home directory the first time the user is saved.
-        """
-        with mock_storage("users.models.settings") as storage_manager:
+        """Test that a user's first save creates their home's predefined folders."""
+        with mock_storage("users.models.settings"):
             # create user
             user = UserProxy.objects.create_user(
                 username=self.username, password=self.password
@@ -82,10 +77,8 @@ class UserProxyModelTests(ModelTests):
     def test_save_creates_predefined_link_files_under_home_first_time_user_is_saved(
         self,
     ):
-        """Test whether overriden save method creates predefined link files under the
-        user's home directory the first time the user is saved.
-        """
-        with mock_storage("users.models.settings") as storage_manager:
+        """Test that a user's first save creates their home's predefined link files."""
+        with mock_storage("users.models.settings"):
             # create user
             user = UserProxy.objects.create_user(
                 username=self.username, password=self.password
@@ -114,9 +107,7 @@ class UserProxyModelTests(ModelTests):
     def test_save_creates_welcome_file_under_home_uploads_first_time_user_is_saved(
         self,
     ):
-        """Test whether overriden save method creates a welcome.txt under the
-        user's uploads directory the first time the user is saved.
-        """
+        """Test that a user's first save creates welcome.txt in their uploads folder."""
         with mock_storage("users.models.settings") as storage_manager:
             # create user
             user = UserProxy.objects.create_user(

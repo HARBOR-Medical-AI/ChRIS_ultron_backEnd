@@ -1,5 +1,7 @@
-"""Tests for core.registration: the batch sizes, the folders created level by level, and
-the files inserted a batch at a time, stopped and resumed.
+"""Tests for core.registration.
+
+They cover the batch sizes and the folders created level by level. They also cover the
+files inserted a batch at a time, stopped and resumed.
 """
 
 import math
@@ -25,7 +27,7 @@ from userfiles.models import UserFile
 
 
 def fixed(size):
-    """A sizer that keeps every batch at ``size`` rows."""
+    """Return a sizer that keeps every batch at a fixed number of rows."""
     return BatchSizer(size, least=size, most=size)
 
 
@@ -83,7 +85,7 @@ class RegistrationFixture(TestCase):
         ChrisFolder.objects.get_or_create(path=self.root, defaults={"owner": self.user})
 
     def paths(self, folders, files):
-        """``files`` file paths in each of ``folders`` folders two levels under the root."""
+        """Return some file paths in each of some folders two levels under the root."""
         return [
             f"{self.root}/d{i // 10}/e{i}/f{j}.txt"
             for i in range(folders)
@@ -484,13 +486,12 @@ class LinkFileRegistrarTests(RegistrationFixture):
 
 
 def _first_none(real):
-    """A replacement for ``LinkFileRegistrar._linked`` that finds no row the first time it is
-    asked, and then asks the database.
-    """
+    """Return a stand-in for ``LinkFileRegistrar._linked`` that first finds no row."""
     calls = []
 
     def linked(batch):
         calls.append(batch)
+        # no row the first time it is asked, then it asks the database
         return {} if len(calls) == 1 else real(batch)
 
     return linked

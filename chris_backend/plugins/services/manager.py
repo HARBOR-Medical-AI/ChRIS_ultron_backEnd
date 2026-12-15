@@ -1,8 +1,7 @@
-"""Plugin manager module that provides functionality to add, modify and delete plugins
-through the CLI.
-"""
+"""Manage compute resources and register or remove plugins, also through a CLI."""
 
 import os
+from typing import Any
 import sys
 
 if __name__ == "__main__":
@@ -16,8 +15,7 @@ if __name__ == "__main__":
 from django.conf import settings
 from django.utils import timezone
 
-from argparse import ArgumentParser
-from argparse import ArgumentError
+from argparse import ArgumentParser, ArgumentTypeError
 from chrisstoreclient.client import StoreClient
 
 from plugins.models import ComputeResource
@@ -29,6 +27,13 @@ from plugins.serializers import (
     PluginParameterSerializer,
     DEFAULT_PARAMETER_SERIALIZERS,
 )
+
+
+def non_empty(value: str) -> str:
+    """Refuse a blank option value: the store would answer with another plugin."""
+    if not value.strip():
+        raise ArgumentTypeError("must not be empty")
+    return value
 
 
 class PluginManager(object):
@@ -101,9 +106,9 @@ class PluginManager(object):
         parser_register.add_argument(
             "computeresource", help="compute resource where the plugin's instances run"
         )
-        group = parser_register.add_mutually_exclusive_group()
-        group.add_argument("--pluginname", help="plugin's name")
-        group.add_argument("--pluginurl", help="plugin's url")
+        group = parser_register.add_mutually_exclusive_group(required=True)
+        group.add_argument("--pluginname", type=non_empty, help="plugin's name")
+        group.add_argument("--pluginurl", type=non_empty, help="plugin's url")
         parser_register.add_argument(
             "--pluginversion",
             help="plugin's version. If not "
@@ -174,9 +179,7 @@ class PluginManager(object):
         desc,
         maxjobexecsec,
     ):
-        """Modify an existing compute resource and add the current date as a new
-        modification date.
-        """
+        """Modify an existing compute resource and set its modification date to now."""
         try:
             cr = ComputeResource.objects.get(name=name)
         except ComputeResource.DoesNotExist:
@@ -207,8 +210,10 @@ class PluginManager(object):
         return cr
 
     def register_plugin(self, name, version, compute_name, timeout=30):
-        """Register/add a new plugin identified by its name and version from the ChRIS store
-        into the system.
+        """Register a ChRIS store plugin by name and version with a compute resource.
+
+        A missing version means the store's latest. A plugin already in the system
+        only gains the compute resource.
         """
         try:
             cr = ComputeResource.objects.get(name=compute_name)
@@ -232,8 +237,9 @@ class PluginManager(object):
         return plugin
 
     def register_plugin_by_url(self, url, compute_name, timeout=30):
-        """Register/add a new plugin identified by its ChRIS store url from the store into
-        the system.
+        """Register a plugin by its ChRIS store url with a compute resource.
+
+        A plugin already in the system only gains the compute resource.
         """
         try:
             cr = ComputeResource.objects.get(name=compute_name)
@@ -252,7 +258,10 @@ class PluginManager(object):
         return plugin
 
     def _create_plugin(self, plg_repr, compute_resource):
-        """Private utility method to register/add a new plugin into the system."""
+        """Create a plugin and its parameters from a store representation.
+
+        The plugin's meta is created, or updated if one has the name already.
+        """
         meta_data = {
             "name": plg_repr.pop("name"),
             "title": plg_repr.pop("title", ""),
@@ -294,7 +303,7 @@ class PluginManager(object):
             default = parameter.pop("default", None)
             parameter_serializer = PluginParameterSerializer(data=parameter)
             parameter_serializer.is_valid(raise_exception=True)
-            serializer_dict = {
+            serializer_dict: dict[str, Any] = {
                 "serializer": parameter_serializer,
                 "default_serializer": None,
             }
@@ -317,14 +326,16 @@ class PluginManager(object):
                 param_serializer_dict["default_serializer"].save(plugin_param=param)
         return plugin
 
-    def remove_plugin(self, id):
-        """Remove an existing/registered plugin from the system. All the associated plugin
-        instances are cancelled before they are deleted by the DB CASCADE.
+    def remove_plugin(self, plugin_id):
+        """Remove a registered plugin from the system.
+
+        All the associated plugin instances are cancelled before the DB CASCADE deletes
+        them.
         """
         try:
-            plugin = Plugin.objects.get(id=id)
+            plugin = Plugin.objects.get(id=plugin_id)
         except Plugin.DoesNotExist:
-            raise NameError("Couldn't find plugin with id '%s'" % id)
+            raise NameError("Couldn't find plugin with id '%s'" % plugin_id)
         for plg_inst in plugin.instances.all():
             plg_inst.cancel()
         if plugin.meta.plugins.count() == 1:
@@ -332,16 +343,18 @@ class PluginManager(object):
         else:
             plugin.delete()  # the cascade deletes the plugin instances too
 
-    def remove_compute_resource(self, id):
+    def remove_compute_resource(self, compute_resource_id):
         """Remove an existing compute resource from the system."""
         try:
-            cr = ComputeResource.objects.get(id=id)
+            cr = ComputeResource.objects.get(id=compute_resource_id)
         except ComputeResource.DoesNotExist:
-            raise NameError("Couldn't find compute resource with id '%s'" % id)
+            raise NameError(
+                "Couldn't find compute resource with id '%s'" % compute_resource_id
+            )
         cr.delete()
 
     def run(self, args=None):
-        """Parse the arguments passed to the manager and perform the appropriate action."""
+        """Parse the arguments passed to the manager and perform their action."""
         options = self.parser.parse_args(args)
         if options.subparser_name == "add":
             self.add_compute_resource(
@@ -373,15 +386,13 @@ class PluginManager(object):
                 self.register_plugin_by_url(
                     options.pluginurl, options.computeresource, options.storetimeout
                 )
-            elif options.pluginname:
+            else:  # the parser requires one of the two
                 self.register_plugin(
                     options.pluginname,
                     options.pluginversion,
                     options.computeresource,
                     options.storetimeout,
                 )
-            else:
-                raise ArgumentError("Either a name or a url must be provided")
         elif options.subparser_name == "remove":
             if options.resourcename == "plugin":
                 self.remove_plugin(options.id)
@@ -390,7 +401,7 @@ class PluginManager(object):
 
     @staticmethod
     def validate_name_version(version, name):
-        """Custom method to check if plugin name and version are unique together."""
+        """Check that the plugin name and version are unique together."""
         try:
             Plugin.objects.get(meta__name=name, version=version)
         except Plugin.DoesNotExist:
@@ -401,7 +412,7 @@ class PluginManager(object):
 
     @staticmethod
     def validate_name_image(dock_image, name):
-        """Custom method to check if plugin name and docker image are unique together."""
+        """Check that the plugin name and docker image are unique together."""
         try:
             Plugin.objects.get(meta__name=name, dock_image=dock_image)
         except Plugin.DoesNotExist:
@@ -426,7 +437,7 @@ class PluginManager(object):
 
     @staticmethod
     def get_plugin_representation_from_store_by_url(url, timeout=30):
-        """Get a plugin app representation from the ChRIS store given the url of the plugin."""
+        """Get a plugin app representation from the ChRIS store by the plugin's url."""
         store_url = settings.CHRIS_STORE_URL
         store_client = StoreClient(store_url, None, None, timeout)
         res = store_client.get(url)

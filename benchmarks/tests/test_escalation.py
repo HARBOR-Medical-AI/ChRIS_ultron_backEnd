@@ -41,7 +41,7 @@ def _result(params, verdict, criteria=()):
 
 
 def _runner(fail_at_level=None, verdict_at=None):
-    """Fake run_scenario: FAIL once `level >= fail_at_level`, else PASS."""
+    """Build a fake run_scenario: FAIL once `level >= fail_at_level`, else PASS."""
 
     def run_scenario(params):
         if verdict_at is not None:
@@ -185,6 +185,7 @@ def test_run_sweeps_all_topology_axes():
         run_scenario=_runner(fail_at_level=None),
         make_params=_params,
     )
-    # 3 axes, each escalating [1, 2] => 6 level results, no breaking points
+    # 3 axes each escalating through levels 1 and 2 => 6 level results and no breaking
+    # points
     assert len(levels) == 6
     assert breaking == []

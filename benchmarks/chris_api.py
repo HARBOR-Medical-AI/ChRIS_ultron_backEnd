@@ -1,17 +1,17 @@
 """Thin, measured Collection+JSON HTTP adapter for CUBE.
 
 This is the harness's transport layer and the seam a future Locust layer would share.
-Every call is timed and tagged by endpoint class and a ``RequestRecord`` is emitted to
-an injected observer (default no-op) — the client library swallows latency and HTTP
-status codes which the benchmark must capture. No orchestration logic lives here.
+Every call is timed and tagged by endpoint class. A ``RequestRecord`` goes to an
+injected observer (default no-op). The client library swallows latency and HTTP status
+codes, which the benchmark must capture. No orchestration logic lives here.
 
 Authentication: a DRF token is obtained once from ``auth-token/`` and sent as a header
 on every subsequent request. Per-request HTTP Basic would make CUBE run its
-deliberately-slow password hasher on *every* call — ~100 ms of artificial latency in
-every measurement, plus SUT CPU load that scales with the harness's own traffic
-(including poll traffic, which grows with the feeds axis). A token endpoint that
-refuses makes the adapter fall back to Basic and report it via ``auth_mode`` so the
-run's environment manifest records the degraded measurement mode.
+deliberately-slow password hasher on *every* call. That is ~100 ms of artificial
+latency in every measurement. It also adds SUT CPU load that scales with the harness's
+own traffic, poll traffic included, which grows with the feeds axis. A token endpoint
+that refuses makes the adapter fall back to Basic. It reports that via ``auth_mode``,
+so the run's environment manifest records the degraded measurement mode.
 
 URL patterns (verified in ``core/api.py``), relative to the ``/api/v1/`` base:
   * obtain auth token    POST   auth-token/
@@ -27,7 +27,7 @@ import json
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -71,7 +71,7 @@ def _value(v):
 
 
 def _total(payload: Optional[dict]) -> int:
-    """Read the non-standard ``total`` count CUBE adds to a Collection+JSON list."""
+    """Read the non-standard total count CUBE adds to a Collection+JSON list."""
     return int(((payload or {}).get("collection", {}) or {}).get("total", 0) or 0)
 
 
@@ -91,7 +91,8 @@ def _next_link(payload: Optional[dict]) -> Optional[str]:
 
     for link in coll.get("links", []):
         if link.get("rel") == "next":
-            return link.get("href")
+            href: Optional[str] = link.get("href")
+            return href
     return None
 
 
@@ -113,9 +114,9 @@ class ChrisApi:
         self._password = password
         self.session = requests.Session()
 
-        # the feeds axis fans out one thread per feed against this single host; urllib3's
-        # default pool keeps 10 connections and discards any beyond that so the reconnect
-        # churn shows up as fake latency at exactly the high-concurrency levels
+        # the feeds axis fans out one thread per feed against this single host.
+        # The default pool of urllib3 keeps 10 connections and discards any beyond
+        # that, so reconnects add fake latency at exactly the high-concurrency levels.
         adapter = HTTPAdapter(pool_connections=4, pool_maxsize=pool_maxsize)
 
         self.session.mount("http://", adapter)
@@ -126,15 +127,17 @@ class ChrisApi:
 
     @property
     def auth_mode(self) -> str:
-        """``token`` once a DRF token is held; ``basic`` while falling back."""
+        """Return the auth mode: token with a DRF token, basic while falling back."""
         return "token" if self._token else "basic"
 
     # -- authentication ---------------------------------------------------------------
 
     def _ensure_token(self) -> None:
-        """Fetch the DRF token once (thread-safe). Connection errors are retried on the
-        next call (the stack may still be starting); a 4xx means token auth is refused,
-        so stop asking and stay on Basic for the rest of the run.
+        """Fetch the DRF token once (thread-safe).
+
+        Connection errors are retried on the next call: the stack may still be starting.
+        A 4xx means token auth is refused, so the client stops asking and stays on
+        Basic for the rest of the run.
         """
         if self._token or self._token_refused:
             return
@@ -249,8 +252,10 @@ class ChrisApi:
         )
 
     def totals(self) -> Optional[dict]:
-        """The numbers of feeds and of plugin instances, or None when a request for either
-        fails, which ``feed_count`` and ``instance_count`` read as 0.
+        """Return the numbers of feeds and of plugin instances.
+
+        The result is None when a request for either fails. ``feed_count`` and
+        ``instance_count`` read such a failure as 0.
         """
         counts = {}
         for key, url in (
@@ -270,8 +275,8 @@ class ChrisApi:
         Searches ``plugins/search/?name_exact=`` and selects the first match — CUBE
         orders plugins by ``('meta', '-version')`` so this is the highest-sorting
         version *string* for the name. ``matches`` is how many versions the name
-        resolved to and ``installed_versions`` lists them: the runner starts only when
-        each workload plugin has exactly one since CUBE itself resolves
+        resolved to, and ``installed_versions`` lists them. The runner starts only when
+        each workload plugin has exactly one, because CUBE itself resolves
         ``pl-topologicalcopy`` by name too.
         """
         r = self._call(
@@ -298,7 +303,8 @@ class ChrisApi:
         }
 
     def get_plugin_id(self, name: str) -> int:
-        return self.get_plugin(name)["id"]
+        plugin_id: int = self.get_plugin(name)["id"]
+        return plugin_id
 
     def create_plugin_instance(self, plugin_id: int, params: dict) -> dict:
         url = self.base + f"plugins/{plugin_id}/instances/"
@@ -309,11 +315,18 @@ class ChrisApi:
         return r.items[0]
 
     def get_feed_instances(
-        self, feed_id: int, *, limit: int = 200, **filters
+        self, feed_id: int, *, limit: int = 200, **filters: Any
     ) -> list[dict]:
-        """All plugin instances of a feed (follows pagination). Tagged as ``poll``."""
-        params = {"feed_id": feed_id, "limit": limit, **filters}
-        url = self.base + "plugins/instances/search/"
+        """Return all plugin instances of a feed, following pagination.
+
+        The requests are tagged ``poll``, the harness's own observation traffic.
+        """
+        params: Optional[dict[str, Any]] = {
+            "feed_id": feed_id,
+            "limit": limit,
+            **filters,
+        }
+        url: Optional[str] = self.base + "plugins/instances/search/"
         items: list[dict] = []
 
         while url:

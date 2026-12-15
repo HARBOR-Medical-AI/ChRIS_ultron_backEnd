@@ -1,15 +1,20 @@
 """The OFAT (one-factor-at-a-time) escalation engine (pure control flow).
 
-For each topology/axis it runs the scenario at levels 1, 2, 4, 8 ... up to a cap,
-repeating ``repeat`` times per level, until a hard failure marks the breaking point.
-Repeats short-circuit on the first hard failure: re-running an already-failing level
-would hammer a broken stack before recovery gets a chance, and at full-tier timeouts
+For each topology/axis it runs the scenario at levels 1 → 2 → 4 → 8 ... up to a cap,
+``repeat`` times per level. The file count goes up tenfold instead
+(``config.AXIS_STEP``). A hard failure ends the axis and marks its breaking point.
+Repeats short-circuit on the first hard failure, because re-running an already-failing
+level would hammer a broken stack before recovery gets a chance. At full-tier timeouts
 each extra repeat can cost an hour of wall clock.
 
-All side effects are injected: ``run_scenario`` actually runs a scenario, ``make_params``
-maps (topology, axis, level, repeat) to a ``ScenarioParams``, and the optional
-``on_level`` / ``on_fail`` hooks let the runner persist results and recover. This keeps
-the engine trivially unit-testable with a fake ``run_scenario``.
+All side effects are injected:
+
+- ``run_scenario`` actually runs a scenario;
+- ``make_params`` maps ``(topology, axis, level, repeat)`` to a ``ScenarioParams``;
+- the optional ``on_level`` / ``on_fail`` hooks let the runner persist results and
+  recover.
+
+This keeps the engine trivially unit-testable with a fake ``run_scenario``.
 """
 
 from __future__ import annotations
@@ -31,7 +36,7 @@ _WORST_FIRST = (Verdict.FAIL, Verdict.DEGRADED, Verdict.PASS)
 
 
 def aggregate_verdict(repeats: list[ScenarioResult]) -> tuple[Verdict, tuple[str, ...]]:
-    """Worst-of across repeats; criteria unioned from the repeats at that verdict."""
+    """Return the repeats' worst verdict and the criteria of those that got it."""
     verdicts = {r.classification.verdict for r in repeats}
     worst = next(v for v in _WORST_FIRST if v in verdicts)
     criteria: list[str] = []

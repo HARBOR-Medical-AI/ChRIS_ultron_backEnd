@@ -1,4 +1,4 @@
-"""Implementation of the "Light Oxidicom NotifiKations Encoding"
+"""Implementation of the "Light Oxidicom NotifiKations Encoding".
 
 See https://chrisproject.org/docs/oxidicom/lonk
 """
@@ -14,10 +14,11 @@ from typing import (
     TypeGuard,
     Any,
     Awaitable,
+    final,
 )
 
 import nats
-from nats import NATS
+from nats.aio.client import Client as NATS
 from nats.aio.subscription import Subscription
 from nats.aio.msg import Msg
 
@@ -54,8 +55,9 @@ def validate_unsubscription(data: Any) -> TypeGuard[UnsubscriptionRequest]:
     return data.get("action", None) == "unsubscribe"
 
 
+@final
 class LonkProgress(TypedDict):
-    """LONK "done" message.
+    """LONK "progress" message.
 
     https://chrisproject.org/docs/oxidicom/lonk#lonk-message-encoding
     """
@@ -63,6 +65,7 @@ class LonkProgress(TypedDict):
     ndicom: int
 
 
+@final
 class LonkError(TypedDict):
     """LONK "error" message.
 
@@ -72,6 +75,7 @@ class LonkError(TypedDict):
     error: str
 
 
+@final
 class LonkDone(TypedDict):
     """LONK "done" message.
 
@@ -81,6 +85,7 @@ class LonkDone(TypedDict):
     done: bool
 
 
+@final
 class LonkWsSubscription(TypedDict):
     """LONK-WS "subscribed" message.
 
@@ -110,7 +115,8 @@ class Lonk(TypedDict):
 
 
 class LonkClient:
-    """ "Light Oxidicom NotifiKations Encoding" client:
+    """Client of the "Light Oxidicom NotifiKations Encoding".
+
     A client for the messages sent by *oxidicom* over NATS.
 
     https://chrisproject.org/docs/oxidicom/lonk
@@ -129,12 +135,12 @@ class LonkClient:
         pacs_name: str,
         series_instance_uid: str,
         cb: Callable[[Lonk], Awaitable[None]],
-    ):
+    ) -> Subscription:
         subject = subject_of(pacs_name, series_instance_uid)
         if (subscription := self._subscriptions.get(subject, None)) is not None:
             return subscription  # already subscribed
-        cb = _curry_message2json(pacs_name, series_instance_uid, cb)
-        subscription = await self._nc.subscribe(subject, cb=cb)
+        nats_cb = _curry_message2json(pacs_name, series_instance_uid, cb)
+        subscription = await self._nc.subscribe(subject, cb=nats_cb)
         self._subscriptions[subscription.subject] = subscription
         return subscription
 
@@ -148,10 +154,8 @@ class LonkClient:
 
 
 def subject_of(pacs_name: str, series_instance_uid: str) -> str:
-    """Get the NATS subject for a series.
-
-    Equivalent to https://github.com/HARBOR-Medical-AI/oxidicom/blob/33838f22a5431a349b3b83a313035b8e22d16bb1/src/lonk.rs#L36-L48
-    """
+    """Return the NATS subject for a series."""
+    # Equivalent to https://github.com/HARBOR-Medical-AI/oxidicom/blob/33838f22a5431a349b3b83a313035b8e22d16bb1/src/lonk.rs#L36-L48
     return f"oxidicom.{_sanitize_topic_part(pacs_name)}.{_sanitize_topic_part(series_instance_uid)}"
 
 
@@ -177,8 +181,8 @@ def _curry_message2json(
     pacs_name: str,
     series_instance_uid: str,
     cb: Callable[[Lonk], Awaitable[None]],
-):
-    async def nats_callback(message: Msg):
+) -> Callable[[Msg], Awaitable[None]]:
+    async def nats_callback(message: Msg) -> None:
         lonk = _message2json(pacs_name, series_instance_uid, message)
         await cb(lonk)
 

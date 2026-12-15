@@ -1,9 +1,9 @@
-"""DICOM-tag query parser for QIDO-RS (PS3.18 §10.6.1.2 "Query Parameters"; matching
-semantics per §8.3.4 and PS3.4 §C.2.2.2).
+"""DICOM-tag query parser for QIDO-RS (PS3.18 §10.6.1.2 "Query Parameters").
 
-Translates URL query parameters (hex tags or DICOM keywords) into Django ORM
-filter expressions. Handles: multi-value OR, date ranges, wildcards, fuzzy
-Person-Name matching (§8.3.4.2), and limit/offset pagination (§8.3.4.4).
+The parser follows the matching semantics of §8.3.4 and PS3.4 §C.2.2.2. It translates
+URL query parameters (hex tags or DICOM keywords) into Django ORM filter expressions.
+It handles multi-value OR, date ranges and wildcards. It also handles fuzzy Person-Name
+matching (§8.3.4.2) and limit/offset pagination (§8.3.4.4).
 
 Usage::
 
@@ -17,13 +17,13 @@ Usage::
 """
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, time
 import re
 from typing import Self, Optional, Literal, Any, Union
 
 import pydicom.datadict
 import pydicom.tag
-from django.db.models import CharField, TextField, Q, QuerySet
+from django.db.models import CharField, Model, TextField, Q, QuerySet
 from django.http import QueryDict
 
 
@@ -212,7 +212,7 @@ class Attribute:
         return self.parse_single(value)
 
     def parse_single(self, value: str) -> Any:
-        """Parse a single value from a query string. For range values, use parse_range."""
+        """Parse a single value from a query string; parse_range parses ranges."""
         if self.vr in ["DA", "DT", "TM"]:
             return _parse_temporal(self.vr, value)
         return value
@@ -252,7 +252,7 @@ QUERY_FIELDS_STUDY = [
     Attribute("StudyTime"),
     Attribute("AccessionNumber"),
     Attribute("StudyDescription"),
-    # Attribute('ModalitiesInStudy', aggregation=True),
+    # ModalitiesInStudy, a required study key, awaits an aggregation over the series.
     Attribute("NumberOfStudyRelatedSeries"),
     Attribute("NumberOfStudyRelatedInstances"),
 ]
@@ -384,9 +384,10 @@ class QueryFilter:
             qs = qs.filter(q)
         return qs
 
-    def paginate(self, qs: QuerySet, search_query: SearchQuery):
-        """Return a single page of a QuerySet using limit and offset
-        specified in a SearchQuery.
+    def paginate(
+        self, qs: QuerySet, search_query: SearchQuery
+    ) -> tuple[QuerySet, int, int]:
+        """Return one page of a QuerySet, by the limit and offset of a SearchQuery.
 
         Return Value: (page_qs, total_count, effective_limit).
         """
@@ -408,17 +409,20 @@ class QueryFilter:
 # ---------------------------------------------------------------------------
 
 
-def _is_text_column(model, orm_field: str) -> bool:
+def _is_text_column(model: type[Model], orm_field: str) -> bool:
     """Determine whether ``orm_field`` maps to a text column."""
     field = None
+    current: type[Model] | None = model
     for part in orm_field.split("__"):
-        field = model._meta.get_field(part)
+        if current is None:
+            return False
+        field = current._meta.get_field(part)
         if field.is_relation:
-            model = field.related_model
+            current = field.related_model
     return isinstance(field, (CharField, TextField))
 
 
-def _parse_da(s: str):
+def _parse_da(s: str) -> date:
     """Parse DICOM DA string (YYYYMMDD) to Python date; raises ValueError on failure."""
     try:
         return datetime.strptime(s[:8], "%Y%m%d").date()
@@ -426,9 +430,10 @@ def _parse_da(s: str):
         raise ValueError(f"Unable to parse date value: {s}")
 
 
-def _parse_tm(s: str):
-    """Parse a DICOM TM string (HHMMSS[.ffffff], truncated forms allowed) to a
-    Python time; raises ValueError on failure.
+def _parse_tm(s: str) -> time:
+    """Parse a DICOM TM string to a Python time.
+
+    TM is HHMMSS[.ffffff], with truncated forms allowed. Raises ValueError on failure.
     """
     raw = s.split(".", 1)[0]
     fmt = {6: "%H%M%S", 4: "%H%M", 2: "%H"}.get(len(raw))
@@ -440,9 +445,10 @@ def _parse_tm(s: str):
         raise ValueError(f"Unable to parse time value: {s}")
 
 
-def _parse_dt(s: str):
-    """Parse a DICOM DT string (YYYYMMDD[HHMMSS], truncated forms allowed) to a
-    Python datetime; raises ValueError on failure.
+def _parse_dt(s: str) -> datetime:
+    """Parse a DICOM DT string to a Python datetime.
+
+    DT is YYYYMMDD[HHMMSS], with truncated forms allowed. Raises ValueError on failure.
     """
     raw = s.split(".", 1)[0]
     for fmt in ("%Y%m%d", "%Y%m%d%H", "%Y%m%d%H%M", "%Y%m%d%H%M%S"):
@@ -453,8 +459,9 @@ def _parse_dt(s: str):
     raise ValueError(f"Unable to parse datetime value: {s}")
 
 
-def _parse_temporal(vr: str, s: str):
+def _parse_temporal(vr: str, s: str) -> date | time | datetime:
     """Parse a DICOM DA/TM/DT string into its native type (date/time/datetime).
+
     Dispatches on VR so range and exact matching coerce correctly. Raises
     ValueError on malformed input, or TypeError on an unsupported VR.
     """

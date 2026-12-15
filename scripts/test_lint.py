@@ -1,23 +1,24 @@
-"""Tests for scripts/lint.py, run in the dev image by ``just scripts-test``.
+"""Tests of scripts/lint.py, run in the dev image by ``just scripts-test``.
 
-A test that needs a repository makes one of its own (test_repo.RepositoryTestCase).
+A test that runs the tools works in a temporary folder of its own.
 """
 
+import contextlib
 import io
-import json
+import shutil
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 import lint
-import repo
-from test_repo import RepositoryTestCase
 
 
-def edit(row, col, end_row, end_col, content=""):
+def edit(
+    row: int, col: int, end_row: int, end_col: int, content: str = ""
+) -> lint.Edit:
+    """Return an edit as Ruff's JSON gives it."""
     return {
         "location": {"row": row, "column": col},
         "end_location": {"row": end_row, "column": end_col},
@@ -26,29 +27,29 @@ def edit(row, col, end_row, end_col, content=""):
 
 
 class ApplyEditsTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "module.py"
 
-    def apply(self, text, edits):
+    def apply(self, text: str, edits: list[lint.Edit]) -> str:
         self.path.write_bytes(text.encode())
         lint.apply_edits(self.path, edits)
         return self.path.read_bytes().decode()
 
-    def test_crlf_line_ends_stay(self):
+    def test_crlf_line_ends_stay(self) -> None:
         text = "import os\r\nimport sys\r\nprint(sys)\r\n"
 
         self.assertEqual(
             self.apply(text, [edit(1, 1, 2, 1)]), "import sys\r\nprint(sys)\r\n"
         )
 
-    def test_a_form_feed_or_a_line_separator_ends_no_row(self):
+    def test_a_form_feed_or_a_line_separator_ends_no_row(self) -> None:
         text = 's = "a b"\x0c\nimport os\nx = 1\n'
 
         self.assertEqual(self.apply(text, [edit(2, 1, 3, 1)]), 's = "a b"\x0c\nx = 1\n')
 
-    def test_a_byte_order_mark_stays_in_front_and_takes_no_column(self):
+    def test_a_byte_order_mark_stays_in_front_and_takes_no_column(self) -> None:
         # Ruff's fix for an unused os: "sys, os" (columns 8 to 15) becomes "sys"
         text = "﻿import sys, os\nprint(sys)\n"
 
@@ -56,14 +57,14 @@ class ApplyEditsTests(unittest.TestCase):
             self.apply(text, [edit(1, 8, 1, 15, "sys")]), "﻿import sys\nprint(sys)\n"
         )
 
-    def test_columns_count_code_points(self):
+    def test_columns_count_code_points(self) -> None:
         text = 'name = "café"; import os\nprint(name)\n'
 
         self.assertEqual(
             self.apply(text, [edit(1, 14, 1, 25)]), 'name = "café"\nprint(name)\n'
         )
 
-    def test_adjacent_edits_apply_from_the_end(self):
+    def test_adjacent_edits_apply_from_the_end(self) -> None:
         text = "a = 1\nb = 2\nc = 3\n"
         edits = [edit(1, 1, 2, 1), edit(2, 1, 3, 1, "B = 2\n")]
 
@@ -71,12 +72,7 @@ class ApplyEditsTests(unittest.TestCase):
 
 
 class HelperTests(unittest.TestCase):
-    def test_the_rows_an_edit_changes(self):
-        self.assertEqual(lint.rows(edit(3, 1, 4, 1)), range(3, 4))
-        self.assertEqual(lint.rows(edit(3, 5, 3, 9)), range(3, 4))
-        self.assertEqual(lint.rows(edit(3, 5, 5, 2)), range(3, 6))
-
-    def test_the_subject_of_flake8_and_ruff_messages(self):
+    def test_the_subject_of_flake8_and_ruff_messages(self) -> None:
         for message, line, expected in (
             ("'os' imported but unused", 3, "os"),
             ("`os` imported but unused", 3, "os"),
@@ -87,177 +83,275 @@ class HelperTests(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertEqual(lint.subject(message, line), expected)
 
-
-class AdvisoriesTests(unittest.TestCase):
-    LOCK = (
-        '[[package]]\nname = "botocore"\ndependencies = [\n    { name = "urllib3" },\n'
-        ']\n\n[[package]]\nname = "urllib3"\nversion = "2.7.0"\n'
-    )
-
-    def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        (Path(directory.name) / "uv.lock").write_text(self.LOCK)
-        self.tree = repo.Tree(directory.name)
-
-    def test_one_advisory_from_two_databases_is_one_issue_on_the_first_reference(self):
-        vuln = {
-            "dependency": {"name": "urllib3", "version": "2.7.0"},
-            "summary": "chunked",
-            "fix_versions": ["2.8.0"],
-        }
-        report = {
-            "vulnerabilities": [
-                {**vuln, "id": "PYSEC-1", "aliases": ["GHSA-aaaa", "CVE-1"]},
-                {**vuln, "id": "GHSA-aaaa", "aliases": ["PYSEC-1"]},
-            ]
-        }
-
-        with mock.patch.object(lint, "run", return_value=json.dumps(report)):
-            issues = lint.advisories(self.tree, ["uv.lock"])
-
-        self.assertEqual(len(issues), 1)
-        self.assertEqual(issues[0].line, 4)
-        self.assertEqual(issues[0].text, '{ name = "urllib3" },')
-        self.assertEqual(
-            issues[0].message, "urllib3 2.7.0: GHSA-aaaa chunked (fixed in 2.8.0)"
-        )
-        self.assertEqual(issues[0].hint, "just lock-upgrade urllib3")
-
-    def test_an_audit_that_fails_or_prints_no_json_is_a_failure(self):
-        for effect in (repo.ToolError("uv audit exited 2: offline"), ["not json"]):
-            with (
-                self.subTest(effect=effect),
-                mock.patch.object(lint, "run", side_effect=effect),
-                self.assertRaisesRegex(repo.ToolError, "could not be audited"),
-            ):
-                lint.advisories(self.tree, ["uv.lock"])
+    def test_edits_overlap_when_they_share_some_text(self) -> None:
+        self.assertTrue(lint.overlaps([edit(1, 1, 1, 9)], [edit(1, 5, 2, 1)]))
+        self.assertFalse(lint.overlaps([edit(1, 1, 1, 5)], [edit(1, 5, 2, 1)]))
 
 
 class ReportTests(unittest.TestCase):
-    def issue(self, path, line, rule, message, hint=""):
-        return repo.Issue(path, rule, f"text {line}", message, line, hint)
-
-    def report(self, issues, new, show_all=False):
-        branch = SimpleNamespace(
-            files=["a.py", "uv.lock"],
-            deleted=[],
-            base="0123456789ab",
-            ref="origin/master",
-        )
+    def report(self, issues: list[lint.Issue], files: int) -> str:
         out = io.StringIO()
-        with redirect_stdout(out):
-            lint.report(branch, issues, new, show_all)
+        lint.report(issues, files, out)
         return out.getvalue()
 
-    def test_the_advisories_both_trees_have_are_listed_as_unsure(self):
-        old = self.issue(
-            "uv.lock",
-            4,
-            "uv audit",
-            "urllib3 2.7.0: GHSA-aaaa",
-            "just lock-upgrade urllib3",
-        )
-        older = self.issue("a.py", 2, "pyflakes F401", "'os' imported but unused")
-        out = self.report([old, older], [])
+    def test_the_issues_are_listed_by_file_then_counted(self) -> None:
+        issues = [
+            lint.Issue("a.py", 2, "pyflakes F401", "'os' imported but unused"),
+            lint.Issue("a.py", 9, "Bandit B105", "Possible hardcoded password: 'x'"),
+            lint.Issue("b.py", 1, "Pylint W0622", "Redefining built-in 'id'"),
+        ]
+        out = self.report(issues, 3)
 
-        self.assertIn(" ?    4  uv audit", out)
-        self.assertNotIn("'os' imported", out)
-        self.assertIn(
-            "1 issues there predate the branch: `just lint --all` lists them", out
-        )
-        self.assertIn("1 advisories (? above)", out)
+        self.assertIn("\na.py\n      2  pyflakes F401  'os' imported but unused\n", out)
+        self.assertIn("\nb.py\n      1  Pylint W0622   Redefining built-in 'id'\n", out)
+        self.assertTrue(out.endswith("\n3 issues in 3 Python files\n"))
 
-    def test_a_new_issue_fails_codacy_s_gate(self):
-        new = self.issue("a.py", 2, "pyflakes F401", "'os' imported but unused")
-        out = self.report([new], [new])
-
-        self.assertIn(
-            "1 new issues in 2 files changed since 0123456789 (origin/master)", out
-        )
-        self.assertIn("Codacy fails a pull request on any new issue", out)
+    def test_no_issue_says_so(self) -> None:
+        self.assertEqual(self.report([], 2), "No issues in 2 Python files\n")
 
 
-class LintTestCase(RepositoryTestCase):
-    """A repository of its own, and lint.py's ``main`` run in it."""
+# the project's settings, so the tests check with the rules CUBE's files follow
+PYPROJECT = Path(__file__).resolve().parent.parent / "pyproject.toml"
 
-    def main(self, *argv):
+# split in two, or Prospector's file-wide noqa would silence this file too
+FILE_NOQA = "# flake8:" + " noqa\n"
+
+
+class FolderTestCase(unittest.TestCase):
+    """A temporary folder as the working directory, and lint.py's main run in it.
+
+    The folder has a copy of the project's pyproject.toml.
+    """
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.enterContext(contextlib.chdir(directory.name))
+        shutil.copy(PYPROJECT, "pyproject.toml")
+
+    def write(self, files: dict[str, str]) -> None:
+        for name, text in files.items():
+            Path(name).parent.mkdir(parents=True, exist_ok=True)
+            Path(name).write_text(text)
+
+    def main(self, *argv: str, stdin: str = "") -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
+
         with redirect_stdout(out), redirect_stderr(err):
-            status = lint.main(list(argv))
+            status = lint.main(list(argv), io.StringIO(stdin))
         return status, out.getvalue(), err.getvalue()
 
 
-class CheckTests(LintTestCase):
-    def test_a_moved_line_keeps_its_issue_old_and_a_new_one_is_reported(self):
-        self.branch({"a.py": "import os\n\nx = 1\n"})
-        self.write({"a.py": "x = 1\n\nimport os\n"})
+class CheckTests(FolderTestCase):
+    def test_every_issue_is_listed(self) -> None:
+        self.write({"a.py": "import os\n"})
 
-        status, out, err = self.main("check")
-        self.assertEqual(status, 0, out + err)
-        self.assertIn("No new issues", out)
+        status, out, err = self.main("check", stdin="a.py\0")
 
-        self.write({"a.py": "x = 1\n\nimport os\nimport sys\n"})
-        status, out, err = self.main("check")
         self.assertEqual(status, 1, out + err)
-        self.assertIn("'sys' imported but unused", out)
-        self.assertNotIn("'os' imported", out)
+        self.assertIn("'os' imported but unused", out)
+        self.assertIn("1 issues in 1 Python files", out)
 
-    def test_a_tool_that_prints_no_json_is_a_failure(self):
-        self.branch({})
+    def test_a_clean_file_passes(self) -> None:
+        self.write({"a.py": "x = 1\n"})
+
+        status, out, err = self.main("check", "a.py")
+
+        self.assertEqual(status, 0, out + err)
+        self.assertIn("No issues in 1 Python files", out)
+
+    def test_a_path_argument_that_is_no_file_is_a_failure(self) -> None:
+        self.write({"a.py": "x = 1\n"})
+
+        with mock.patch.object(lint, "check") as check:
+            status, _, err = self.main("check", "a.py", "gone.py")
+
+        self.assertEqual(status, 2)
+        self.assertIn("Not a file: gone.py", err)
+        check.assert_not_called()
+
+    def test_a_listed_path_that_is_no_file_is_skipped(self) -> None:
+        self.write({"a.py": "x = 1\n"})
+
+        status, out, err = self.main("check", stdin="a.py\0gone.py\0")
+
+        self.assertEqual(status, 0, out + err)
+        self.assertIn("1 Python files", out)
+
+    def test_an_empty_list_on_stdin_is_a_failure(self) -> None:
+        with mock.patch.object(lint, "check") as check:
+            status, _, err = self.main("check", stdin="")
+
+        self.assertEqual(status, 2)
+        self.assertIn("No file listed", err)
+        check.assert_not_called()
+
+    def test_a_list_that_names_no_file_here_is_a_failure(self) -> None:
+        with mock.patch.object(lint, "check") as check:
+            status, _, err = self.main("check", stdin="gone.py\0")
+
+        self.assertEqual(status, 2)
+        self.assertIn("No listed file is here", err)
+        check.assert_not_called()
+
+    def test_a_tool_that_cannot_run_is_a_failure(self) -> None:
+        self.write({"tool": "#!/bin/sh\n"})  # not executable
+
+        with self.assertRaisesRegex(lint.ToolError, "could not run"):
+            lint.execute(["./tool"])
+        with self.assertRaises(lint.ToolMissing):
+            lint.execute(["./gone"])
+
+    def test_a_tool_that_prints_no_json_is_a_failure(self) -> None:
         self.write({"a.py": "x = 1\n"})
 
         with mock.patch.object(
-            lint, "pylint", side_effect=ValueError("Expecting value")
+            lint.Pylint, "check", side_effect=ValueError("Expecting value")
         ):
-            status, _, err = self.main("check")
+            status, _, err = self.main("check", "a.py")
 
         self.assertEqual(status, 2)
         self.assertIn("error: Expecting value", err)
 
-    def test_a_lockfile_that_cannot_be_audited_is_a_failure(self):
-        self.branch({})
-        self.write({"uv.lock": "not a lockfile\n"})  # and no pyproject.toml
+    def test_a_file_bandit_cannot_parse_is_a_failure(self) -> None:
+        self.write({"a.py": "def (:\n"})
 
-        status, _, err = self.main("check")
+        status, _, err = self.main("check", "a.py")
 
         self.assertEqual(status, 2)
-        self.assertIn("uv.lock could not be audited", err)
+        self.assertIn("Bandit could not read a.py", err)
 
+    def test_bandit_reads_its_settings_in_pyproject_toml(self) -> None:
+        self.write(
+            {
+                "a.py": "def f(x):\n    assert x\n",
+                "app/tests/test_a.py": "def test(x):\n    assert x\n",
+            }
+        )
 
-class FixTests(LintTestCase):
-    def test_the_new_issue_is_fixed_and_the_old_one_of_the_same_name_is_left(self):
-        old = "def a():\n    import os  # old\n    return 1\n"
-        self.branch({"a.py": old})
-        self.write({"a.py": "def z():\n    import os\n    return 2\n\n\n" + old})
+        _, out, _ = self.main("check", "a.py", "app/tests/test_a.py")
 
-        status, out, err = self.main("fix")
+        self.assertIn("\na.py\n      2  Bandit B101", out)
+        self.assertNotIn("app/tests/test_a.py", out)
+
+    def test_the_docstring_and_comment_rules_are_checked(self) -> None:
+        long = " ".join(["word"] * 26)
+        self.write(
+            {"a.py": f'def f():\n    """Returns one."""\n    return 1\n\n\n# {long}.\n'}
+        )
+
+        status, out, err = self.main("check", "a.py")
+
+        self.assertEqual(status, 1, out + err)
+        self.assertIn("Ruff D401", out)
+        self.assertIn("comments long-sentence", out)
+
+    def test_a_noqa_does_not_silence_ruff_s_rules(self) -> None:
+        self.write({"a.py": 'def f():\n    """Returns one."""  # noqa\n    return 1\n'})
+
+        status, out, err = self.main("check", "a.py")
+
+        self.assertEqual(status, 1, out + err)
+        self.assertIn("Ruff D401", out)
+
+    def test_dodgy_skips_what_prospector_s_noqa_silences(self) -> None:
+        secret = 'DB_PASSWORD = "s3cr3t-value"'  # noqa  # nosec B105 nosemgrep - a sample
+        self.write(
+            {
+                "a.py": f"{secret}\n",
+                "b.py": f"{secret}  # noqa  # nosec B105 - a test value\n",
+                "c.py": f"{secret}  # noqa: F401\n",
+                "d.py": f"{FILE_NOQA}{secret}\n",
+            }
+        )
+
+        issues = lint.Dodgy().check(["a.py", "b.py", "c.py", "d.py"])
 
         self.assertEqual(
-            (self.root / "a.py").read_text(), "def z():\n    return 2\n\n\n" + old
+            [(i.path, i.rule) for i in issues],
+            [("a.py", "dodgy password"), ("c.py", "dodgy password")],
         )
+
+    def test_pyflakes_skips_what_prospector_s_noqa_silences(self) -> None:
+        self.write(
+            {
+                "a.py": "import os  # noqa\n",
+                "b.py": "import os  # noqa: F401\n",
+                "c.py": "import os  # noqa because it registers signals\n",
+                "d.py": "import os  # noqa: E501\n",
+                "e.py": "import os  # noqa:F401  # it registers signals\n",
+                "f.py": "import os  # noqa: F401 E501\n",
+                "g.py": "import os  # noqa: F4011\n",
+                "h.py": f"{FILE_NOQA}import os\n",
+            }
+        )
+        names = ["a.py", "b.py", "c.py", "d.py", "e.py", "f.py", "g.py", "h.py"]
+
+        issues = lint.Pyflakes().check(names)
+
+        # Prospector reads a code within each code the comment names
+        self.assertEqual([i.path for i in issues], ["c.py", "d.py"])
+
+    def test_a_file_wide_noqa_is_an_issue_even_in_a_string(self) -> None:
+        self.write({"a.py": f"x = 1\nTEXT = {FILE_NOQA!r}\n", "b.py": "y = 2\n"})
+
+        issues = lint.FileNoqa().check(["a.py", "b.py"])
+
+        self.assertEqual(
+            [(i.path, i.line, i.rule) for i in issues], [("a.py", 2, "noqa file-wide")]
+        )
+
+    def test_pylint_reports_with_codacy_s_rules(self) -> None:
+        self.write({"a.py": "def f(id):\n    return id\n"})
+
+        issues = lint.Pylint().check(["a.py"])
+
+        self.assertEqual([(i.line, i.rule) for i in issues], [(1, "Pylint W0622")])
+
+
+class FixTests(FolderTestCase):
+    def test_an_unused_import_is_removed(self) -> None:
+        self.write({"a.py": "import os\nimport sys\n\nprint(sys)\n"})
+
+        status, out, err = self.main("fix", stdin="a.py\0")
+
+        self.assertEqual(Path("a.py").read_text(), "import sys\n\nprint(sys)\n")
         self.assertIn("Applied 1 fixes", out)
         self.assertEqual(status, 0, out + err)
 
-    def test_a_fix_that_would_touch_an_old_issue_is_left_undone(self):
-        self.branch({"a.py": "from os import path, sep\nprint(path)\n"})  # sep: old
-        changed = "from os import path, sep\nprint(1)\n"  # path: new
-        self.write({"a.py": changed})
+    def test_an_unsafe_fix_needs_the_option(self) -> None:
+        unused = "def f():\n    x = 1\n    return 2\n"
+        self.write({"a.py": unused})
 
-        status, out, err = self.main("fix")
+        status, out, _ = self.main("fix", "a.py")
 
-        self.assertEqual((self.root / "a.py").read_text(), changed)
-        self.assertIn("No new issue Ruff can fix", out)
-        self.assertEqual(status, 1, out + err)
+        self.assertEqual(Path("a.py").read_text(), unused)
+        self.assertIn("No issue Ruff can fix", out)
+        self.assertEqual(status, 1)
 
-    def test_no_python_file_changed_says_so(self):
-        self.branch({})
-        self.write({"notes.md": "# notes\n"})
+        status, out, err = self.main("fix", "--unsafe", "a.py")
 
-        status, out, err = self.main("fix")
-
-        self.assertIn("No Python file changed", out)
+        self.assertEqual(Path("a.py").read_text(), "def f():\n    return 2\n")
         self.assertEqual(status, 0, out + err)
+
+
+class FormatTests(FolderTestCase):
+    def test_check_prints_the_diff_and_fails(self) -> None:
+        self.write({"a.py": "x=1\n"})
+
+        status, out, _ = self.main("format", "--check", stdin="a.py\0")
+
+        self.assertEqual(status, 1)
+        self.assertIn("+x = 1", out)
+        self.assertEqual(Path("a.py").read_text(), "x=1\n")
+
+    def test_format_applies_ruff_s_default_style(self) -> None:
+        self.write({"a.py": "x=1\n"})
+
+        status, _, err = self.main("format", stdin="a.py\0")
+
+        self.assertEqual(status, 0, err)
+        self.assertEqual(Path("a.py").read_text(), "x = 1\n")
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ from rest_framework import status
 import jwt
 
 from core.models import ChrisFolder, FileDownloadToken
-from core.storage.helpers import connect_storage, mock_storage
+from core.storage.helpers import connect_storage
 from core.utils import download_token_signing_key
 from userfiles.models import UserFile
 from userfiles import views
@@ -37,7 +37,7 @@ class UserFileViewTests(TestCase):
         self.content_type = "application/vnd.collection+json"
 
         self.username = "test"
-        self.password = "testpass"
+        self.password = "testpass"  # nosemgrep - a test password
         self.other_username = "boo"
         self.other_password = "far"
 

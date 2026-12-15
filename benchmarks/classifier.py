@@ -1,9 +1,9 @@
 """Scenario classification policy (pure).
 
 Maps observed facts (``PollResult`` + RED rollup) to a PASS / DEGRADED / FAIL verdict
-per the strategy's failure criteria (§10). The distinction matters: hard failures stop
-an axis and mark the breaking point, whereas SLO breaches are recorded as DEGRADED and
-escalation continues — so the sweep keeps pushing toward the real wall.
+per the strategy's failure criteria (§10). The distinction matters. Hard failures stop
+an axis and mark the breaking point. SLO breaches are recorded as DEGRADED and
+escalation continues, so the sweep keeps pushing toward the real wall.
 """
 
 from __future__ import annotations
@@ -50,6 +50,6 @@ def classify(poll: PollResult, red: dict, thresholds: Thresholds) -> Classificat
 
 
 def _workload_p95(red: dict) -> float:
-    """Worst p95 across workload endpoint classes (poll traffic already excluded)."""
+    """Return the worst p95 over workload endpoint classes (polls already excluded)."""
     by_class = red.get("by_class", {})
     return max((c.get("p95_ms", 0.0) for c in by_class.values()), default=0.0)

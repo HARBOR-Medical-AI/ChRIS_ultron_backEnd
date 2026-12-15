@@ -9,7 +9,7 @@ from django.conf import settings
 from rest_framework import status
 
 from userfiles.models import UserFile
-from core.storage.helpers import mock_storage, connect_storage
+from core.storage.helpers import mock_storage
 
 
 CHRIS_SUPERUSER_PASSWORD = settings.CHRIS_SUPERUSER_PASSWORD
@@ -28,7 +28,7 @@ class ViewTests(TestCase):
 
         self.content_type = "application/vnd.collection+json"
         self.username = "fooo"
-        self.password = "fooopass"
+        self.password = "fooopass"  # nosemgrep - a test password
         self.email = "foo@gmail.com"
 
     def tearDown(self):
@@ -201,7 +201,7 @@ class GroupListViewTests(ViewTests):
             {"template": {"data": [{"name": "name", "value": "test_group"}]}}
         )
 
-        user = User.objects.create_user(
+        User.objects.create_user(
             username=self.username, email=self.email, password=self.password
         )
 

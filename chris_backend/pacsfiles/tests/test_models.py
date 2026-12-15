@@ -1,13 +1,11 @@
 import logging
-import os
 from unittest import mock
 
-from django.test import TestCase, tag
+from django.test import TestCase
 from django.contrib.auth.models import User
 from django.conf import settings
 
 from core.models import ChrisFolder
-from core.utils import json_zip2str
 from pacsfiles.models import PACS, PACSQuery, PACSRetrieve
 
 
@@ -55,9 +53,7 @@ class PACSQueryModelTests(ModelTests):
         )
 
     def test_send_success(self):
-        """Test whether overriden send method successfully completes a PACS query request
-        to pfdcm service.
-        """
+        """Test that send completes a PACS query request to the pfdcm service."""
         pacs_query = PACSQuery.objects.get(title="query1")
 
         with mock.patch("pacsfiles.models.PfdcmClient.query") as pfdcm_query_mock:
@@ -70,9 +66,7 @@ class PACSQueryModelTests(ModelTests):
             self.assertEqual(pacs_query.status, "succeeded")
 
     def test_send_failure(self):
-        """Test whether overriden send method fails to make a PACS query request
-        to pfdcm service.
-        """
+        """Test that send marks the query errored when the pfdcm request fails."""
         pacs_query = PACSQuery.objects.get(title="query1")
 
         with mock.patch("pacsfiles.models.PfdcmClient.query") as pfdcm_query_mock:
@@ -102,9 +96,7 @@ class PACSRetrieveModelTests(ModelTests):
         )
 
     def test_send_success(self):
-        """Test whether overriden send method successfully sends a PACS retrieve request
-        to pfdcm service.
-        """
+        """Test that send sends a PACS retrieve request to the pfdcm service."""
         pacs_retrieve = self.pacs_retrieve
 
         with mock.patch("pacsfiles.models.PfdcmClient.retrieve") as pfdcm_retrieve_mock:
@@ -117,9 +109,7 @@ class PACSRetrieveModelTests(ModelTests):
             self.assertEqual(pacs_retrieve.status, "sent")
 
     def test_send_failure(self):
-        """Test whether overriden send method fails to make a PACS retrieve request
-        to pfdcm service.
-        """
+        """Test that send marks the retrieve errored when the pfdcm request fails."""
         pacs_retrieve = self.pacs_retrieve
 
         with mock.patch("pacsfiles.models.PfdcmClient.retrieve") as pfdcm_retrieve_mock:

@@ -1,17 +1,17 @@
 """Recovery and settling between scenarios.
 
-After a hard failure the harness captures service logs, reaps leftover plugin-job
-containers (reusing the ``justfile`` reap pattern), waits for CUBE health to return, and
-optionally restarts services — then the sweep continues with the next axis.
+After a hard failure the harness captures service logs and reaps leftover plugin-job
+containers, reusing the ``justfile`` reap pattern. It waits for CUBE health to return
+and optionally restarts services, before the sweep continues with the next axis.
 
-``wait_for_quiescence`` is the between-scenario settling gate: feed deletion in CUBE is
+``wait_for_quiescence`` is the between-scenario settling gate. Feed deletion in CUBE is
 asynchronous (Celery), so a scenario's cleanup keeps churning the DB after the DELETEs
-are accepted; starting the next level immediately would contaminate its latency, CPU and
-DB-delta measurements.
+are accepted. Starting the next level immediately would contaminate its latency, CPU
+and DB-delta measurements.
 
-``api_recovery`` is the control-plane counterpart, run after every Locust step: whether
-the API answers normally again once the load stops, so a stack that an overload left
-broken cannot pass as the next step's measurement.
+``api_recovery`` is the control-plane counterpart, run after every Locust step. It
+checks whether the API answers normally again once the load stops. A stack that an
+overload left broken thus cannot pass as the next step's measurement.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from typing import Callable, Optional
 import requests
 
 from .chris_api import CJ, ChrisApi
-from .docker_client import DockerClient
+from .docker_client import DockerClient, service_name
 from .pg_stats import connection_states
 
 
@@ -57,9 +57,11 @@ def wait_for_quiescence(
     timeout_s: float,
     interval_s: float = 2.0,
 ) -> bool:
-    """Wait until global feed/instance counts settle back to (or below) the
-    pre-scenario baseline; returns False on timeout. Counts are checked at least once,
-    and a reading of None (a count request that failed) is no settled count.
+    """Wait until global feed/instance counts settle back to the pre-scenario baseline.
+
+    Counts at or below the baseline are settled. Returns False on timeout. Counts are
+    checked at least once. A reading of None (a count request that failed) is no
+    settled count.
     """
     deadline = time.monotonic() + timeout_s
 
@@ -84,7 +86,7 @@ def capture_logs(docker: DockerClient, out_dir: Path, tail: int = 200) -> list[s
     captured: list[str] = []
 
     for container in docker.service_containers():
-        service = container.labels.get("com.docker.compose.service", container.name)
+        service = service_name(container)
         (logs_dir / f"{service}.log").write_text(docker.logs(container, tail=tail))
         captured.append(service)
 
@@ -114,13 +116,14 @@ def recover_after_failure(
     return summary
 
 
-# -- API recovery after a load step ------------------------------------------------------
+# -- API recovery after a load step ----------------------------------------------------
 
 
 def http_burst(url: str, n: int, timeout: float) -> list:
-    """Send ``n`` concurrent GETs, each on a fresh connection so that they are likely to
-    spread over the API's worker processes (the kernel does not guarantee it), and return
-    their status codes (None for no response).
+    """Send ``n`` concurrent GETs and return their status codes (None for no response).
+
+    Each goes on a fresh connection so that they are likely to spread over the API's
+    worker processes. The kernel does not guarantee it.
     """
 
     def get(_):
@@ -140,14 +143,14 @@ def all_ok(statuses: list) -> bool:
 
 
 def probe_api(base_url: str, n: int = 16, timeout: float = 15.0) -> list:
-    """One burst of ``PROBE_PATH`` requests; ``timeout`` must outlast the DB pool's wait so
-    that a worker without connections answers 500 instead of looking merely slow.
-    """
+    """Send one burst of probe requests to the API."""
+    # the timeout must outlast the DB pool's wait, so that a worker without connections
+    # answers 500 instead of looking merely slow
     return http_burst(base_url.rstrip("/") + "/" + PROBE_PATH, n, timeout)
 
 
 def parse_pool_stats(log_text: str) -> dict:
-    """The latest ``db_pool_stats`` record of each API worker (keyed by pid) in a log."""
+    """Return each API worker's latest ``db_pool_stats`` record in a log, by pid."""
     latest: dict = {}
 
     for match in POOL_STATS_RE.finditer(log_text):
@@ -168,17 +171,20 @@ def probe_recovery(
     clock: Optional[Callable[[], float]] = None,
     sleep: Optional[Callable[[float], None]] = None,
 ) -> dict:
-    """Probe the API every ``interval_s`` until a round passes or ``window_s`` has elapsed
-    (one round at least), and return whether it ``recovered``, the ``seconds`` it took
-    and every round.
+    """Probe the API every ``interval_s`` until a round passes or ``window_s`` elapses.
 
-    A round passes when every request of a ``probe()`` burst succeeded: with several
-    workers, one answer can come from the only healthy one, and a burst only makes it likely
-    that every worker answers some of it. With ``pools(since)``, the
-    latest pool counters each worker logged after ``since``, a passing burst then waits
-    ``settle_s`` for every worker (``workers`` of them, if given) to log its pool once
-    more, and also needs each of them to have nothing checked out. Every round records
-    the counters it saw, a failed one those logged during its burst.
+    It probes one round at least. It returns whether it ``recovered``, the ``seconds``
+    it took and every round.
+
+    A round passes only when every request of a ``probe()`` burst succeeded. One answer
+    alone can come from the only healthy worker. A burst only makes it likely that every
+    worker answers some of it.
+
+    ``pools(since)`` gives the latest pool counters each worker logged after ``since``.
+    With it, a passing burst then waits ``settle_s`` for every worker to log its pool
+    once more. ``workers`` is their number, when given. The round also needs each of
+    them to have nothing checked out. Every round records the counters it saw, a failed
+    one those logged during its burst.
     """
     clock = clock or time.time
     sleep = sleep or time.sleep
@@ -189,7 +195,7 @@ def probe_recovery(
         t0 = clock()
         statuses = probe()
         ok = all_ok(statuses)
-        record = {
+        record: dict[str, object] = {
             "t": round(t0 - start, 1),
             "statuses": dict(Counter(str(s) for s in statuses)),
         }
@@ -201,13 +207,12 @@ def probe_recovery(
                 since = clock()
                 sleep(settle_s)
             latest = pools(since)
-            record["checked_out"] = {
-                str(pid): s.get("checked_out") for pid, s in latest.items()
-            }
+            checked_out = {str(pid): s.get("checked_out") for pid, s in latest.items()}
+            record["checked_out"] = checked_out
             ok = (
                 ok
                 and bool(latest)
-                and all(n == 0 for n in record["checked_out"].values())
+                and all(n == 0 for n in checked_out.values())
                 and (workers is None or len(latest) >= workers)
             )
 
@@ -232,13 +237,16 @@ def api_recovery(
     interval_s: float = 5.0,
     service: str = "chris",
 ) -> dict:
-    """``probe_recovery`` against the API at ``base_url``, also checking the pool counters
-    its workers log when ``stats_interval_s`` says they do, plus the database's
-    connection states at the end.
+    """Run ``probe_recovery`` against the API at ``base_url``.
+
+    When ``stats_interval_s`` says the workers log their pool counters, it checks those
+    too. The result also holds the database's connection states at the end.
     """
     container = docker.find_service(service) if stats_interval_s > 0 else None
 
-    def pools(since):
+    def pools(since: float) -> dict:
+        if container is None:
+            return {}
         return parse_pool_stats(docker.logs(container, tail="all", since=since))
 
     result = probe_recovery(

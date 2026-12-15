@@ -1,12 +1,15 @@
-"""Locust control-plane load test for CUBE — the Layer-1 (control plane / RED) from
-STRATEGY §4 built on the ``chris_api`` Collection+JSON seam.
+"""Locust control-plane load test for CUBE.
+
+It is the Layer-1 (control plane / RED) from STRATEGY §4, built on the ``chris_api``
+Collection+JSON seam.
 
 The data-plane harness (``run_bench``) measures orchestration (makespan, DAG execution).
 This complements it by driving *concurrent API clients* against the control-plane
-endpoints (list feeds/instances/files, plugin search, create instance) and reporting RED
-metrics — Rate, Errors, Duration percentiles — via Locust's own statistics. It is the
-right tool to find the API saturation knee, error onset and DB connection-pool
-exhaustion under client concurrency, which the data plane does not exercise.
+endpoints. The endpoints list feeds/instances/files, search plugins and create
+instances. It reports RED metrics (Rate, Errors, Duration percentiles) via Locust's own
+statistics. It is the right tool to find the API saturation knee, error onset and DB
+connection-pool exhaustion under client concurrency. The data plane does not exercise
+those.
 
 Run headless via ``just bench-locust``, e.g.::
 
@@ -16,10 +19,10 @@ Run headless via ``just bench-locust``, e.g.::
 needed. Pure Collection+JSON helpers are reused from ``chris_api`` (the shared seam).
 
 Each step also records whether the API was healthy when it started and whether it
-recovered once the load stopped (``recovery.api_recovery``) in
-``<csv prefix>_recovery.json`` and exits non-zero otherwise: a step that ran on or
-left behind a broken stack does not measure CUBE under load. That file also records the
-envelope knobs and the Postgres server's effective settings.
+recovered once the load stopped (``recovery.api_recovery``). Both go in
+``<csv prefix>_recovery.json``, with the envelope knobs and the Postgres server's
+effective settings. The step exits non-zero unless both hold. A step that ran on or left
+behind a broken stack does not measure CUBE under load.
 """
 
 from __future__ import annotations
@@ -27,8 +30,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+from typing import override
 
 from locust import HttpUser, between, events, task
+from locust.clients import ResponseContextManager
+from locust.env import Environment
 from locust.runners import WorkerRunner
 
 from benchmarks.chris_api import CJ, _items, _template
@@ -45,8 +51,9 @@ FS_PLUGIN = os.environ.get("BENCH_LOCUST_FS_PLUGIN", "dbg-bigfiles")
 #: small fs payload (~10 files of 1 KiB) — keeps the write path cheap; jobs still spawn
 FS_PARAMS = {"total": "10240B", "size": "1024B"}
 
-#: the create task spawns real DAGs, so it is opt-in (BENCH_LOCUST_WRITE=1). Default is a
-#: clean read-only control-plane saturation sweep that doesn't flood the compute side.
+#: the create task spawns real DAGs, so it is opt-in (BENCH_LOCUST_WRITE=1). The
+#: default is a clean read-only control-plane saturation sweep that doesn't flood the
+#: compute side.
 WRITE_ENABLED = os.environ.get("BENCH_LOCUST_WRITE", "").lower() in ("1", "true", "yes")
 
 #: seconds to keep probing the API for recovery after the step (0 disables both checks)
@@ -59,14 +66,17 @@ _step: dict = {}
 
 
 class CubeUser(HttpUser):
-    """One simulated API client: authenticates once via a DRF token, then exercises the
-    control-plane endpoints. Reads dominate (the cleanest saturation signal); a low-weight
-    create exercises the write path too.
+    """One simulated API client.
+
+    It authenticates once via a DRF token, then exercises the control-plane endpoints.
+    Reads dominate, the cleanest saturation signal. A low-weight create exercises the
+    write path too.
     """
 
     host = os.environ.get("CUBE_URL", "http://chris:8000/api/v1/")
     wait_time = between(0.1, 0.5)
 
+    @override
     def on_start(self) -> None:
         with self.client.post(
             "auth-token/",
@@ -148,25 +158,25 @@ class CubeUser(HttpUser):
             self._check(r)
 
     @staticmethod
-    def _check(r) -> None:
+    def _check(r: ResponseContextManager) -> None:
         if r.status_code // 100 == 2:
             r.success()
         else:
             r.failure(f"HTTP {r.status_code}")
 
 
-# -- step health: was the API healthy before the step, and did it recover after it? ------
+# -- step health: was the API healthy before the step, and did it recover after it? ----
 
 
-def _checks_step_health(environment) -> bool:
-    """Only one process checks: the local or master runner, not each ``--processes`` worker."""
+def _checks_step_health(environment: Environment) -> bool:
+    """Tell whether this process is the one that checks: the local or master runner."""
+    # not each --processes worker
     return RECOVERY_S > 0 and not isinstance(environment.runner, WorkerRunner)
 
 
-def _postgres_settings(docker) -> dict:
-    """The Postgres server's effective settings; ``{}`` when they cannot be read, which
-    must not decide whether the step recovered.
-    """
+def _postgres_settings(docker: DockerClient | None) -> dict:
+    """Read the Postgres server's effective settings, or {} when they cannot be read."""
+    # settings that cannot be read must not decide whether the step recovered
     try:
         return postgres_settings(docker) if docker is not None else {}
     except Exception:  # noqa: BLE001 - instrumentation only
@@ -174,19 +184,19 @@ def _postgres_settings(docker) -> dict:
         return {}
 
 
-def _api_url(environment) -> str:
+def _api_url(environment: Environment) -> str:
     # --host replaces CubeUser.host when the runner starts, after test_start has fired
     return environment.host or CubeUser.host
 
 
-@events.test_start.add_listener
-def _probe_before_step(environment, **_kwargs) -> None:
+@events.test_start.add_listener  # type: ignore[untyped-decorator]  # locust's is untyped
+def _probe_before_step(environment: Environment, **_kwargs: object) -> None:
     if _checks_step_health(environment):
         _step["healthy_at_start"] = all_ok(probe_api(_api_url(environment)))
 
 
-@events.quitting.add_listener
-def _record_recovery(environment, **_kwargs) -> None:
+@events.quitting.add_listener  # type: ignore[untyped-decorator]  # locust's is untyped
+def _record_recovery(environment: Environment, **_kwargs: object) -> None:
     if not _checks_step_health(environment):
         return
 

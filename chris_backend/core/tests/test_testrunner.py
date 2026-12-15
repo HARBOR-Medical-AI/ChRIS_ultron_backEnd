@@ -41,8 +41,8 @@ class RunIsolationTests(SimpleTestCase):
         self.assertIsNone(celery_app.conf.task_routes)
 
     def test_every_task_goes_to_the_test_queue_and_the_guard_listens(self):
-        # routing creates no queue in the broker; a second runner is not set up here: its
-        # receiver would replace this run's (Celery keys a bound method by its function)
+        # Routing creates no queue in the broker. No second runner is set up here. Its
+        # receiver would replace this run's: Celery keys a bound method by its function.
         for task in task_routes:
             with self.subTest(task=task):
                 route = celery_app.amqp.router.route({}, task)
@@ -84,7 +84,7 @@ class RunIsolationTests(SimpleTestCase):
 @mock.patch("django.test.runner.DiscoverRunner.teardown_databases")
 @mock.patch("core.testrunner.connection")
 class TerminateConnectionsTestRunnerTests(SimpleTestCase):
-    """Test which sessions the test runner terminates before dropping the test database."""
+    """Test which sessions the runner terminates before it drops the test database."""
 
     def test_terminates_nothing_when_no_test_database_was_created(
         self, connection, teardown

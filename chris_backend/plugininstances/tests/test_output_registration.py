@@ -1,6 +1,8 @@
-"""Tests for the registration of a plugin instance's output files at scale and when it runs
-again (HARBOR-planning #155), on a storage of their own (``mock_storage``): one walk of the
-output, a batch of rows at a time, resumed after a worker died, stopped when overtaken.
+"""Tests for the registration of plugin instance output files (HARBOR-planning #155).
+
+They test it at scale and when it runs again, on a storage of their own
+(``mock_storage``). The registration makes one walk of the output and inserts a batch
+of rows at a time. It resumes after a worker died and stops when overtaken.
 """
 
 import io
@@ -50,7 +52,7 @@ class Killed(BaseException):
 
 
 def fixed_batches(size):
-    """Keep every batch at ``size`` rows: each sizer starts there and learns nothing."""
+    """Keep every batch at a fixed size: each sizer starts there and learns nothing."""
 
     def init(sizer, *args, **kwargs):
         sizer.size = size
@@ -61,8 +63,9 @@ def fixed_batches(size):
 
 
 def file_inserts(fail_at=None, error=None, after=None):
-    """Have the ``fail_at``-th insert of files raise ``error`` instead, and call ``after()``
-    after each one that ran (``core.registration.insert_rows``).
+    """Have the ``fail_at``-th insert of files raise ``error`` instead.
+
+    Call ``after()`` after each one that ran (``core.registration.insert_rows``).
     """
     real, count = registration.insert_rows, []
 
@@ -80,9 +83,11 @@ def file_inserts(fail_at=None, error=None, after=None):
 
 
 class OutputRegistrationFixture(PluginInstanceFixture):
-    """A plugin instance registering its output files on a storage of its own, the files
-    written there with ``write``, and ``job``/``register`` to run its registration, its
-    remote mocked: the job ended successfully and its JSON lists the files written.
+    """A plugin instance registering its output files on a storage of its own.
+
+    The files are written there with ``write``. ``job`` and ``register`` run its
+    registration. Its remote is mocked: the job ended successfully and its JSON lists
+    the files written.
     """
 
     def setUp(self):
@@ -464,9 +469,7 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
         self.assertEqual(self.status(), ("registeringFiles", 0, ""))
 
     def copy(self, source, size, destination):
-        """A step of an assembly that copies the object at ``source`` of ``size`` bytes to
-        ``destination`` in the output folder.
-        """
+        """Return an assembly step that copies an object into the output folder."""
         return lambda assembly: assembly.copy(
             StorageObject(source, size), f"{assembly.output}/{destination}"
         )
@@ -691,9 +694,8 @@ class RunAgainTests(OutputRegistrationFixture, TestCase):
         ):
             serializer.validate_upload_path(path)
 
-        # active, or cancelled while its remote job may still run; then ended: cancelled
-        # with no remote job or its cleanup ended (the remote said that the job had, or the
-        # cleanup gave up waiting), or finished whatever its cleanup
+        # in use: active, or cancelled while its remote job may still run. Not in use:
+        # cancelled with no remote job or an ended cleanup, or finished (any cleanup).
         for status, cleanup, in_use in (
             ("created", "notStarted", True),
             ("cancelled", "deletingData", True),
@@ -866,8 +868,9 @@ class InputZipTests(OutputRegistrationFixture, TestCase):
 
 
 class InputPathTests(OutputRegistrationFixture, TestCase):
-    """The paths whose objects the assembly of an output copies, or which its link files
-    link (``LinkTargets``).
+    """The input paths of the assembly of an output (``LinkTargets``).
+
+    The assembly copies their objects, or its link files link them.
     """
 
     @staticmethod
@@ -879,8 +882,9 @@ class InputPathTests(OutputRegistrationFixture, TestCase):
         return lambda assembly: assembly.link(path, assembly.output)
 
     def refused(self, step, reason):
-        """Run ``step`` as the assembly of the output, which fails with CODE17 for
-        ``reason`` and adds nothing to it.
+        """Run ``step`` as the assembly of the output, and check that it is refused.
+
+        It fails with CODE17 for ``reason`` and adds nothing to the output.
         """
         job, before = self.job(), list(self.storage.walk(self.output))
 
@@ -896,7 +900,7 @@ class InputPathTests(OutputRegistrationFixture, TestCase):
         self.assertEqual(list(self.storage.walk(self.output)), before)
 
     def folder(self, path):
-        """A folder's row at ``path``, which the access check then finds."""
+        """Make a folder's row for the access check to find, and return its path."""
         ChrisFolder.objects.get_or_create(path=path, defaults={"owner": self.user})
         return path
 
@@ -904,8 +908,8 @@ class InputPathTests(OutputRegistrationFixture, TestCase):
         self.write(["out.txt"])
         feed = "/".join(self.output.split("/")[:4])
 
-        # the feed's folder, also with slashes and white space, the instance's folder,
-        # the output folder and a folder in it (as the copies of a merge make)
+        # the feed's folder, also with slashes and white space. Then the instance's
+        # folder, the output folder and a folder in it (as the copies of a merge make).
         for path in (
             feed,
             f" /{feed}/",
@@ -925,9 +929,9 @@ class InputPathTests(OutputRegistrationFixture, TestCase):
         feed = "/".join(theirs.split("/")[:4])
         logging.disable(logging.INFO)  # setUp disables WARNING and below
 
-        # active, or cancelled while its job may still run (its cleanup waits for it):
-        # its output folder and a folder in it are refused, and its feed's folder, above
-        # it, is read without it
+        # active, or cancelled while its job may still run (its cleanup waits for it).
+        # Its output folder and a folder in it are refused. Its feed's folder above it
+        # is read without it.
         for status, cleanup in (
             ("created", "notStarted"),
             ("started", "notStarted"),
@@ -1112,7 +1116,7 @@ class InputPathTests(OutputRegistrationFixture, TestCase):
         )
         PluginInstance.objects.filter(pk=running.pk).update(output_folder=moved)
 
-        # the output itself, read whole, and its instance's folder, read within outputs
+        # the output itself (read whole) and its instance's folder (read within outputs)
         for path in (
             theirs.get_output_path(),
             os.path.dirname(theirs.get_output_path()),
@@ -1190,8 +1194,10 @@ class InputPathTests(OutputRegistrationFixture, TestCase):
 
 
 class RunningOutputMoveTests(OutputRegistrationFixture, TestCase):
-    """A folder that holds the output of a plugin instance whose job may still be running
-    cannot be moved: the plugin would go on writing into it where it lands.
+    """A folder that holds a running output cannot be moved.
+
+    The output is that of a plugin instance whose job may still be running. The plugin
+    would go on writing into it where it lands.
     """
 
     def test_a_folder_that_holds_a_running_output_is_not_moved(self):
@@ -1213,8 +1219,8 @@ class RunningOutputMoveTests(OutputRegistrationFixture, TestCase):
                 self.assertFalse(serializer.is_valid())
                 self.assertIn("may still be running", str(serializer.errors))
 
-        # cancelled, its cleanup failed: the remote said that its job had ended, or the
-        # cleanup gave up waiting for that, and it no longer holds any move back
+        # cancelled with a failed cleanup: the remote said its job had ended, or the
+        # cleanup gave up waiting for that. It no longer holds any move back.
         PluginInstance.objects.filter(pk=self.inst.pk).update(
             status="cancelled", remote_cleanup_status="failed"
         )
@@ -1225,9 +1231,10 @@ class RunningOutputMoveTests(OutputRegistrationFixture, TestCase):
 
 
 class AssemblyInterruptionTests(OutputRegistrationFixture, TestCase):
-    """A soft time limit, or a stop of a registration that another has taken over
-    (``Stopped``), while the assembly copies or writes link files reaches the
-    registration as it is, with no error code.
+    """An interruption while the assembly copies or writes link files.
+
+    A soft time limit is one, or a stop of a registration that another has taken over
+    (``Stopped``). Either reaches the registration as it is, with no error code.
     """
 
     def setUp(self):
@@ -1281,8 +1288,10 @@ class AssemblyInterruptionTests(OutputRegistrationFixture, TestCase):
 
 
 class UnextpathTests(OutputRegistrationFixture, TestCase):
-    """The registration of the output of a plugin with an 'unextpath' parameter, which adds
-    to it a copy of each object under the parameter's path, or a link file to the path.
+    """The registration of the output of a plugin with an 'unextpath' parameter.
+
+    It adds to the output a copy of each object under the parameter's path, or a link
+    file to the path.
     """
 
     def setUp(self):
@@ -1364,9 +1373,10 @@ class UnextpathTests(OutputRegistrationFixture, TestCase):
 
 
 class MergeFixture(OutputRegistrationFixture):
-    """A 'ts' plugin instance registering its output (``merge``), which its registration
-    assembles from the outputs of its input instances (``parent``) on the storage of the
-    test (HARBOR-planning #156).
+    """A 'ts' plugin instance registering its output (``merge``).
+
+    Its registration assembles that output from the outputs of its input instances
+    (``parent``). It does so on the storage of the test (HARBOR-planning #156).
     """
 
     def setUp(self):
@@ -1388,7 +1398,7 @@ class MergeFixture(OutputRegistrationFixture):
         }
 
     def parent(self, names, data=b"12345"):
-        """A finished instance whose output holds ``names``, each with ``data``."""
+        """Make a finished instance whose output holds ``names``, each with ``data``."""
         inst = self.instance("finishedSuccessfully")
         base = Path(settings.MEDIA_ROOT) / inst.get_output_path()
         for name in names:
@@ -1398,8 +1408,10 @@ class MergeFixture(OutputRegistrationFixture):
         return inst
 
     def merge(self, parents, filters=None, group=True, ids=None):
-        """Make the instance registering its output a 'ts' instance of ``parents`` (or of
-        the ``ids`` given), with ``filters`` and ``groupByInstance`` as given.
+        """Make the instance registering its output a 'ts' instance of ``parents``.
+
+        With ``ids`` it is an instance of those instead. It gets ``filters`` and
+        ``groupByInstance`` as given.
         """
         inst = PluginInstance.objects.create(
             plugin=self.ts_plugin,
@@ -1426,7 +1438,7 @@ class MergeFixture(OutputRegistrationFixture):
         return self.inst
 
     def merged(self):
-        """The paths of the merge output's rows, relative to it, and what each object holds."""
+        """Map each merge output row's relative path to what its object holds."""
         start = len(self.output) + 1
         return {
             fname[start:]: self.storage.download_obj(fname)
@@ -1434,7 +1446,7 @@ class MergeFixture(OutputRegistrationFixture):
         }
 
     def link(self, inst, name, target):
-        """A link file of CUBE's named ``name`` in the output of ``inst`` to ``target``."""
+        """Write a link file of CUBE's in an instance's output, pointing to a target."""
         folder = inst.output_folder
         with mock.patch("core.models.connect_storage", return_value=self.storage):
             ChrisLinkFile(path=target, owner=self.user, parent_folder=folder).save(
@@ -1551,7 +1563,7 @@ class MergeTests(MergeFixture, TestCase):
 
     def test_a_linked_folder_beside_an_inputs_output_adds_nothing(self):
         # the layout of the review of PR #755: a folder beside the input's output, in
-        # its instance's folder and in no output, which a later output may come under
+        # its instance's folder and in no output. A later output may come under it.
         first = self.parent(["a.txt"])
         old = first.get_output_path() + "_old"
         ChrisFolder.objects.create(path=old, owner=self.user)
@@ -1846,8 +1858,8 @@ class MergeRunAgainTests(MergeFixture, TestCase):
         # the copies whose rows the first run inserted are not made again: those of the
         # chunk whose rows it did not insert are
         self.assertEqual(len(copied), 800)
-        # which rows there are is asked once a chunk, not again by its batch of rows,
-        # and no batch inserts a row that is there (then inserted again past conflicts)
+        # which rows there are is asked once a chunk, not again by its batch of rows.
+        # No batch inserts a row that is there (then inserted again past conflicts).
         self.assertEqual(asked.call_count, 3)
         inserts = [
             query["sql"]
@@ -1944,10 +1956,9 @@ class MergeScaleTests(MergeFixture, TestCase):
         files = 2 * self.FILES
         self.assertEqual(self.status(), ("finishedSuccessfully", files, ""))
         self.assertEqual(self.rows().count(), files)
-        # one listing of each input, one walk of the output (before the copies, while
-        # it is empty), one link an object, no object looked for, no stat of a copy
-        # but the lstat of its type, and a mkdir for each folder of the copies (each
-        # made new)
+        # one listing per input and one walk of the output (before the copies, while
+        # empty). One link an object, no object looked for, no stat of a copy but the
+        # lstat of its type. A mkdir for each folder of the copies, each made new.
         self.assertEqual(
             sorted(call.args[0] for call in tree.call_args_list),
             sorted(parent.get_output_path() for parent in parents),
@@ -1969,6 +1980,6 @@ class MergeScaleTests(MergeFixture, TestCase):
         file_inserts = [q for q in sql if q.startswith('INSERT INTO "core_chrisfile"')]
         self.assertEqual(len(file_inserts), batches)
         self.assertLess(len(sql), 4 * batches + 100)
-        # what it holds grows with an input's paths at most, not with every path merged
-        # (most of it the statements captured, about 270 bytes a file in all)
+        # what it holds grows with an input's paths at most, not with every path merged.
+        # Most of it is the statements captured: about 270 bytes a file in all.
         self.assertLess(peak, 350 * files)

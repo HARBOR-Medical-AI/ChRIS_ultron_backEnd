@@ -1,10 +1,13 @@
-"""``manage.py queuestats``: provides how many tasks wait in each of CUBE's Celery queues
-and for how long the next one to be taken has waited.
+"""``manage.py queuestats``: the backlog of each of CUBE's Celery queues.
+
+It provides how many tasks wait in each queue, and for how long the next one to be
+taken has waited.
 """
 
 import contextlib
 import json
 import time
+from typing import override
 
 from django.core.management.base import BaseCommand
 
@@ -12,11 +15,13 @@ from core.celery import PUBLISHED_AT_HEADER, QUEUES, app
 
 
 def queue_stats(celery_app=app, queues=QUEUES, now=None):
-    """Per queue its depth and how many seconds its next message has waited since it was
-    published (None when it has none, or the broker cannot tell), and how many messages
-    the workers hold unacknowledged (reserved or running a late-acknowledged task; None
-    when the broker cannot tell). Message ages and unacknowledged messages are read on
-    Redis-protocol brokers only, the depth on any.
+    """Return the depth of each queue and how long its next message has waited.
+
+    The wait is in seconds since the message was published. It is None when the queue
+    has none, or when the broker cannot tell. It also returns how many messages the
+    workers hold unacknowledged, reserved or running a late-acknowledged task. That is
+    None when the broker cannot tell. Message ages and unacknowledged messages are read
+    on Redis-protocol brokers only, the depth on any.
     """
     now = time.time() if now is None else now
 
@@ -36,9 +41,11 @@ def queue_stats(celery_app=app, queues=QUEUES, now=None):
 
 
 def _depth(conn, channel, queue):
-    """How many messages wait in ``queue``, 0 for one never declared (or an empty Redis
-    list). Without a ``channel`` (an AMQP broker, where a passive declare of a missing
-    queue closes its channel) the queue gets a channel of its own.
+    """Return how many messages wait in ``queue``.
+
+    It is 0 for a queue never declared, or for an empty Redis list. For an AMQP broker
+    the caller passes no ``channel``, so the queue gets a channel of its own. A passive
+    declare of a missing queue closes its channel there.
     """
     try:
         if channel is not None:
@@ -55,8 +62,10 @@ def _depth(conn, channel, queue):
 
 
 def _waited(client, queue, now):
-    """How long the message a worker would take next from ``queue`` (the end of its Redis
-    list that BRPOP pops) has waited, from the header CUBE stamps it with when published.
+    """Return how long the message a worker would take next from ``queue`` has waited.
+
+    That message is the end of its Redis list that BRPOP pops. The wait comes from the
+    header CUBE stamps it with when published.
     """
     if client is None:
         return None
@@ -78,9 +87,11 @@ class Command(BaseCommand):
         "waited, and how many messages the workers hold unacknowledged."
     )
 
+    @override
     def add_arguments(self, parser):
         parser.add_argument("--json", action="store_true", help="print JSON")
 
+    @override
     def handle(self, *args, **options):
         stats = queue_stats()
 

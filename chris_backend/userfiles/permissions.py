@@ -1,11 +1,12 @@
+from typing import override
+
 from rest_framework import permissions
 
 
 class IsOwnerOrChris(permissions.BasePermission):
-    """Custom permission to only allow owners of an object or superuser
-    'chris' to modify/edit it.
-    """
+    """Let only the object's owner and the superuser 'chris' read or change it."""
 
+    @override
     def has_object_permission(self, request, view, obj):
         # Read and write permissions are only allowed to
         # the owner and superuser 'chris'.

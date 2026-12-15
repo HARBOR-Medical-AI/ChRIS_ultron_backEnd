@@ -1,6 +1,11 @@
-"""Tests for the evidence of lost status updates and duplicate job submissions
-(HARBOR-planning #152): the instances' parents and feeds, the cancellations only a lost
-update explains, the status-queue bound, and what the services' logs show.
+"""Tests for the evidence of lost status updates and duplicate job submissions.
+
+See HARBOR-planning #152. The tests cover:
+
+- the instances' parents and feeds;
+- the cancellations only a lost update explains;
+- the status-queue bound;
+- what the services' logs show.
 """
 
 import itertools
@@ -80,24 +85,24 @@ def _result(timelines=(), logs=None, params=None):
     )
 
 
-# -- topology width and the status-queue bound -------------------------------------------
+# -- topology width and the status-queue bound -----------------------------------------
 
 
 def test_the_width_is_the_most_nodes_at_one_depth():
-    assert max_width(build_linear(5, 1, "1KiB")) == 1  # nosec B101 - pytest assertion
+    assert max_width(build_linear(5, 1, "1KiB")) == 1
     fanout = build_fanout_fanin(6, 1, "1KiB", merges=2)
-    assert max_width(fanout) == 6  # nosec B101 - pytest assertion
-    assert max_width(build_fanout_fanin(2, 1, "1KiB", merges=3)) == 3  # nosec B101 - pytest assertion
-    assert max_width(build_layered_diamond(4, 8, 1, "1KiB")) == 4  # nosec B101 - pytest assertion
+    assert max_width(fanout) == 6
+    assert max_width(build_fanout_fanin(2, 1, "1KiB", merges=3)) == 3
+    assert max_width(build_layered_diamond(4, 8, 1, "1KiB")) == 4
 
 
 def test_the_status_queue_bound_is_the_feeds_times_the_width():
-    assert status_queue_bound(_params("linear", feeds=64)) == 64  # nosec B101 - pytest assertion
-    assert status_queue_bound(_params("diamond", feeds=8, branches=4)) == 32  # nosec B101 - pytest assertion
-    assert status_queue_bound(_params("linear", depth=0)) is None  # nosec B101 - pytest assertion
+    assert status_queue_bound(_params("linear", feeds=64)) == 64
+    assert status_queue_bound(_params("diamond", feeds=8, branches=4)) == 32
+    assert status_queue_bound(_params("linear", depth=0)) is None
 
 
-# -- instances know their feed and parents -----------------------------------------------
+# -- instances know their feed and parents ---------------------------------------------
 
 
 class _CreateApi:
@@ -114,7 +119,7 @@ def test_built_instances_carry_their_parents_and_timelines_their_feed_too():
     build = build_feed(_CreateApi(), build_fanout_fanin(2, 1, "1KiB"), ids)
     parents = {ref.node_key: ref.parent_ids for ref in build.instances}
 
-    assert parents == {"root": (), "b0": (1,), "b1": (1,), "merge0": (2, 3)}  # nosec B101 - pytest assertion
+    assert parents == {"root": (), "b0": (1,), "b1": (1,), "merge0": (2, 3)}
 
     api = SimpleNamespace(
         get_feed_instances=lambda feed_id: [
@@ -132,10 +137,10 @@ def test_built_instances_carry_their_parents_and_timelines_their_feed_too():
     )
     merge = next(tl for tl in poll.timelines if tl.node_key == "merge0")
 
-    assert (merge.feed_id, merge.parent_ids) == (7, (2, 3))  # nosec B101 - pytest assertion
+    assert (merge.feed_id, merge.parent_ids) == (7, (2, 3))
 
 
-# -- cancellations only a lost update explains -------------------------------------------
+# -- cancellations only a lost update explains -----------------------------------------
 
 
 def test_a_child_cancelled_while_waiting_under_parents_that_finished_is_an_orphan():
@@ -144,7 +149,7 @@ def test_a_child_cancelled_while_waiting_under_parents_that_finished_is_an_orpha
 
     evidence = cancel_evidence([parent, orphan])
 
-    assert evidence == {"orphan_cancels": [2], "masked_cancels": [1]}  # nosec B101 - pytest assertion
+    assert evidence == {"orphan_cancels": [2], "masked_cancels": [1]}
 
 
 def test_a_cancel_a_failed_parent_or_the_child_s_own_run_explains_is_no_orphan():
@@ -159,7 +164,7 @@ def test_a_cancel_a_failed_parent_or_the_child_s_own_run_explains_is_no_orphan()
         [failed, finished, under_failed, ran, unknown_parent, root]
     )
 
-    assert evidence == {"orphan_cancels": [], "masked_cancels": []}  # nosec B101 - pytest assertion
+    assert evidence == {"orphan_cancels": [], "masked_cancels": []}
 
 
 def test_a_child_whose_own_copy_failed_between_two_scans_is_no_orphan():
@@ -168,7 +173,7 @@ def test_a_child_whose_own_copy_failed_between_two_scans_is_no_orphan():
         2, "cancelled", ["waiting", "cancelled"], parents=[1], error_code="CODE18"
     )
 
-    assert cancel_evidence([finished, failed_copy])["orphan_cancels"] == []  # nosec B101 - pytest assertion
+    assert cancel_evidence([finished, failed_copy])["orphan_cancels"] == []
 
 
 def test_a_child_whose_registration_failed_unseen_without_a_code_is_no_orphan():
@@ -176,7 +181,7 @@ def test_a_child_whose_registration_failed_unseen_without_a_code_is_no_orphan():
     ran_unseen = _timeline(2, "cancelled", ["waiting", "cancelled"], parents=[1])
     ran_unseen.submitted = True  # the pfcon responses of its jobs were there
 
-    assert cancel_evidence([finished, ran_unseen])["orphan_cancels"] == []  # nosec B101 - pytest assertion
+    assert cancel_evidence([finished, ran_unseen])["orphan_cancels"] == []
 
 
 def test_the_poller_records_whether_a_job_of_an_instance_went_out():
@@ -203,7 +208,7 @@ def test_the_poller_records_whether_a_job_of_an_instance_went_out():
         api, [7], refs, poll_every=0.001, scenario_timeout=5, no_progress_timeout=5
     )
 
-    assert {tl.instance_id: tl.submitted for tl in poll.timelines} == {  # nosec B101 - pytest assertion
+    assert {tl.instance_id: tl.submitted for tl in poll.timelines} == {
         1: True,
         2: False,
         3: False,
@@ -218,7 +223,7 @@ def test_a_cancel_undone_then_done_again_is_masked_and_a_relabel_is_not():
         2, "cancelled", ["started", "finishedSuccessfully", "cancelled"]
     )
 
-    assert cancel_evidence([undone, relabelled])["masked_cancels"] == [1]  # nosec B101 - pytest assertion
+    assert cancel_evidence([undone, relabelled])["masked_cancels"] == [1]
 
 
 def test_a_cancel_undone_into_a_status_seen_before_is_masked_too():
@@ -228,10 +233,10 @@ def test_a_cancel_undone_into_a_status_seen_before_is_masked_too():
     assert [s for s, _ in undone.history] == [
         "started",
         "cancelled",
-        "started",  # nosec B101 - pytest assertion
+        "started",
         "cancelled",
     ]
-    assert cancel_evidence([undone])["masked_cancels"] == [1]  # nosec B101 - pytest assertion
+    assert cancel_evidence([undone])["masked_cancels"] == [1]
 
 
 def test_a_timeline_without_its_history_is_read_in_first_seen_order():
@@ -243,7 +248,7 @@ def test_a_timeline_without_its_history_is_read_in_first_seen_order():
         final_status="cancelled",
     )
 
-    assert cancel_evidence([older])["masked_cancels"] == [1]  # nosec B101 - pytest assertion
+    assert cancel_evidence([older])["masked_cancels"] == [1]
 
 
 def test_the_poller_keeps_the_error_code_of_the_last_read():
@@ -257,7 +262,7 @@ def test_the_poller_keeps_the_error_code_of_the_last_read():
         api, [7], refs, poll_every=0.001, scenario_timeout=5, no_progress_timeout=5
     )
 
-    assert poll.timelines[0].error_code == "CODE01"  # nosec B101 - pytest assertion
+    assert poll.timelines[0].error_code == "CODE01"
 
 
 def test_an_orphan_cancel_is_a_hard_failure_named_for_its_cause():
@@ -266,12 +271,12 @@ def test_an_orphan_cancel_is_a_hard_failure_named_for_its_cause():
         Classification(Verdict.FAIL, ("cancelled:inst-2",)), [2]
     )
 
-    assert apply_orphan_cancels(clean, []) is clean  # nosec B101 - pytest assertion
-    assert failed.criteria == ("cancelled:inst-2", "orphan_cancel:1")  # nosec B101 - pytest assertion
-    assert apply_orphan_cancels(clean, [5, 6]).verdict is Verdict.FAIL  # nosec B101 - pytest assertion
+    assert apply_orphan_cancels(clean, []) is clean
+    assert failed.criteria == ("cancelled:inst-2", "orphan_cancel:1")
+    assert apply_orphan_cancels(clean, [5, 6]).verdict is Verdict.FAIL
 
 
-# -- the services' logs ------------------------------------------------------------------
+# -- the services' logs ----------------------------------------------------------------
 
 
 class _LoggingContainer:
@@ -294,8 +299,8 @@ def test_log_volume_streams_without_following_and_counts_lines_across_chunks():
     )
     size, matches = DockerClient.log_volume(None, container, 12.5, b"already in use")
 
-    assert (size, matches) == (38, [b"a 409 already in use", b"already in use"])  # nosec B101 - pytest assertion
-    assert container.calls == [{"stream": True, "follow": False, "since": 12.5}]  # nosec B101 - pytest assertion
+    assert (size, matches) == (38, [b"a 409 already in use", b"already in use"])
+    assert container.calls == [{"stream": True, "follow": False, "since": 12.5}]
 
 
 def _docker(containers):
@@ -333,12 +338,12 @@ def test_log_evidence_counts_each_worker_s_bytes_and_pfcon_s_conflicts():
     )
 
     assert evidence == {
-        "worker_log_bytes": {"worker-mains": 12},  # nosec B101 - pytest assertion
+        "worker_log_bytes": {"worker-mains": 12},
         "worker_logs_unread": ["worker-heavy", "worker-periodic"],
         "pfcon_conflicts": 1,
         "pfcon_conflicts_by_job": {"plugin": 1, "delete": 1},
     }
-    assert client.listings == [{"all_states": True}]  # nosec B101 - pytest assertion
+    assert client.listings == [{"all_states": True}]
 
 
 def test_the_conflicts_of_every_pfcon_container_add_up_and_unnamed_ones_count():
@@ -353,12 +358,12 @@ def test_the_conflicts_of_every_pfcon_container_add_up_and_unnamed_ones_count():
 
     evidence = log_evidence(_docker(containers), 1.0, ())
 
-    assert evidence["pfcon_conflicts"] == 2  # nosec B101 - pytest assertion
+    assert evidence["pfcon_conflicts"] == 2
     assert evidence["pfcon_conflicts_by_job"] == {
         "plugin": 1,
         "unknown": 1,
         "delete": 1,
-    }  # nosec B101 - pytest assertion
+    }
 
 
 def test_a_stopped_worker_s_log_adds_to_its_running_one_s():
@@ -369,8 +374,8 @@ def test_a_stopped_worker_s_log_adds_to_its_running_one_s():
 
     evidence = log_evidence(_docker(containers), 1.0, ("worker-mains",))
 
-    assert evidence["worker_log_bytes"] == {"worker-mains": 12}  # nosec B101 - pytest assertion
-    assert evidence["worker_logs_unread"] == []  # nosec B101 - pytest assertion
+    assert evidence["worker_log_bytes"] == {"worker-mains": 12}
+    assert evidence["worker_logs_unread"] == []
 
 
 def test_the_refused_containers_are_told_apart_by_their_job():
@@ -388,16 +393,16 @@ def test_the_refused_containers_are_told_apart_by_their_job():
     assert conflicting_jobs(lines) == {
         "plugin": 2,
         "copy": 1,
-        "upload": 1,  # nosec B101 - pytest assertion
+        "upload": 1,
         "delete": 1,
         "unknown": 1,
     }
 
 
 def test_log_evidence_without_docker_is_empty_and_pfcon_unread_is_none():
-    assert log_evidence(None, 1.0) == {}  # nosec B101 - pytest assertion
+    assert log_evidence(None, 1.0) == {}
     evidence = log_evidence(_docker([_LoggingContainer("pfcon", OSError("x"))]), 1.0)
-    assert evidence["pfcon_conflicts"] is None  # nosec B101 - pytest assertion
+    assert evidence["pfcon_conflicts"] is None
 
 
 def test_log_evidence_survives_a_container_listing_that_fails():
@@ -408,7 +413,7 @@ def test_log_evidence_survives_a_container_listing_that_fails():
 
     client.service_containers = fails
 
-    assert log_evidence(client, 1.0) == {}  # nosec B101 - pytest assertion
+    assert log_evidence(client, 1.0) == {}
 
 
 def test_a_scenario_measures_the_logs_since_it_started_after_its_cleanup(
@@ -432,14 +437,14 @@ def test_a_scenario_measures_the_logs_since_it_started_after_its_cleanup(
         if isinstance(e, str) or e[0] == "logs"
     ]
 
-    assert order[-5:] == [  # nosec B101 - pytest assertion
+    assert order[-5:] == [
         "cleanup",
         "snapshot",
         "waits stop",
         "logs",
         "persist",
     ]
-    assert ("logs", 42.0) in events and result.logs == {"x": 1}  # nosec B101 - pytest assertion
+    assert ("logs", 42.0) in events and result.logs == {"x": 1}
 
 
 def test_a_scenario_reads_the_logs_from_its_own_start(monkeypatch, tmp_path):
@@ -457,11 +462,11 @@ def test_a_scenario_reads_the_logs_from_its_own_start(monkeypatch, tmp_path):
         )
     )
 
-    assert result.started_at < result.ended_at  # nosec B101 - pytest assertion
-    assert ("logs", result.started_at) in events  # nosec B101 - pytest assertion
+    assert result.started_at < result.ended_at
+    assert ("logs", result.started_at) in events
 
 
-# -- the level row and the report --------------------------------------------------------
+# -- the level row and the report ------------------------------------------------------
 
 
 def test_the_level_row_adds_up_the_evidence_of_its_repeats():
@@ -492,12 +497,12 @@ def test_the_level_row_adds_up_the_evidence_of_its_repeats():
 
     row = _level_row(LevelResult("linear", "feeds", 4, Verdict.FAIL, (), reps))
 
-    assert row["pfcon_conflicts"] == 2 and row["orphan_cancels"] == 1  # nosec B101 - pytest assertion
-    assert row["pfcon_conflicts_by_job"] == {"plugin": 2, "delete": 3}  # nosec B101 - pytest assertion
-    assert row["masked_cancels"] == 0 and row["status_queue_bound"] == 4  # nosec B101 - pytest assertion
+    assert row["pfcon_conflicts"] == 2 and row["orphan_cancels"] == 1
+    assert row["pfcon_conflicts_by_job"] == {"plugin": 2, "delete": 3}
+    assert row["masked_cancels"] == 0 and row["status_queue_bound"] == 4
     # the services of the repeat that logged the most, and their total
-    assert row["worker_log_bytes"] == {"worker-mains": 30}  # nosec B101 - pytest assertion
-    assert row["worker_log_bytes_total"] == 30  # nosec B101 - pytest assertion
+    assert row["worker_log_bytes"] == {"worker-mains": 30}
+    assert row["worker_log_bytes_total"] == 30
 
 
 def test_the_level_row_merges_the_wait_events_of_its_repeats_per_window():
@@ -520,17 +525,17 @@ def test_the_level_row_merges_the_wait_events_of_its_repeats_per_window():
 
     row = _level_row(LevelResult("linear", "feeds", 1, Verdict.PASS, (), reps))
 
-    assert row["waits"]["workload"] == {  # nosec B101 - pytest assertion
+    assert row["waits"]["workload"] == {
         "samples": 5,
         "by_event": {"IO:DataFileRead": 5, "Lock:tuple": 4},
         "lock_waiters_peak": 2,
         "backends_peak": 6,
     }
-    assert row["waits"]["cleanup"] == io  # nosec B101 - pytest assertion
+    assert row["waits"]["cleanup"] == io
     unsampled = _level_row(
         LevelResult("linear", "feeds", 1, Verdict.PASS, (), [_result()])
     )
-    assert unsampled["waits"] == {}  # nosec B101 - pytest assertion
+    assert unsampled["waits"] == {}
 
 
 def test_a_level_with_a_repeat_whose_logs_were_not_read_counts_no_conflicts():
@@ -542,8 +547,8 @@ def test_a_level_with_a_repeat_whose_logs_were_not_read_counts_no_conflicts():
 
     row = _level_row(LevelResult("linear", "feeds", 1, Verdict.PASS, (), reps))
 
-    assert row["pfcon_conflicts"] is None  # nosec B101 - pytest assertion
-    assert row["worker_log_bytes_total"] == 5  # nosec B101 - pytest assertion
+    assert row["pfcon_conflicts"] is None
+    assert row["worker_log_bytes_total"] == 5
 
 
 def test_a_level_whose_worker_logs_could_not_be_read_says_none():
@@ -554,7 +559,7 @@ def test_a_level_whose_worker_logs_could_not_be_read_says_none():
         LevelResult("linear", "feeds", 1, Verdict.PASS, (), [_result(logs=unread)])
     )
 
-    assert row["worker_log_bytes_total"] is None  # nosec B101 - pytest assertion
+    assert row["worker_log_bytes_total"] is None
 
 
 def test_a_level_with_a_worker_log_unread_in_any_repeat_has_no_total():
@@ -573,9 +578,9 @@ def test_a_level_with_a_worker_log_unread_in_any_repeat_has_no_total():
 
     row = _level_row(LevelResult("linear", "feeds", 1, Verdict.PASS, (), reps))
 
-    assert row["worker_log_bytes"] == {"worker-mains": 50}  # nosec B101 - pytest assertion
-    assert row["worker_logs_unread"] == ["worker-heavy"]  # nosec B101 - pytest assertion
-    assert row["worker_log_bytes_total"] is None  # nosec B101 - pytest assertion
+    assert row["worker_log_bytes"] == {"worker-mains": 50}
+    assert row["worker_logs_unread"] == ["worker-heavy"]
+    assert row["worker_log_bytes_total"] is None
 
 
 def test_the_level_row_takes_the_status_queue_s_fresh_peak_of_every_repeat():
@@ -593,14 +598,14 @@ def test_the_level_row_takes_the_status_queue_s_fresh_peak_of_every_repeat():
         LevelResult("linear", "feeds", 1, Verdict.PASS, (), [with_queue(3), _result()])
     )
 
-    assert row["status_queue_peak_fresh"] == 5  # nosec B101 - pytest assertion
-    assert unknown["status_queue_peak_fresh"] is None  # nosec B101 - pytest assertion
+    assert row["status_queue_peak_fresh"] == 5
+    assert unknown["status_queue_peak_fresh"] is None
 
 
 def test_a_level_without_log_evidence_says_none_rather_than_zero():
     row = _level_row(LevelResult("linear", "feeds", 1, Verdict.PASS, (), [_result()]))
 
-    assert (row["pfcon_conflicts"], row["worker_log_bytes_total"]) == (None, None)  # nosec B101 - pytest assertion
+    assert (row["pfcon_conflicts"], row["worker_log_bytes_total"]) == (None, None)
 
 
 def _summary():
@@ -644,16 +649,16 @@ def test_the_report_names_the_levels_with_evidence_and_the_last_log_volume():
 
     text = render(_summary(), rows)
 
-    assert "refused ('already in use')** at level(s) 64: 3." in text  # nosec B101 - pytest assertion
-    assert "delete job was submitted twice at once" in text  # nosec B101 - pytest assertion
-    assert "another status** at level(s) 128: 1." in text  # nosec B101 - pytest assertion
-    assert "no check in it had expired" in text  # nosec B101 - pytest assertion
-    assert "at level(s) 64: 70 > 64." in text and "900" not in text  # nosec B101 - pytest assertion
+    assert "refused ('already in use')** at level(s) 64: 3." in text
+    assert "delete job was submitted twice at once" in text
+    assert "another status** at level(s) 128: 1." in text
+    assert "no check in it had expired" in text
+    assert "at level(s) 64: 70 > 64." in text and "900" not in text
     assert (
-        "_Celery workers logged 5.0 MiB in a scenario of level 128 (worker-mains "  # nosec B101 - pytest assertion
+        "_Celery workers logged 5.0 MiB in a scenario of level 128 (worker-mains "
         "5.0 MiB, worker-heavy 1.0 KiB)_"
     ) in text
-    assert "children cancelled" not in text  # nosec B101 - pytest assertion
+    assert "children cancelled" not in text
 
 
 def test_the_report_says_when_the_last_level_s_log_volume_is_unknown():
@@ -670,7 +675,7 @@ def test_the_report_says_when_the_last_level_s_log_volume_is_unknown():
 
     text = render(_summary(), rows)
 
-    assert "log volume at level 8 is unknown: worker-heavy could not be read" in text  # nosec B101 - pytest assertion
+    assert "log volume at level 8 is unknown: worker-heavy could not be read" in text
 
 
 def test_a_run_before_these_measurements_shows_no_evidence_lines():
@@ -685,7 +690,7 @@ def test_a_run_before_these_measurements_shows_no_evidence_lines():
 
     text = render(_summary(), rows)
 
-    assert "pfcon refused" not in text and "Celery workers logged" not in text  # nosec B101 - pytest assertion
+    assert "pfcon refused" not in text and "Celery workers logged" not in text
 
 
 def test_the_levels_csv_has_the_evidence_columns():
@@ -694,15 +699,15 @@ def test_the_levels_csv_has_the_evidence_columns():
     assert header[-6:] == [
         "pfcon_conflicts",
         "orphan_cancels",
-        "masked_cancels",  # nosec B101 - pytest assertion
+        "masked_cancels",
         "worker_log_bytes_total",
         "status_queue_bound",
         "status_queue_peak_fresh",
     ]
-    assert InstanceRef(1, 2, "k", PluginRole.FS).parent_ids == ()  # nosec B101 - pytest assertion
+    assert InstanceRef(1, 2, "k", PluginRole.FS).parent_ids == ()
 
 
-# -- the Celery services' command lines ----------------------------------------------------
+# -- the Celery services' command lines ------------------------------------------------
 
 
 def test_the_celery_services_command_lines_are_recorded_as_the_engine_ran_them():
@@ -720,7 +725,7 @@ def test_the_celery_services_command_lines_are_recorded_as_the_engine_ran_them()
         container("db", ["postgres"]),
     ]
 
-    assert client.service_commands() == {  # nosec B101 - pytest assertion
+    assert client.service_commands() == {
         "worker-mains": ["celery", "-A", "core", "worker", "-c", "4"],
         "celery-scheduler": ["celery", "-A", "core", "beat"],
     }
@@ -734,10 +739,10 @@ def test_another_worker_command_line_is_a_caution():
 
     assert [
         (d.field, d.baseline, d.candidate, d.severity)
-        for d in diffs  # nosec B101 - pytest assertion
+        for d in diffs
         if d.field.startswith("commands")
     ] == [
         ("commands.worker-heavy", "celery worker -c 2", "celery worker -c 4", "warning")
     ]
     unrecorded = [d.field for d in check_comparability({}, env("2")).diffs]
-    assert "commands" in unrecorded  # nosec B101 - pytest assertion
+    assert "commands" in unrecorded

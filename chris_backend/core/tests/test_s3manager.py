@@ -8,8 +8,8 @@ Run via justfile:
     just set-storage s3
     just test-integration
 
-S3ManagerListingTests checks what ``ls`` and ``walk`` ask a mocked client, and runs in every
-mode.
+S3ManagerListingTests checks what ``ls`` and ``walk`` ask a mocked client, and runs in
+every mode.
 """
 
 import threading
@@ -29,7 +29,10 @@ def _get_manager():
 
 
 class S3ManagerListingTests(SimpleTestCase):
-    """What ``S3Manager.ls`` and ``walk`` ask their client, a mock: no S3 service needed."""
+    """What ``S3Manager.ls`` and ``walk`` ask their client, a mock.
+
+    No S3 service is needed.
+    """
 
     def setUp(self):
         self.manager = S3Manager("bucket", {})
@@ -39,7 +42,10 @@ class S3ManagerListingTests(SimpleTestCase):
 
     @staticmethod
     def page(keys, token=None):
-        """A listing response holding ``keys``, followed by another one when ``token``."""
+        """Return a listing response holding ``keys``.
+
+        Another one follows it when ``token`` is given.
+        """
         resp = {
             "Contents": [{"Key": key, "Size": len(key)} for key in keys],
             "IsTruncated": token is not None,
@@ -96,9 +102,10 @@ class S3ManagerListingTests(SimpleTestCase):
         self.assertEqual(
             objects, [("a/data/x", 8), ("a/data/sub/y", 12), ("a/data/z", 8)]
         )
+        # not a/data_2's objects
         self.assertEqual(
             {c.kwargs["Prefix"] for c in self.list.call_args_list}, {"a/data/"}
-        )  # not a/data_2's objects
+        )
 
     def test_a_walk_leaves_the_markers_of_folders_out(self):
         self.list.side_effect = [self.page(["a/data/sub/", "a/data/sub/x"])]
@@ -146,6 +153,7 @@ class S3ManagerListingTests(SimpleTestCase):
             for c in self.manager._client.mock_calls
             if c[0] in ("list_objects_v2", "delete_objects")
         ]
+        # each batch deleted as the listing goes
         self.assertEqual(
             requests,
             [
@@ -155,7 +163,7 @@ class S3ManagerListingTests(SimpleTestCase):
                 "list_objects_v2",
                 "delete_objects",
             ],
-        )  # as it goes
+        )
 
     def test_keys_s3_did_not_delete_raise_once_the_others_are_deleted(self):
         self.manager.DELETE_BATCH = 1
@@ -424,7 +432,7 @@ class S3ManagerPathOpsTests(PathContractTests, TestCase):
     getattr(settings, "STORAGE_ENV", "") == "s3", "S3 storage not configured"
 )
 class S3ManagerLargeOpsTests(TestCase):
-    """Test operations at moderate scale to validate pagination and batch delete."""
+    """Test listing, paging and deleting up to 50 objects on a real S3 service."""
 
     @classmethod
     def setUpClass(cls):
@@ -437,7 +445,7 @@ class S3ManagerLargeOpsTests(TestCase):
         self.manager.delete_path("test/bulk/")
 
     def test_ls_many_objects(self):
-        """Verify listing works beyond a single page (1000 objects)."""
+        """Test that ls lists all 50 objects of a folder, which fit in one page."""
         count = 50  # keep fast for CI; increase manually to 1100+ to test pagination
         for i in range(count):
             self.manager.upload_obj(f"test/bulk/{i:04d}.dat", b"x")
@@ -466,7 +474,7 @@ class S3ManagerLargeOpsTests(TestCase):
             self.assertEqual(dict(self.manager.walk("test/bulk")), sizes)
 
     def test_batch_delete(self):
-        """Verify delete_path uses batch delete efficiently."""
+        """Test that delete_path deletes every object under a folder."""
         count = 25
         for i in range(count):
             self.manager.upload_obj(f"test/bulk/{i:04d}.dat", b"x")

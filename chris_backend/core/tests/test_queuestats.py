@@ -12,11 +12,14 @@ from django.test import SimpleTestCase
 
 from core.celery import PUBLISHED_AT_HEADER, app
 from core.management.commands import queuestats
-from plugininstances.tasks import sum as sum_task
+from plugininstances.tasks import add as add_task
 
 
 class FakeRedisChannel:
-    """A kombu Redis channel with queues of messages, given newest first as in a Redis list."""
+    """A kombu Redis channel with queues of messages.
+
+    The messages are given newest first, as in a Redis list.
+    """
 
     unacked_key = "unacked"
 
@@ -90,11 +93,8 @@ class QueueStatsTests(SimpleTestCase):
                 "queues": [
                     {"queue": "submit", "depth": 2, "waited_s": 10.0},  # the oldest, -1
                     {"queue": "status", "depth": 0, "waited_s": None},
-                    {
-                        "queue": "pacs",
-                        "depth": 1,
-                        "waited_s": None,
-                    },  # oxidicom's: no stamp
+                    # oxidicom's: no stamp
+                    {"queue": "pacs", "depth": 1, "waited_s": None},
                 ],
                 "unacknowledged": 3,
             },
@@ -161,7 +161,7 @@ class QueueStatsTests(SimpleTestCase):
             conn.default_channel.queue_purge("celery")
         self.addCleanup(self.purge_the_tests_queue)
 
-        sum_task.apply_async((1, 2))  # the test runner routes it to 'celery'
+        add_task.apply_async((1, 2))  # the test runner routes it to 'celery'
         stats = queuestats.queue_stats(app, ("celery",))
 
         row = stats["queues"][0]

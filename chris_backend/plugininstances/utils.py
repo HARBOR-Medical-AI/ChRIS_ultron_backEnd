@@ -1,14 +1,17 @@
 from core.models import ChrisInstance
 
 from .tasks import schedule_plugin_instance
-from .models import PluginInstance, ACTIVE_STATUSES
+from .enums import ACTIVE_STATUSES
+from .models import PluginInstance
 from .enums import STATUSES
 
 
 def run_if_ready(plg_inst, previous):
-    """Set the status of ``plg_inst``, just created, accordingly depending on the status of
-    its previous plugin instance. Plugin instances of type 'ts' also consider the status
-    of each of its possibly multiple parents.
+    """Run, delay or cancel the new instance ``plg_inst`` from its parents' statuses.
+
+    It waits while a parent is active, and is cancelled when one ended without success.
+    Its parent is ``previous``. A 'ts' instance's parents are those its
+    'plugininstances' parameter lists, when it lists any.
     """
     parent_ids = []
     if plg_inst.plugin.meta.type == "ts":
@@ -46,23 +49,24 @@ def run_if_ready(plg_inst, previous):
 
 
 def cancel_plugin_instances(plg_insts, source=None):
-    """Cancel these plugin instances from the statuses ``source``, by default whatever their
-    status but 'cancelled', each with its remote cleanup armed in the same UPDATE when it
-    may have a job in the remote compute (``PluginInstance.cancel``). Returns how many it
-    moved to 'cancelled'.
-    """
+    """Cancel these plugin instances and return how many it moved to 'cancelled'."""
+    # from the statuses given, by default whatever their status but 'cancelled'
     source = source or STATUSES - {"cancelled"}
     prefix = ChrisInstance.load().job_id_prefix  # once, for every final status logged
+    # each cancel arms the remote cleanup in the same UPDATE when the instance may have
+    # a job in the remote compute (PluginInstance.cancel)
     return sum(
         bool(inst.cancel(source, job_id=f"{prefix}{inst.id}")) for inst in plg_insts
     )
 
 
 def cancel_plugin_instance_tree(plg_inst):
-    """Cancel an active plugin instance and, once it is cancelled (by this call or before),
-    every descendant whatever its status: their input can no longer be trusted. Returns
-    the instance's ``StatusWrite``: lost with another status when it ended otherwise
-    meanwhile, and then nothing changes.
+    """Cancel an active plugin instance and then every descendant, whatever its status.
+
+    The descendants are cancelled once the instance is cancelled, by this call or
+    before. Their input can no longer be trusted. Return the instance's ``StatusWrite``.
+    When the instance ended otherwise meanwhile, the write lost and carries that status,
+    and nothing changes.
     """
     cancelled = plg_inst.cancel()
 

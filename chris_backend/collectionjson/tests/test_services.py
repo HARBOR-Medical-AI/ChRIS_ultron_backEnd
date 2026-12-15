@@ -27,7 +27,7 @@ class SimpleGetTest(TestCase):
 
 
 class FunctionTests(SimpleGetTest):
-    """Test top-level functions in the services module"""
+    """Test top-level functions in the services module."""
 
     endpoint = "/rest-api/employee/"
 
@@ -40,7 +40,7 @@ class FunctionTests(SimpleGetTest):
         super(FunctionTests, self).setUp()
 
     def test_get_list_response(self):
-        """Test whether services.get_list_response() returns a response with two objects"""
+        """Test that get_list_response returns a response with two objects."""
         # get response
         response = self.response
         # get the view and queryset
@@ -55,9 +55,7 @@ class FunctionTests(SimpleGetTest):
         self.assertContains(list_response, "paul")
 
     def test_append_collection_links(self):
-        """Test whether services.append_collection_links() appends collection links
-        to its response argument
-        """
+        """Test that append_collection_links appends collection links to a response."""
         response = self.response
         links = {"employees": self.endpoint}
         response = services.append_collection_links(response, links)
@@ -66,9 +64,7 @@ class FunctionTests(SimpleGetTest):
         )
 
     def test_append_collection_template(self):
-        """Test whether services.append_collection_template() appends a collection+json
-        template to its response argument
-        """
+        """Test that append_collection_template appends a Collection+JSON template."""
         response = self.response
         template_data = {"name": ""}
         response = services.append_collection_template(response, template_data)
@@ -77,9 +73,7 @@ class FunctionTests(SimpleGetTest):
         )
 
     def test_append_collection_querylist(self):
-        """Test whether services.append_collection_querylist() appends a collection+json
-        queries template list to it response argument
-        """
+        """Test that append_collection_querylist appends Collection+JSON queries."""
         response = self.response
         query_urls = [self.endpoint]
         response = services.append_collection_querylist(response, query_urls)

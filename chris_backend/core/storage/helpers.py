@@ -1,4 +1,4 @@
-from typing import Dict, Any, ContextManager
+from typing import Dict, Any, Iterator
 from tempfile import TemporaryDirectory
 import unittest.mock
 from contextlib import contextmanager
@@ -9,8 +9,10 @@ from core.storage.plain_fs import FilesystemManager
 from core.storage.s3manager import S3Manager
 
 
-def connect_storage(settings) -> StorageManager:
-    """:param settings: django.conf.settings object
+def connect_storage(settings: Any) -> StorageManager:
+    """Return a manager for the storage configured by settings.
+
+    :param settings: django.conf.settings object
     :returns: a manager for the storage configured by settings
     """
     storage_name = __get_storage_name(settings)
@@ -25,29 +27,26 @@ def connect_storage(settings) -> StorageManager:
     raise ValueError(f"Unsupported storage system: {storage_name}")
 
 
-def verify_storage_connection(**kwargs) -> None:
-    """Create a ``StorageManager`` for the given settings. Raises an exception if the connection
-    or configuration is wrong.
-
-    If the connection works, then ``StorageManager.create_container`` is called.
-    """
+def verify_storage_connection(**kwargs: Any) -> None:
+    """Raise an exception if the storage connection or configuration is wrong."""
+    # Creating the container (or finding it there) is the first call to the storage. A
+    # wrong connection or configuration raises there.
     settings = _DummySettings(kwargs)
     storage_manager = connect_storage(settings)
     storage_manager.create_container()
 
 
 @contextmanager
-def mock_storage(target_settings) -> ContextManager[FilesystemManager]:
-    """For testing only.
+def mock_storage(target_settings: Any) -> Iterator[FilesystemManager]:
+    """Point a settings object's storage at a temporary folder, for tests only.
 
-    Uses ``unittest.mock.patch`` to configure a given settings object to use a temporary directory
-    for ChRIS files storage.
+    The settings are patched (``unittest.mock.patch.multiple``) until the context exits.
 
     :param target_settings: a django.conf settings object
     :returns: a FilesystemManager for the temporary directory
     """
     with TemporaryDirectory() as tmp_dir:
-        settings = {
+        settings: Dict[str, Any] = {
             "STORAGES": {"default": {"BACKEND": "fake.FileSystemStorage"}},
             "MEDIA_ROOT": tmp_dir,
         }
@@ -56,10 +55,11 @@ def mock_storage(target_settings) -> ContextManager[FilesystemManager]:
 
 
 class _DummySettings:
-    def __init__(self, settings_dict: Dict[str, str]):
+    def __init__(self, settings_dict: Dict[str, Any]) -> None:
         for k, v in settings_dict.items():
             setattr(self, k, v)
 
 
 def __get_storage_name(settings: Any) -> str:
-    return settings.STORAGES["default"]["BACKEND"].rsplit(".", maxsplit=1)[-1]
+    backend: str = settings.STORAGES["default"]["BACKEND"]
+    return backend.rsplit(".", maxsplit=1)[-1]

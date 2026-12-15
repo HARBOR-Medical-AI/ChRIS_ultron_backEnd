@@ -1,3 +1,5 @@
+from typing import override
+
 from django.contrib.postgres.indexes import GinIndex
 from django.db import models
 
@@ -47,10 +49,9 @@ class PACSStudy(models.Model):
         )
         indexes = [
             models.Index(fields=["pacs", "StudyDate"], name="pacsstudy_pacs_date_idx"),
-            # pg_trgm GIN indexes backing QIDO-RS Wild Card Matching (`*`/`?` -> ILIKE
-            # substring) on string-VR tags. Wild Card Matching is defined for these
-            # VRs (PN, LO) in DICOM PS3.4 §C.2.2.2.4; PatientName and PatientID are
-            # required study-level match keys (PS3.18 §10.6.1.2.3, Table 10.6.1-5).
+            # pg_trgm GIN indexes back QIDO-RS Wild Card Matching (`*`/`?` -> ILIKE
+            # substring), which PS3.4 §C.2.2.2.4 defines for PN and LO. PatientName and
+            # PatientID are required study keys (PS3.18 §10.6.1.2.3, Table 10.6.1-5).
             GinIndex(
                 fields=["PatientName"],
                 name="pacsstudy_patientname_trgm",
@@ -68,6 +69,7 @@ class PACSStudy(models.Model):
             ),
         ]
 
+    @override
     def __str__(self):
         return self.StudyInstanceUID
 
@@ -104,5 +106,6 @@ class PACSInstance(models.Model):
         unique_together = ("series", "SOPInstanceUID")
         ordering = ("series", "InstanceNumber", "SOPInstanceUID")
 
+    @override
     def __str__(self):
         return self.SOPInstanceUID

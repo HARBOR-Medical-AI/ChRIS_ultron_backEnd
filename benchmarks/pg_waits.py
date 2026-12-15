@@ -1,18 +1,26 @@
-"""Per-scenario wait events of the database's backends (best-effort).
+r"""Per-scenario wait events of the database's backends (best-effort).
 
-Tells lock waits apart from I/O and CPU: once a second, for the whole scenario (its
-workload and its cleanup), the backends of the db container that are not idle are counted
-by process type, state and wait event, which gives ``scenarios/<id>/pg_waits.jsonl`` and a
-rollup per window in ``scenario.json``. The wait event says what a backend waits on
-(``Lock`` for a lock on a row, a transaction or a table, ``LWLock``, ``IO``, ``IPC``,
-``Timeout``...); a backend that waits on nothing runs on CPU, counted as ``CPU``.
+Tells lock waits apart from I/O and CPU. Once a second, it counts the backends of the
+db container that are not idle. It groups them by process type, state and wait event.
+Sampling covers the whole scenario: its workload and its cleanup. The counts give
+``scenarios/<id>/pg_waits.jsonl`` and a rollup per window in ``scenario.json``.
 
-The samples come from one psql session that runs the query under ``\\watch`` for the whole
-scenario rather than from a psql per sample, which would add a new session every second
-to the rate HARBOR-planning #162 measures. The session names itself ``APPLICATION_NAME``,
-leaves itself out of its samples and, before its first, ends any other of that name (one
-that a harness that died left running); the harness ends it with ``pg_terminate_backend``.
-Like ``pg_stats``, it runs psql inside the db container through the Docker socket.
+The wait event says what a backend waits on, such as:
+
+- ``Lock``: a lock on a row, a transaction or a table;
+- ``LWLock``, ``IO``, ``IPC`` or ``Timeout``;
+- ``CPU``: a backend that waits on nothing runs on CPU.
+
+A background process has an empty ``state``. When it has nothing to do it waits on
+``Activity``, which counts as idle.
+
+The samples come from one psql session that runs the query under ``\watch`` for the
+whole scenario. A psql per sample would add a new session every second to the rate
+HARBOR-planning #162 measures. The session names itself ``APPLICATION_NAME`` and leaves
+itself out of its samples. Before its first sample it ends any other session of that
+name, one that a harness that died left running. At the end the harness ends its own
+session with ``pg_terminate_backend``. Like ``pg_stats``, it runs psql inside the db
+container through the Docker socket.
 """
 
 from __future__ import annotations
@@ -30,14 +38,13 @@ from .pg_stats import psql, psql_role
 #: the name the sampling session gives itself, by which it is ended
 APPLICATION_NAME = "cube-bench-waits"
 
-#: the columns of each entry of a sample's ``backends``: the backends of one process type
-#: in one state waiting on one event, and how many they are
+#: the columns of each entry of a sample's ``backends``. An entry counts the backends of
+#: one process type in one state waiting on one event.
 BACKEND_COLUMNS = ("backend_type", "state", "wait_event_type", "wait_event", "count")
 
 #: one JSON document per sample: the server clock (``at``, epoch seconds) and the
-#: ``backends`` that are not idle, grouped as ``BACKEND_COLUMNS`` says; ``Activity`` is
-#: the wait of a background process with nothing to do, and ``state`` is empty for one.
-#: Its column is named ``pg_stats.HARNESS_MARKER``, which keeps it out of pg_stats.json.
+#: ``backends`` that are not idle, as ``BACKEND_COLUMNS`` says. Its column is named
+#: ``pg_stats.HARNESS_MARKER``, which keeps it out of pg_stats.json.
 WAITS_SQL = (
     "SELECT json_build_object('at', extract(epoch FROM clock_timestamp()), 'backends', "
     "coalesce((SELECT json_agg(json_build_array(backend_type, state, wait_event_type, "
@@ -56,7 +63,7 @@ TERMINATE_SQL = (
     "WHERE application_name = 'cube-bench-waits' AND pid <> pg_backend_pid()"
 )
 
-#: psql reads its statements from stdin: psql 18 refuses a ``\\watch`` given with ``-c``
+#: psql reads its statements from stdin: psql 18 refuses a ``\watch`` given with ``-c``
 #: after the query ("cannot be used with an empty query")
 _SHELL = (
     f'printf "%s" "$1" | PGAPPNAME={APPLICATION_NAME} exec psql -X -At -U "$2" -d "$3"'
@@ -67,8 +74,9 @@ STOP_TIMEOUT_S = 10.0
 
 
 def parse_sample(line: str) -> Optional[dict]:
-    """The sample a line of the session's output holds, or None for any other line (psql's
-    messages, a line cut short).
+    """Return the sample a line of the session's output holds.
+
+    Return None for any other line: psql's messages, a line cut short.
     """
     try:
         doc = json.loads(line)
@@ -85,7 +93,7 @@ def parse_sample(line: str) -> Optional[dict]:
 
 
 def lines(chunks: Iterable[bytes]) -> Iterator[str]:
-    """The lines of a stream that comes in chunks, a line that spans two chunks whole."""
+    """Yield the lines of a stream that comes in chunks, each line whole."""
     pending = b""
 
     for chunk in chunks:
@@ -98,22 +106,30 @@ def lines(chunks: Iterable[bytes]) -> Iterator[str]:
 
 
 def wait_key(row: dict) -> str:
-    """What a sample's backends waited on, as a rollup counts it:
-    ``<wait_event_type>:<wait_event>``, ``CPU`` for nothing, and the state of a backend
-    idle in a transaction (it waits for its client, holding the transaction's locks).
+    """Return what a sample's backends waited on, as a rollup counts it.
+
+    That is ``<wait_event_type>:<wait_event>``, or ``CPU`` for nothing. A backend idle
+    in a transaction counts as its state: it waits for its client, holding the
+    transaction's locks.
     """
-    if row["state"].startswith("idle in transaction"):
-        return row["state"]
+    state: str = row["state"]
+    if state.startswith("idle in transaction"):
+        return state
     if row["wait_event_type"] == "CPU":
         return "CPU"
     return f"{row['wait_event_type']}:{row['wait_event']}"
 
 
 def wait_rollup(samples: Iterable[dict], start: float, end: float) -> dict:
-    """The samples taken from ``start`` to ``end`` (epoch seconds, ``end`` excluded) rolled
-    up: how many there are, how many backends each wait (``wait_key``) had, summed over
-    them (backend-samples: about backend-seconds at one sample a second), most first, and
-    the most backends one sample found waiting on a lock (``Lock``) and not idle.
+    """Roll up the samples taken from ``start`` to ``end``.
+
+    The bounds are epoch seconds, ``end`` excluded. The rollup holds:
+
+    - how many samples there are;
+    - how many backends each wait (``wait_key``) had, summed over the samples, most
+      first. These are backend-samples: about backend-seconds at one sample a second.
+    - the most backends one sample found waiting on a lock (``Lock``);
+    - the most backends one sample found not idle.
     """
     events: Counter = Counter()
     count = lock_peak = busy_peak = 0
@@ -142,8 +158,9 @@ def wait_rollup(samples: Iterable[dict], start: float, end: float) -> dict:
 
 
 def merge_rollups(rollups: Iterable[dict]) -> dict:
-    """Several rollups of ``wait_rollup`` (a level's repeats) as one: the samples and each
-    wait's backend-samples added up, the peaks the largest.
+    """Merge several rollups of ``wait_rollup`` (a level's repeats) into one.
+
+    The samples and each wait's backend-samples add up. The peaks take the largest.
     """
     events: Counter = Counter()
     count = lock_peak = busy_peak = 0
@@ -163,11 +180,13 @@ def merge_rollups(rollups: Iterable[dict]) -> dict:
 
 
 class WaitSampler:
-    """Samples the wait events while it runs (``start``/``stop``, or a ``with`` block), every
-    ``interval`` seconds, in a psql session of its own inside the db container. It does
-    nothing when Docker or the container is not there. ``error`` says why when there is
-    no sample, when the session ended before ``stop`` (a crash restart of Postgres, a
-    restart of the container), or when ``stop`` could not end it.
+    """Wait-event sampling in a psql session of its own inside the db container.
+
+    It samples while it runs (``start``/``stop``, or a ``with`` block), every
+    ``interval`` seconds. It does nothing when Docker or the container is not there.
+    ``error`` says why when there is no sample. It also says why when the session ended
+    before ``stop``, or when ``stop`` could not end it. A session ends early on a crash
+    restart of Postgres or a restart of the container.
     """
 
     def __init__(
@@ -210,9 +229,11 @@ class WaitSampler:
         return self
 
     def stop(self) -> None:
-        """End the session and keep what it sampled; a session whose output does not end
-        within ``STOP_TIMEOUT_S`` is left to its thread, whose later samples are dropped.
-        Never raises, and stops once however many times it is called.
+        """End the session and keep what it sampled.
+
+        A session whose output does not end within ``STOP_TIMEOUT_S`` is left to its
+        thread. Its later samples are dropped. Never raises, and stops once however many
+        times it is called.
         """
         if self._thread is None:
             return
@@ -246,12 +267,14 @@ class WaitSampler:
     def __enter__(self) -> WaitSampler:
         return self.start()
 
-    def __exit__(self, *exc) -> None:
+    def __exit__(self, *exc: object) -> None:
         self.stop()
 
     def record(self, windows: dict[str, Optional[tuple[float, float]]]) -> dict:
-        """What ``scenario.json`` keeps of the samples: the sampling, and a ``wait_rollup``
-        of each window (``name: (start, end)``; ``None`` for a window that did not run).
+        """Return what ``scenario.json`` keeps of the samples.
+
+        That is the sampling and a ``wait_rollup`` of each window
+        (``name: (start, end)``). A window that did not run is ``None``.
         """
         return {
             "interval_s": self.interval,
@@ -283,4 +306,6 @@ class WaitSampler:
             self._ended = time.time()
 
     def _terminate(self) -> None:
+        if self._docker is None:  # never started
+            return
         psql(self._docker, TERMINATE_SQL, service=self._service, env=self._env)

@@ -1,11 +1,14 @@
-from rest_framework import generics, permissions, status
+from typing import override
+
+from rest_framework import generics, permissions, serializers, status
 from rest_framework.response import Response
 from rest_framework.reverse import reverse
 from rest_framework.serializers import ValidationError
 from drf_spectacular.utils import extend_schema_view, extend_schema
 
 from collectionjson import services
-from plugins.models import Plugin
+from core.permissions import request_user
+from plugins.models import ComputeResource, Plugin
 
 from .models import (
     PluginInstance,
@@ -17,11 +20,15 @@ from .models import (
     BoolParameter,
     PathParameter,
     UnextpathParameter,
-    ACTIVE_STATUSES,
 )
+from .enums import ACTIVE_STATUSES
 from .serializers import (
+    NO_TOPOLOGICALCOPY,
     PARAMETER_SERIALIZERS,
     GenericParameterSerializer,
+    PathParameterSerializer,
+    StrParameterSerializer,
+    UnextpathParameterSerializer,
     PluginInstanceSplitSerializer,
     PluginInstanceSerializer,
 )
@@ -42,11 +49,12 @@ class PluginInstanceList(generics.ListCreateAPIView):
     queryset = Plugin.objects.all()
     permission_classes = (permissions.IsAuthenticated,)
 
+    @override
     def perform_create(self, serializer):
-        """Overriden to associate an owner, a plugin and a previous plugin instance with
-        the newly created plugin instance before first saving to the DB. All the plugin
-        instance's parameters in the request are also properly saved to the DB. Finally
-        the plugin's app is run with the provided plugin instance's parameters.
+        """Save the instance with its owner, plugin and parameters.
+
+        It is saved with its previous instance and compute resource too. Then it runs
+        now, waits for its parents or is cancelled (``run_if_ready``).
         """
         user = self.request.user
         # get previous plugin instance and create the new plugin instance
@@ -62,14 +70,17 @@ class PluginInstanceList(generics.ListCreateAPIView):
                 data = {"value": request_data[parameter.name]}
                 param_type = parameter.type
 
-                if param_type in ("path", "unextpath"):
+                parameter_serializer: serializers.HyperlinkedModelSerializer
+                if param_type == "path":
                     # these serializers need the user to be passed
-                    parameter_serializer = PARAMETER_SERIALIZERS[param_type](
+                    parameter_serializer = PathParameterSerializer(data=data, user=user)
+                elif param_type == "unextpath":
+                    parameter_serializer = UnextpathParameterSerializer(
                         data=data, user=user
                     )
                 elif param_type == "string" and plugin.meta.type == "ts":
                     # these serializers need the param's name, plugin type and previous
-                    parameter_serializer = PARAMETER_SERIALIZERS[param_type](
+                    parameter_serializer = StrParameterSerializer(
                         data=data,
                         param_name=parameter.name,
                         plugin_type="ts",
@@ -100,9 +111,13 @@ class PluginInstanceList(generics.ListCreateAPIView):
 
         run_if_ready(plg_inst, previous)
 
+    @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return the list of instances for the queried plugin. A document-level
-        link relation and a collection+json template are also added to the response.
+        """Return the request user's instances of the queried plugin.
+
+        The response also links to the plugin and its compute resources. Its
+        Collection+JSON template lists the fields of a new instance, with the plugin's
+        parameters.
         """
         queryset = self.get_plugin_instances_queryset()
         response = services.get_list_response(self, queryset)
@@ -135,7 +150,7 @@ class PluginInstanceList(generics.ListCreateAPIView):
         return services.append_collection_template(response, template_data)
 
     def get_plugin_instances_queryset(self):
-        """Custom method to get the actual plugin instances' queryset."""
+        """Get the actual plugin instances' queryset."""
         user = self.request.user
         plugin = self.get_object()
         return PluginInstance.add_serializer_relations(
@@ -150,8 +165,9 @@ class AllPluginInstanceList(generics.ListAPIView):
     http_method_names = ["get"]
     serializer_class = PluginInstanceSerializer
 
+    @override
     def list(self, request, *args, **kwargs):
-        """Overriden to add a query list and document-level link relation to the response."""
+        """Add a query list and document-level link relation to the response."""
         response = super(AllPluginInstanceList, self).list(request, *args, **kwargs)
         # append query list
         query_list = [reverse("allplugininstance-list-query-search", request=request)]
@@ -160,10 +176,9 @@ class AllPluginInstanceList(generics.ListAPIView):
         links = {"plugins": reverse("plugin-list", request=request)}
         return services.append_collection_links(response, links)
 
+    @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is only comprised by the plugin
-        instances the user can see.
-        """
+        """Return the plugin instances the request user can see."""
         user = self.request.user
         return PluginInstance.add_serializer_relations(
             PluginInstance.filter_visible_to_user(PluginInstance.objects.all(), user)
@@ -177,10 +192,9 @@ class AllPluginInstanceListQuerySearch(generics.ListAPIView):
     serializer_class = PluginInstanceSerializer
     filterset_class = PluginInstanceFilter
 
+    @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is only comprised by the plugin
-        instances the user can see.
-        """
+        """Return the plugin instances the request user can see."""
         user = self.request.user
         return PluginInstance.add_serializer_relations(
             PluginInstance.filter_visible_to_user(PluginInstance.objects.all(), user)
@@ -198,14 +212,19 @@ class PluginInstanceDetail(generics.RetrieveUpdateDestroyAPIView):
         IsNotDeleteFSPluginInstance,
     )
 
+    @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to add a collection+json template to the response."""
+        """Return the plugin instance with a Collection+JSON template for its update."""
         response = super(PluginInstanceDetail, self).retrieve(request, *args, **kwargs)
         template_data = {"title": "", "status": ""}
         return services.append_collection_template(response, template_data)
 
+    @override
     def perform_update(self, serializer):
-        """Overriden to cancel this plugin instance and all its descendants' execution."""
+        """Cancel the instance and its descendants when the PUT asks to.
+
+        The serializer then saves the other fields the request changes.
+        """
         if serializer.validated_data.get("status") == "cancelled":
             cancelled = cancel_plugin_instance_tree(serializer.instance)
 
@@ -222,11 +241,13 @@ class PluginInstanceDetail(generics.RetrieveUpdateDestroyAPIView):
 
         super(PluginInstanceDetail, self).perform_update(serializer)
 
+    @override
     def destroy(self, request, *args, **kwargs):
-        """Overriden to cancel the plugin instance execution before deleting it. All the
-        descendant instances are also cancelled before they are deleted by the DB
-        CASCADE. Then asyncronously delete the plugin instance and its folder/files
-        from storage.
+        """Cancel the plugin instance if it is active, then delete it asynchronously.
+
+        The descendants of an active instance are all cancelled, those of an ended one
+        only when active. The deletion task removes the instance, its descendants
+        (DB CASCADE) and their folders and files in storage.
         """
         instance = self.get_object()
         cancelled = (
@@ -236,9 +257,9 @@ class PluginInstanceDetail(generics.RetrieveUpdateDestroyAPIView):
         )
 
         if not cancelled and getattr(cancelled, "status", None) != "cancelled":
-            # it had ended, or ended meanwhile, and keeps the status it ended with: its
-            # descendants still running go too, from an active status only (the list
-            # holds the instance itself too, as the request read it)
+            # it had ended or ended meanwhile, and keeps the status it ended with. Its
+            # running descendants go too, from an active status only. The list holds the
+            # instance itself too, as the request read it.
             cancel_plugin_instances(
                 [
                     inst
@@ -256,9 +277,7 @@ class PluginInstanceDetail(generics.RetrieveUpdateDestroyAPIView):
 
 
 class PluginInstanceDescendantList(generics.ListAPIView):
-    """A view for the collection of plugin instances that are a descendant of this plugin
-    instance.
-    """
+    """A view for the collection of a plugin instance and its descendants."""
 
     http_method_names = ["get"]
     serializer_class = PluginInstanceSerializer
@@ -267,23 +286,24 @@ class PluginInstanceDescendantList(generics.ListAPIView):
         IsOwnerOrChrisOrHasFeedPermissionReadOnlyOrPublicFeedReadOnly,
     )
 
+    @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the plugin instance descendants."""
+        """Return the queried plugin instance and its descendants."""
         queryset = self.get_descendants_queryset()
         return services.get_list_response(self, queryset)
 
+    @override
     def paginate_queryset(self, queryset):
-        """Overriden to fetch, with one query per relation, the related objects the
-        serializer reads for the descendants in the page only. Joining them in the walk
-        that finds the descendants would cost a join at every visited node instead.
-        """
+        """Fetch the related objects the serializer reads, for the page only."""
         page = super(PluginInstanceDescendantList, self).paginate_queryset(queryset)
+        # one query per relation. Joining them in the walk that finds the descendants
+        # would cost a join at every visited node instead.
         if page is not None:
             PluginInstance.prefetch_serializer_relations(page)
         return page
 
     def get_descendants_queryset(self):
-        """Custom method to get the actual descendants queryset."""
+        """Get the actual descendants queryset."""
         instance = self.get_object()
         return self.filter_queryset(instance.get_descendant_instances())
 
@@ -298,16 +318,22 @@ class PluginInstanceSplitList(generics.ListCreateAPIView):
         IsOwnerOrChrisOrHasFeedPermissionReadOnlyOrPublicFeedReadOnly,
     )
 
+    @override
     def perform_create(self, serializer):
-        """Overriden to associate a plugin instance and a list of newly created
-        'pl-topologicalcopy' plugin instance ids with the newly created split before
-        first saving to the DB.
+        """Create a 'pl-topologicalcopy' instance per regex of the filter.
+
+        An empty filter gives one instance with no filter. Each new instance takes the
+        queried instance as its input. It runs now, waits for that one or is cancelled
+        (``run_if_ready``). The split records the new instances' ids.
         """
-        user = self.request.user
+        user = request_user(self.request)
         instance = self.get_object()
         plg_topologcopy = Plugin.objects.filter(meta__name="pl-topologicalcopy").first()
+        if plg_topologcopy is None:  # the serializer checks it when a resource is named
+            raise ValidationError([NO_TOPOLOGICALCOPY])
 
         cr_name = serializer.validated_data.pop("compute_resource_name", "")
+        compute_resource: ComputeResource | None
         if cr_name:
             compute_resource = plg_topologcopy.compute_resources.get(name=cr_name)
         else:
@@ -344,10 +370,12 @@ class PluginInstanceSplitList(generics.ListCreateAPIView):
             plugin_inst=instance, created_plugin_inst_ids=",".join(created_plg_inst_ids)
         )
 
+    @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return the list of splits for the queried plugin instance.
-        A document-level link relation and a collection+json template are also added
-        to the response.
+        """Return the splits of the queried plugin instance.
+
+        The response also links to that instance. Its Collection+JSON template lists the
+        fields of a new split.
         """
         queryset = self.get_splits_queryset()
         response = services.get_list_response(self, queryset)
@@ -364,7 +392,7 @@ class PluginInstanceSplitList(generics.ListCreateAPIView):
         return services.append_collection_template(response, template_data)
 
     def get_splits_queryset(self):
-        """Custom method to get the actual splits queryset."""
+        """Get the actual splits queryset."""
         instance = self.get_object()
         return self.filter_queryset(instance.splits.all())
 
@@ -390,15 +418,14 @@ class PluginInstanceParameterList(generics.ListAPIView):
         IsOwnerOrChrisOrHasFeedPermissionReadOnlyOrPublicFeedReadOnly,
     )
 
+    @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list with all the parameter values used by the queried
-        plugin instance.
-        """
+        """List all the parameter values used by the queried plugin instance."""
         queryset = self.get_parameters_queryset()
         return services.get_list_response(self, queryset)
 
     def get_parameters_queryset(self):
-        """Custom method to get a queryset with all the parameters regardless of their type."""
+        """Get a queryset with all the parameters regardless of their type."""
         instance = self.get_object()
         return self.filter_queryset(instance.get_parameter_instances())
 

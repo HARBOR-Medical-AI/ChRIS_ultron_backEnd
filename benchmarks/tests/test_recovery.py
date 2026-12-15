@@ -1,5 +1,6 @@
-"""Tests for benchmarks.recovery — health and quiescence waits, and API recovery after a
-Locust step.
+"""Tests for benchmarks.recovery.
+
+They cover the health and quiescence waits, and API recovery after a Locust step.
 """
 
 import json
@@ -61,11 +62,11 @@ def test_quiescence_waits_until_counts_drop():
 def test_quiescence_takes_a_count_that_failed_for_not_settled():
     before = {"feeds": 2, "instances": 3}
     seq = iter([None, {"feeds": 2, "instances": 3}])
-    assert not wait_for_quiescence(lambda: None, before, timeout_s=0.0)  # nosec B101 - pytest assertion
+    assert not wait_for_quiescence(lambda: None, before, timeout_s=0.0)
     settled = wait_for_quiescence(
         lambda: next(seq), before, timeout_s=1.0, interval_s=0.001
     )
-    assert settled  # nosec B101 - pytest assertion
+    assert settled
 
 
 def test_quiescence_times_out_when_counts_stay_high():
@@ -82,11 +83,11 @@ def test_quiescence_checks_at_least_once_even_with_zero_timeout():
     )
 
 
-# -- API recovery after a Locust step -------------------------------------------------------
+# -- API recovery after a Locust step --------------------------------------------------
 
 
 class FakeClock:
-    """A clock that only moves when someone sleeps, or when a burst takes ``burst_s``."""
+    """A clock that moves only when someone sleeps, or a burst takes ``burst_s``."""
 
     def __init__(self, burst_s=0.5):
         self.now = 1000.0
@@ -100,7 +101,7 @@ class FakeClock:
 
 
 def bursts(clock, *statuses):
-    """A probe that returns the given bursts in turn (the last one forever)."""
+    """Build a probe that returns the given bursts in turn (the last one forever)."""
     seq = list(statuses)
 
     def probe():
@@ -115,10 +116,10 @@ def pool(pid, checked_out):
 
 
 def test_all_ok_needs_a_burst_of_2xx():
-    assert all_ok([200, 204])  # nosec B101 - pytest assertion
-    assert not all_ok([200, 500])  # nosec B101 - pytest assertion
-    assert not all_ok([200, None])  # nosec B101 - pytest assertion
-    assert not all_ok([])  # nosec B101 - pytest assertion
+    assert all_ok([200, 204])
+    assert not all_ok([200, 500])
+    assert not all_ok([200, None])
+    assert not all_ok([])
 
 
 def test_probe_recovery_passes_on_a_healthy_first_burst():
@@ -127,9 +128,9 @@ def test_probe_recovery_passes_on_a_healthy_first_burst():
         bursts(clock, [200] * 4), window_s=60, clock=clock, sleep=clock.sleep
     )
 
-    assert result["recovered"] and result["seconds"] == 0.0  # nosec B101 - pytest assertion
+    assert result["recovered"] and result["seconds"] == 0.0
     only_round = {"t": 0.0, "statuses": {"200": 4}, "ok": True}
-    assert result["rounds"] == [only_round]  # nosec B101 - pytest assertion
+    assert result["rounds"] == [only_round]
 
 
 def test_probe_recovery_waits_for_every_request_of_a_burst():
@@ -143,9 +144,9 @@ def test_probe_recovery_waits_for_every_request_of_a_burst():
     )
 
     # after two failed rounds
-    assert result["recovered"] and result["seconds"] == 11.0  # nosec B101 - pytest assertion
+    assert result["recovered"] and result["seconds"] == 11.0
     oks = [r["ok"] for r in result["rounds"]]
-    assert oks == [False, False, True]  # nosec B101 - pytest assertion
+    assert oks == [False, False, True]
 
 
 def test_probe_recovery_gives_up_after_the_window():
@@ -154,9 +155,9 @@ def test_probe_recovery_gives_up_after_the_window():
         bursts(clock, [500]), window_s=20, interval_s=5, clock=clock, sleep=clock.sleep
     )
 
-    assert not result["recovered"] and result["seconds"] is None  # nosec B101 - pytest assertion
-    # rounds at 0, 5.5, 11, 16.5 and 22 s
-    assert len(result["rounds"]) == 5  # nosec B101 - pytest assertion
+    assert not result["recovered"] and result["seconds"] is None
+    # five rounds 5.5 s apart, from 0 to 22 s
+    assert len(result["rounds"]) == 5
 
 
 def test_probe_recovery_needs_every_pool_back_after_the_burst():
@@ -178,12 +179,12 @@ def test_probe_recovery_needs_every_pool_back_after_the_burst():
         sleep=clock.sleep,
     )
 
-    assert result["recovered"]  # nosec B101 - pytest assertion
-    assert result["rounds"][0]["checked_out"] == {"1": 0, "2": 10}  # nosec B101 - pytest assertion
-    assert not result["rounds"][0]["ok"]  # nosec B101 - pytest assertion
-    assert result["rounds"][1]["ok"]  # nosec B101 - pytest assertion
+    assert result["recovered"]
+    assert result["rounds"][0]["checked_out"] == {"1": 0, "2": 10}
+    assert not result["rounds"][0]["ok"]
+    assert result["rounds"][1]["ok"]
     # each round reads only what the workers logged after its burst ended
-    assert seen == [1000.5, 1000.5 + 6 + 5 + 0.5]  # nosec B101 - pytest assertion
+    assert seen == [1000.5, 1000.5 + 6 + 5 + 0.5]
 
 
 def test_probe_recovery_records_the_pools_of_a_failed_round():
@@ -203,10 +204,10 @@ def test_probe_recovery_records_the_pools_of_a_failed_round():
         sleep=clock.sleep,
     )
 
-    assert not result["recovered"]  # nosec B101 - pytest assertion
-    assert result["rounds"][0]["checked_out"] == {"1": 10, "2": 0}  # nosec B101 - pytest assertion
+    assert not result["recovered"]
+    assert result["rounds"][0]["checked_out"] == {"1": 10, "2": 0}
     # logged since the round started, no settling
-    assert seen == [1000.0]  # nosec B101 - pytest assertion
+    assert seen == [1000.0]
 
 
 def test_probe_recovery_needs_every_worker_to_report():
@@ -221,7 +222,7 @@ def test_probe_recovery_needs_every_worker_to_report():
         sleep=clock.sleep,
     )
 
-    assert not result["recovered"]  # nosec B101 - pytest assertion
+    assert not result["recovered"]
 
 
 def test_parse_pool_stats_keeps_the_latest_line_of_each_worker():
@@ -236,7 +237,7 @@ def test_parse_pool_stats_keeps_the_latest_line_of_each_worker():
     )
 
     expected = {9: {"pid": 9, "checked_out": 0}, 10: {"pid": 10, "checked_out": 0}}
-    assert parse_pool_stats(log) == expected  # nosec B101 - pytest assertion
+    assert parse_pool_stats(log) == expected
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -253,12 +254,12 @@ def test_http_burst_reports_each_request():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     try:
-        assert http_burst(url, 4, timeout=5) == [200] * 4  # nosec B101 - pytest assertion
+        assert http_burst(url, 4, timeout=5) == [200] * 4
     finally:
         server.shutdown()
         server.server_close()
     # nothing listens on that port any more
-    assert http_burst(url, 2, timeout=1) == [None, None]  # nosec B101 - pytest assertion
+    assert http_burst(url, 2, timeout=1) == [None, None]
 
 
 class FakeChrisDocker:
@@ -293,9 +294,9 @@ def test_api_recovery_checks_the_pools_when_workers_log_them(monkeypatch):
         "http://chris:8000/api/v1/", docker, window_s=60, stats_interval_s=5, workers=2
     )
 
-    assert result["recovered"] and result["pools_checked"]  # nosec B101 - pytest assertion
-    assert result["connections"][0]["count"] == 20  # nosec B101 - pytest assertion
-    assert docker.since and docker.since[0] is not None  # nosec B101 - pytest assertion
+    assert result["recovered"] and result["pools_checked"]
+    assert result["connections"][0]["count"] == 20
+    assert docker.since and docker.since[0] is not None
 
 
 def test_api_recovery_without_pool_stats_relies_on_the_bursts(monkeypatch):
@@ -305,5 +306,5 @@ def test_api_recovery_without_pool_stats_relies_on_the_bursts(monkeypatch):
 
     result = api_recovery("http://chris:8000/api/v1/", docker, window_s=60)
 
-    assert result["recovered"] and not result["pools_checked"]  # nosec B101 - pytest assertion
-    assert docker.since == []  # nosec B101 - pytest assertion
+    assert result["recovered"] and not result["pools_checked"]
+    assert docker.since == []

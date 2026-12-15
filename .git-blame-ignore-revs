@@ -1,0 +1,6 @@
+# Commits that blame skips: they changed the layout of the code, not what it does.
+# GitHub's blame view reads this file. Locally:
+#   git blame --ignore-revs-file .git-blame-ignore-revs <file>
+
+# Format every Python file with Ruff's default style and fix docstring layout (#759)
+6a1eca91d8085e31da67baf4fb5a71d5b2da76cb

@@ -1,11 +1,17 @@
-"""Typed benchmark configuration: the ``matrix.yml`` loader and the workload-plugin pin
-loader (no logic).
+"""Typed benchmark configuration: the ``matrix.yml`` and workload-plugin pin loaders.
 
-A *tier* (smoke / default / full, plus the aging-grow / aging-probe pair) defines a
-baseline workload, the escalation axes per topology (with binary caps), repetition
-count, failure thresholds and the poll cadence. The escalation engine walks
-``topology_axes``; the runner overrides the matching baseline field with the current
-level to build a ``ScenarioParams``.
+The module holds no benchmark logic: it reads, checks and fingerprints the
+configuration.
+
+A *tier* (smoke / default / full, plus the aging-grow / aging-probe pair) defines:
+
+- a baseline workload;
+- the escalation axes per topology (with binary caps);
+- the repetition count and failure thresholds;
+- the poll cadence.
+
+The escalation engine walks ``topology_axes``. The runner overrides the matching
+baseline field with the current level to build a ``ScenarioParams``.
 
 The *pin* is the chrisomatic file ``just bench-start`` registers the workload plugins
 from; the runner checks CUBE's registrations against the same file.
@@ -32,8 +38,8 @@ PIN_FIELDS = ("name", "version", "dock_image")
 #: scenario fields an axis may escalate (must be attribute names on Baseline)
 ESCALATABLE_AXES = ("depth", "branches", "layers", "merges", "feeds", "file_count")
 
-#: escalation multiplier per axis. Most axes double (1, 2, 4, 8 …); file_count goes by
-#: decade (1, 10, 100, 1000, …) per the issue ("Varying file count- 1, 10, 100, etc.").
+#: escalation multiplier per axis. Most axes double (1 → 2 → 4 → 8 …). The file count
+#: goes by decade (1 → 10 → 100 → 1000 …), as the issue's "Varying file count" asks.
 AXIS_STEP = {"file_count": 10}
 
 
@@ -76,9 +82,10 @@ class PluginPin:
 
 @dataclass(frozen=True)
 class PluginPins:
-    """The workload plugins a chrisomatic file pins, and which file it was: ``path`` is
-    relative to the repository root, so it reads the same on the host and in the
-    benchmark container.
+    """The workload plugins a chrisomatic file pins, and which file it was.
+
+    ``path`` is relative to the repository root, so it reads the same on the host and
+    in the benchmark container.
     """
 
     path: str
@@ -102,20 +109,22 @@ class Tier:
 
 
 def _canonical(value):
-    """Normalize numeric types so equal workloads hash equally: YAML may load ``0``
-    where the CLI produces ``0.0`` (json.dumps would render them differently).
-    """
+    """Normalize numeric types so equal workloads hash equally."""
     if isinstance(value, dict):
         return {k: _canonical(v) for k, v in value.items()}
 
+    # YAML may load 0 where the CLI produces 0.0, which json.dumps would render
+    # differently
     if isinstance(value, float) and value.is_integer():
         return int(value)
     return value
 
 
 def tier_fingerprint(tier: Tier) -> dict:
-    """Canonical identity of the *effective* workload (after CLI filters/overrides),
-    recorded with every run so runs can be checked for comparability later.
+    """Return the canonical identity of the *effective* workload.
+
+    That is the workload after CLI filters/overrides. It is recorded with every run so
+    runs can be checked for comparability later.
 
     ``workload`` fields change what is measured — a hash mismatch means two runs are
     not comparable. ``thresholds`` and ``repeat`` only change verdicts/statistics, so
@@ -184,14 +193,15 @@ def load_tier(name: str, path: "str | Path | None" = None) -> Tier:
 
 
 def load_pins(path: "str | Path | None" = None) -> PluginPins:
-    """Load the pinned workload plugins from a chrisomatic file: the entries of its
-    ``cube.plugins`` that are mappings, each with a name, version and dock_image (a bare
-    image or name pins nothing). ``path`` is a file name in ``benchmarks/chrisomatic/``,
-    as ``just bench-start`` takes it, or a path.
+    """Load the pinned workload plugins from a chrisomatic file.
 
-    chrisomatic reads the file as StrictYAML, where every value is a string; so does this,
-    since PyYAML's ``safe_load`` would read the ``on:`` key as ``True`` and a version like
-    ``1.10`` as the float ``1.1``.
+    They are the entries of its ``cube.plugins`` that are mappings, each with a name,
+    version and dock_image. A bare image or name pins nothing. ``path`` is a file name
+    in ``benchmarks/chrisomatic/``, as ``just bench-start`` takes it, or a path.
+
+    chrisomatic reads the file as StrictYAML, where every value is a string. This loader
+    does too, because PyYAML's ``safe_load`` would read the ``on:`` key as ``True``. It
+    would also read a version like ``1.10`` as the float ``1.1``.
     """
     path = Path(path) if path else DEFAULT_PINS
 

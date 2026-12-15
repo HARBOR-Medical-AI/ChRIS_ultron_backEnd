@@ -2,7 +2,6 @@ import logging
 from unittest import mock
 
 from django.test import TestCase
-from django.contrib.auth.models import User
 from userfiles.models import UserFile
 
 

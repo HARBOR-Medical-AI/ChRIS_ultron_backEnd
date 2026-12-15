@@ -1,28 +1,34 @@
 """The shared cache and the coordination helpers built on it.
 
-``CACHES['default']`` is Django's ``RedisCache`` on a Redis-protocol server of its own
-(``chris-cache`` in the compose stacks, a Dragonfly) apart from the Celery broker's: it
-evicts when it is full and starts empty after a restart so whatever it holds may go
-missing at any time. All coordination keys created by these helpers expire automatically.
-Do not call cache.clear(): it deletes every key in this cache's Redis logical database,
-not just keys with this application's prefix (Redis/Dragonfly FLUSHDB). The settings take
-the server from a URL (``CACHE_URL`` in production) and move its credentials into
-``OPTIONS`` with ``split_credentials``.
+``CACHES['default']`` is Django's ``RedisCache`` on a Redis-protocol server of its own.
+In the compose stacks it is ``chris-cache``, a Dragonfly apart from the Celery broker's.
+It evicts when it is full and starts empty after a restart. So whatever it holds may go
+missing at any time. All coordination keys created by these helpers expire
+automatically. Do not call cache.clear(): it deletes every key in this cache's Redis
+logical database, not just keys with this application's prefix (Redis/Dragonfly
+FLUSHDB). The settings take the server from a URL (``CACHE_URL`` in production). They
+move its credentials into ``OPTIONS`` with ``split_credentials``.
 
 The helpers, all safe to call from any thread or process:
 
 - ``acquire_lock`` / ``release_lock``: a lock held until released or for ``ttl`` seconds
-- ``mark_once`` / ``clear_mark``: true for the first caller in a window of ``ttl`` seconds
+- ``mark_once`` / ``clear_mark``: true for the first caller in a window of ``ttl``
+  seconds
 - ``acquire_slot`` / ``release_slot``: a bounded counter, at most ``ceiling`` leases of
   ``ttl`` seconds each, so a lease its holder never releases frees itself
 
-They fail open. When the cache does not answer or refuses a command they go ahead as if
-it had granted it, so whatever a lock or marker guards must stay correct when it runs
-twice. When it does not answer they also log the degraded mode, again every few minutes
-while it lasts, and stop trying for a few seconds, after which one call tries it while the
-others go on skipping it. A release or a clear that cannot reach the cache is kept and the
-process's next helper calls after the cache answers again replay it, a bounded batch each;
-a process that makes no further call leaves it to its TTL.
+``acquire_lock`` returns a ``Lease``, or None when another holder has the lock. A
+release returns whether this call freed the lock or slot. A lock that has expired and
+changed hands since is not freed.
+
+They fail open. When the cache does not answer or refuses a command, they go ahead as
+if it had granted it. An acquire then returns a degraded ``Lease``: the caller goes
+ahead as if it held the lock. So whatever a lock or marker guards must stay correct
+when it runs twice. When the cache does not answer, they also log the degraded mode,
+again every few minutes while it lasts. They stop trying for a few seconds. Then one
+call tries it while the others keep skipping it. A release or a clear that cannot reach
+the cache is kept. Once the cache answers again, the process's next helper calls replay
+it, a bounded batch each. A process that makes no further call leaves it to its TTL.
 """
 
 import contextlib
@@ -35,6 +41,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import parse_qs, parse_qsl, unquote, urlencode, urlsplit
 
 import redis
@@ -59,7 +66,7 @@ MAX_SOCKET_TIMEOUT = 5.0
 # The scripts return integers only and stay within Lua 5.1 (real Redis) as well as the
 # 5.4 that Dragonfly runs. Dragonfly runs a script only on the keys it declares.
 _RELEASE_LOCK = Script(
-    None,
+    None,  # type: ignore[arg-type]  # each call names its client
     b"""
 if redis.call('GET', KEYS[1]) == ARGV[1] then
   return redis.call('DEL', KEYS[1])
@@ -68,11 +75,11 @@ return 0
 """,
 )
 
-# A sorted set of leases scored by their expiry in server milliseconds: drop the expired
-# ones, admit when fewer than the ceiling (ARGV[1]) are left and keep the set as long as
-# its longest lease.
+# A sorted set of leases, scored by their expiry in server milliseconds. Drop the
+# expired ones, and admit when fewer than the ceiling (ARGV[1]) are left. Keep the set
+# as long as its longest lease.
 _ACQUIRE_SLOT = Script(
-    None,
+    None,  # type: ignore[arg-type]  # each call names its client
     b"""
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
@@ -87,7 +94,7 @@ return 1
 """,
 )
 
-# both of them, for the start-up check to load whatever replaces the names above in a test
+# both, for the start-up check to load whatever replaces the names above in a test
 _SCRIPTS = (_RELEASE_LOCK, _ACQUIRE_SLOT)
 
 # the cache does not answer: a connection or a reply failed, or timed out
@@ -105,10 +112,10 @@ _RELEASE_OPS = {"lock": "release_lock", "slot": "release_slot", "mark": "clear_m
 class Lease:
     """A lock or slot this process acquired.
 
-    ``degraded`` is true when the cache did not answer the acquire or refused it so
-    the caller goes ahead without the guarantee. ``token`` is None when the acquire
-    sent nothing, the helpers being in their pause after a failure; otherwise the
-    release removes the lease by its token which also covers a write the server applied
+    ``degraded`` is true when the cache did not answer the acquire or refused it. The
+    caller then goes ahead without the guarantee. ``token`` is None when the acquire
+    sent nothing, the helpers being in their pause after a failure. Otherwise the
+    release removes the lease by its token. That also covers a write the server applied
     after its reply timed out.
     """
 
@@ -119,13 +126,7 @@ class Lease:
 
 
 def acquire_lock(name, ttl):
-    """Take the lock ``name`` for ``ttl`` seconds (at most, ``release_lock`` frees it
-    sooner).
-
-    Returns a ``Lease`` or None when another holder has the lock. When the cache does
-    not answer or refuses the command returns a degraded ``Lease``: the caller goes ahead
-    as if it held the lock.
-    """
+    """Take an expiring named lock, and return a Lease or None if another holds it."""
     px = _milliseconds(ttl)
     key = _cache().make_key(f"lock:{name}")
     token = _new_token()
@@ -134,18 +135,16 @@ def acquire_lock(name, ttl):
 
 
 def release_lock(lease):
-    """Release a lock ``acquire_lock`` returned unless it has expired and changed hands
-    since.
-
-    Returns whether this call freed the lock.
-    """
+    """Release a lock unless it changed hands, and return whether this call freed it."""
     return _release(lease, "lock")
 
 
 def mark_once(key, ttl, token=None):
-    """Whether this is the first call for ``key`` in the last ``ttl`` seconds (since a
-    ``clear_mark``). True when the cache does not answer or refuses the command. With a
-    ``token`` (a string) the mark is that token's: ``clear_mark`` clears it only with it.
+    """Return whether this is the first call for ``key`` in the last ``ttl`` seconds.
+
+    The window starts over at a ``clear_mark``. It returns true when the cache does not
+    answer or refuses the command. With a ``token`` (a string) the mark is that
+    token's: ``clear_mark`` clears it only with it.
     """
     px = _milliseconds(ttl)
     cache_key = _cache().make_key(f"mark:{key}")
@@ -157,24 +156,22 @@ def mark_once(key, ttl, token=None):
 
 
 def clear_mark(key, token=None):
-    """Let the next ``mark_once`` for ``key`` return true; with a ``token``, only if the mark
-    is still the one ``mark_once`` set with it, and not a later caller's.
-
-    A clear without a token that an outage kept for later is replayed without one, so it
-    can end a window that another caller opened once the cache answered again: that
-    caller's work then runs twice at worst. One with a token is replayed with it.
-    """
+    """Clear a mark, so that the next ``mark_once`` for its key returns true."""
+    # With a token, it clears the mark only if mark_once set it with that token. A later
+    # caller's mark stays.
     clear = ("mark", _cache().make_key(f"mark:{key}"), token)
+    # An outage keeps a clear for replay, with its token if it has one. One without a
+    # token may then end a window that another caller opened after the outage. That
+    # caller's work then runs twice at worst.
     _call("clear_mark", lambda client: _apply(client, *clear), defer=clear)
 
 
 def acquire_slot(name, ceiling, ttl):
-    """Take one of the ``ceiling`` slots of ``name`` for ``ttl`` seconds (at most,
-    ``release_slot`` frees it sooner).
+    """Take one of the ``ceiling`` slots of ``name`` for at most ``ttl`` seconds.
 
-    Returns a ``Lease``, or None when all of them are taken. When the cache does not
-    answer or refuses the script returns a degraded ``Lease``: the caller goes ahead
-    without the bound.
+    ``release_slot`` frees it sooner. Returns a ``Lease``, or None when all of them are
+    taken. When the cache does not answer or refuses the script, it returns a degraded
+    ``Lease``: the caller goes ahead without the bound.
     """
     if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling < 1:
         raise ValueError(f"ceiling must be a positive integer, not {ceiling!r}")
@@ -193,7 +190,7 @@ def acquire_slot(name, ceiling, ttl):
 
 
 def release_slot(lease):
-    """Release a slot ``acquire_slot`` returned. Returns whether this call freed it."""
+    """Release a slot from ``acquire_slot``, and return whether this call freed it."""
     return _release(lease, "slot")
 
 
@@ -202,17 +199,23 @@ CREDENTIAL_PARAMETERS = ("username", "password", "ssl_password")
 
 
 def split_credentials(location):
-    """A cache ``LOCATION`` (one URL or several, split at ``;`` and ``,`` as ``RedisCache``
-    splits them) without its credentials, and those credentials as the ``OPTIONS`` that
-    redis-py takes them from when the URL has none: ``username`` and ``password`` from the
-    URL's user part, and the credentials redis-py also reads from its query string, read
-    as it reads them (the first of a repeated parameter, decoded twice).
+    """Split the credentials out of a cache ``LOCATION``, into ``OPTIONS``.
 
-    Celery's settings dump (``celery report``, ``inspect conf``) masks the value of a key
-    named like a password, such as ``OPTIONS['password']``, but not a password inside the
-    cache's ``LOCATION``; a user name shows either way. Raises ``ImproperlyConfigured``
-    when a URL cannot be parsed, without quoting it, and when the servers have different
-    credentials: one ``OPTIONS`` serves them all.
+    The ``LOCATION`` is one URL or several, split at ``;`` and ``,`` as ``RedisCache``
+    splits them. The result is a pair. The first is the ``LOCATION`` without its
+    credentials, its URLs joined by commas. The second is the credentials, as the
+    ``OPTIONS`` redis-py takes them from when a URL has none. The credentials are the
+    URL's user name and password, and those redis-py reads from its query string. Those
+    in the query string are read as redis-py reads them: the first of a repeated
+    parameter, decoded twice.
+
+    Celery's settings dump (``celery report``, ``inspect conf``) masks the value of a
+    key named like a password, such as ``OPTIONS['password']``. It does not mask a
+    password inside the cache's ``LOCATION``, and a user name shows either way.
+
+    Raises ``ImproperlyConfigured`` when a URL cannot be parsed, without quoting it. It
+    also raises when the servers have different credentials: one ``OPTIONS`` serves
+    them all.
     """
     servers, found = [], set()
 
@@ -243,7 +246,7 @@ def split_credentials(location):
         rest = [(k, v) for k, v in query if k not in CREDENTIAL_PARAMETERS]
 
         if "@" in parts.netloc or len(rest) < len(query):
-            # by hand: urlunsplit drops the // of a unix:// URL whose netloc is now empty
+            # by hand: urlunsplit drops a unix:// URL's // when its netloc is now empty
             server = (
                 f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}{parts.path}"
                 f"{'?' + urlencode(rest) if rest else ''}"
@@ -261,28 +264,30 @@ def split_credentials(location):
 
 
 def set_location(cache_settings, location):
-    """Point ``cache_settings`` (an entry of ``CACHES``) at ``location``, with the URL's
-    credentials moved into its ``OPTIONS`` (``split_credentials``).
-    """
+    """Point a CACHES entry at a URL, and move the URL's credentials to its options."""
     cache_settings["LOCATION"], credentials = split_credentials(location)
     cache_settings["OPTIONS"] = {**cache_settings.get("OPTIONS", {}), **credentials}
 
 
 def verify_cache_connection(cache_settings, broker_url=None):
-    """Check ``CACHES['default']`` at start-up like ``verify_storage_connection`` checks the
-    storage.
+    """Check ``CACHES['default']`` at start-up, as ``verify_storage_connection`` does.
 
-    Raises ``ImproperlyConfigured`` when the configuration is wrong: another backend than
-    Django's ``RedisCache``, no server or an empty one, a URL redis-py cannot parse or use,
-    no logical database in it, retries or a socket timeout outside (0, MAX_SOCKET_TIMEOUT]
-    in its query string, the Celery broker's host and port as written (names are not
-    resolved, so an IP address or an alias gets past this), a refused password, a database
-    the server does not have, or a server that refuses the helpers' scripts. Only logs a
-    warning when the server does not answer, so that CUBE starts while it is down and the
-    helpers fail open, or when it refuses the scripts because it is full. That warning
-    covers most TLS mistakes (a refused certificate, or a scheme the server does not
-    speak), but a TLS-only Dragonfly answers the password of a plain-text URL with an
-    error, which raises. Says nothing otherwise.
+    It raises ``ImproperlyConfigured`` when the configuration is wrong:
+
+    - another backend than Django's ``RedisCache``
+    - no server, or an empty one
+    - a URL redis-py cannot parse or use, or no logical database in it
+    - retries, or a socket timeout outside (0, MAX_SOCKET_TIMEOUT] in its query string
+    - the Celery broker's host and port as written: names are not resolved, so an IP
+      address or an alias gets past this
+    - a refused password, or a database the server does not have
+    - a server that refuses the helpers' scripts
+
+    It only logs a warning when the server does not answer, so CUBE starts while it is
+    down and the helpers fail open. That warning covers most TLS mistakes: a refused
+    certificate, or a scheme the server does not speak. But a TLS-only Dragonfly answers
+    the password of a plain-text URL with an error, which raises. It also only warns
+    when the server refuses the scripts because it is full. Otherwise it says nothing.
     """
     backend = cache_settings.get("BACKEND", "")
 
@@ -300,8 +305,10 @@ def verify_cache_connection(cache_settings, broker_url=None):
     location = cache_settings.get("LOCATION", "")
 
     # split as RedisCache does; the helpers write to the first server
-    servers = (
-        location if isinstance(location, (list, tuple)) else re.split("[;,]", location)
+    servers: list[str] = (
+        list(location)
+        if isinstance(location, (list, tuple))
+        else re.split("[;,]", location)
     )
 
     if not servers or not all(servers):
@@ -329,9 +336,9 @@ def verify_cache_connection(cache_settings, broker_url=None):
 
     where = _describe(params)
 
-    # the settings' OPTIONS hold the retries at 0 under retry_on_timeout, but a retry here
-    # replaces them, and redis-py parses retry_on_error into a list of characters with
-    # which a failed call raises TypeError
+    # the settings' OPTIONS hold the retries at 0 under retry_on_timeout, but a retry
+    # here replaces them. Also, redis-py parses retry_on_error into a list of
+    # characters, with which a failed call raises TypeError
     if (
         "retry" in params
         or params.get("retry_on_timeout")
@@ -369,7 +376,7 @@ def verify_cache_connection(cache_settings, broker_url=None):
     client = RedisCacheClient(servers, **options)
     connection = client.get_client(write=True)
 
-    # KEY_PREFIX, VERSION and KEY_FUNCTION make the check's keys as they make the helpers'
+    # KEY_PREFIX, VERSION and KEY_FUNCTION make the check's keys like the helpers'
     make_key = backend_class(location, cache_settings).make_key
 
     try:
@@ -397,16 +404,21 @@ def verify_cache_connection(cache_settings, broker_url=None):
 
 
 def _check_scripts(client, make_key, where):
-    """Load both scripts and run them once, as the helpers would, on keys of the check's own
-    that expire within a second and sit among the helpers' keys: a server that refuses
-    them (an ACL without SCRIPT LOAD, SCRIPT EXISTS, which a replay's pipeline asks,
-    EVALSHA, TIME or the helpers' keys, a provider that blocks scripts) stops start-up
-    here rather than leaving every helper to fail open later. The explicit load matters:
-    a server that holds the scripts already runs them without one, until its next restart
-    empties its script cache. A Dragonfly that is full refuses them too and only warns:
-    it may evict, or empty, by the time the helpers need it. Redis and Valkey run them
-    even when full, since a script that has written may go on writing and the first write
-    here only deletes.
+    """Load both scripts and run them once, as the helpers would.
+
+    They run on keys of the check's own, which expire within a second and sit among the
+    helpers' keys. A server that refuses them stops start-up here, rather than leaving
+    every helper to fail open later. It may have:
+
+    - an ACL that denies SCRIPT LOAD or SCRIPT EXISTS (which a replay's pipeline asks)
+    - an ACL that denies EVALSHA, TIME or the helpers' keys
+    - a provider that blocks scripts
+
+    The explicit load matters. A server that holds the scripts already runs them
+    without one, until its next restart empties its script cache. A full Dragonfly
+    refuses them too, and then the check only warns. By the time the helpers need it,
+    it may evict or empty. Redis and Valkey run them even when full. Each script's first
+    write only deletes, and a script that has written may go on writing.
     """
     key = make_key(f"core.cache:start-up-check:{_new_token()}")
     token = _new_token()
@@ -419,7 +431,7 @@ def _check_scripts(client, make_key, where):
         _RELEASE_LOCK(keys=[f"{key}:lock"], args=[token], client=client)
         client.zrem(key, token)
     except redis.exceptions.ResponseError as e:
-        # a script refused between its ZADD and PEXPIREAT leaves a key that never expires
+        # a script refused between ZADD and PEXPIREAT leaves a key that never expires
         with contextlib.suppress(redis.exceptions.RedisError):
             client.zrem(key, token)
 
@@ -438,10 +450,10 @@ def _check_scripts(client, make_key, where):
 
 
 def _out_of_memory(error):
-    """Whether an error reply refused a write for want of memory: Dragonfly answers
-    ``-ERR Out of memory``, a plain ``ResponseError`` (inside the script's error when a
-    script ran the write); redis-py raises Redis's ``-OOM`` as ``OutOfMemoryError``.
-    """
+    """Return whether an error reply refused a write for want of memory."""
+    # Dragonfly answers -ERR Out of memory as a plain ResponseError. When a script ran
+    # the write, that reply is inside the script's error. redis-py raises Redis's -OOM
+    # as OutOfMemoryError.
     return (
         isinstance(error, redis.exceptions.OutOfMemoryError)
         or "out of memory" in str(error).lower()
@@ -449,12 +461,13 @@ def _out_of_memory(error):
 
 
 class _CacheHealth:
-    """What this process knows about the shared cache. When the cache stops answering the
-    helpers skip it for RETRY_AFTER seconds. Then one call tries it while the others go on
-    skipping it until that call's outcome is known (or another RETRY_AFTER has passed), so
-    a hung cache costs one socket timeout per pause rather than one per caller. The
-    releases and clears that could not be sent wait here and go out once the cache answers
-    again.
+    """What this process knows about the shared cache.
+
+    When the cache stops answering, the helpers skip it for RETRY_AFTER seconds. Then
+    one call tries it. The others go on skipping it until that call's outcome is known,
+    or another RETRY_AFTER has passed. So a hung cache costs one socket timeout per
+    pause rather than one per caller. The releases and clears that could not be sent
+    wait here. They go out once the cache answers again.
     """
 
     #: seconds the helpers stop trying after the cache failed to answer
@@ -473,16 +486,17 @@ class _CacheHealth:
 
     def reset(self):
         self._lock = threading.Lock()
-        self._pending = deque(maxlen=self.MAX_PENDING)
-        self._down_since = None
+        self._pending: deque[tuple[Any, ...]] = deque(maxlen=self.MAX_PENDING)
+        self._down_since: float | None = None
         self._tripped_at = 0.0
         self._warned_at = 0.0
         self._failed_open = 0
         self._refusals_logged = {}
 
     def available(self):
-        """Whether a call may try the cache: any call while it answers, one call per
-        RETRY_AFTER while it does not.
+        """Return whether a call may try the cache.
+
+        Any call may while it answers, and one call per RETRY_AFTER while it does not.
         """
         if self._down_since is None:
             return True
@@ -496,7 +510,7 @@ class _CacheHealth:
             if now < self._tripped_at + self.RETRY_AFTER:
                 return False
 
-            # this call is the trial: the pause starts over for the others until it reports
+            # this call is the trial: the others pause again until it reports
             self._tripped_at = now
             return True
 
@@ -505,16 +519,18 @@ class _CacheHealth:
             self._failed_open += 1
 
     def failed(self, op, error):
-        """A call found the cache not answering: the first of an outage says so, and then one
-        every REPEAT_WARNING_AFTER while it lasts (only one call per RETRY_AFTER tries the
-        cache meanwhile, so this sees the outage at that pace whatever the load).
+        """Record that a call found the cache not answering, and log the outage.
+
+        The first call of an outage says so, then one every REPEAT_WARNING_AFTER while
+        it lasts. Only one call per RETRY_AFTER tries the cache meanwhile. So this sees
+        the outage at that pace, whatever the load.
         """
         with self._lock:
             now = time.monotonic()
             self._tripped_at = now
             self._failed_open += 1
             first = self._down_since is None
-            if first:
+            if self._down_since is None:
                 self._down_since = now
 
             repeat = not first and now - self._warned_at >= self.REPEAT_WARNING_AFTER
@@ -561,9 +577,11 @@ class _CacheHealth:
         )
 
     def refused(self, op, error, started=None):
-        """The cache answered with an error (for example out of memory or a key of another
-        type): the call went ahead without it but the cache is not down, so a call that
-        ``started`` after the last failure ends an outage as an answer would.
+        """Record that the cache answered a call with an error.
+
+        The error may be out of memory, or a key of another type. The call went ahead
+        without the cache, but the cache is not down. So a call that ``started`` after
+        the last failure ends an outage, as an answer would.
         """
         now = time.monotonic()
 
@@ -586,12 +604,14 @@ class _CacheHealth:
         self._pending.append(release)
 
     def replay(self, client):
-        """Apply up to REPLAY_BATCH of the releases and clears that could not reach the
-        cache, oldest first and in one pipeline, before the call that found the cache
-        answering again; the next calls send the rest. Raises when the cache stops
-        answering again, keeping them all for later: a release sent twice finds its token
-        gone, and a clear sent twice at worst runs a caller's work twice (see
-        ``clear_mark``).
+        """Send the oldest kept releases and clears, up to REPLAY_BATCH.
+
+        These are the ones that could not reach the cache. They go in one pipeline,
+        before the call that found the cache answering again. The next calls send the
+        rest. It raises when the cache stops answering again, and keeps the whole batch
+        for later. A release sent twice finds its token gone. A tokenless clear may end
+        a window that another caller opened meanwhile. That caller's work then runs
+        twice at worst.
         """
         batch = self._next_batch()
 
@@ -604,9 +624,9 @@ class _CacheHealth:
                     _apply(pipeline, *release)
                 replies = pipeline.execute(raise_on_error=False)
         except _UNREACHABLE:
-            # back at the front, so the order holds; were the queue full meanwhile this
-            # would drop its newest entries rather than its oldest, releases that the TTLs
-            # bound all the same
+            # back at the front, so the order holds. Were the queue full meanwhile, this
+            # would drop its newest entries rather than its oldest. The TTLs bound those
+            # releases all the same.
             self._pending.extendleft(reversed(batch))
             raise
         except redis.exceptions.RedisError as e:  # SCRIPT EXISTS, sent ahead of them
@@ -617,7 +637,7 @@ class _CacheHealth:
                 self.refused(_RELEASE_OPS[release[0]], reply)
 
     def _next_batch(self):
-        batch = []
+        batch: list[tuple[Any, ...]] = []
 
         try:
             while len(batch) < self.REPLAY_BATCH:
@@ -630,7 +650,7 @@ class _CacheHealth:
 
 _health = _CacheHealth()
 
-# a forked child starts with its own state, and no lock held by a thread it does not have
+# a forked child starts with its own state, and no lock held by a thread it lacks
 os.register_at_fork(after_in_child=_health.reset)
 
 
@@ -642,7 +662,7 @@ def _reset_on_new_cache_settings(setting, **kwargs):
 
 def _cache():
     # looked up on every call: Django keeps a cache per asgiref context (per thread, and
-    # per request under ASGI) and replaces them all when the settings change
+    # per request under ASGI). It replaces them all when the settings change.
     return caches["default"]
 
 
@@ -659,9 +679,11 @@ def _client():
 
 
 def _call(op, command, defer=None):
-    """Run ``command(client)`` on the shared cache and return its reply or ``_SKIPPED`` when
-    the cache is not tried and ``_FAILED`` when it does not answer or refuses. ``defer``
-    is a release to replay later when it cannot reach the cache now.
+    """Run ``command(client)`` on the shared cache, and return its reply.
+
+    It returns ``_SKIPPED`` when the cache is not tried. It returns ``_FAILED`` when the
+    cache does not answer or refuses. ``defer`` is a release to replay later when it
+    cannot reach the cache now.
     """
     if not _health.available():
         _health.skipped()
@@ -689,9 +711,10 @@ def _call(op, command, defer=None):
 
 
 def _apply(client, kind, key, token):
-    """Release a lock or slot by its token, or clear a mark (with a token, only while the
-    mark is still that token's), on a client or a pipeline. A client returns how many it
-    freed, 0 or 1.
+    """Release a lock or slot by its token, or clear a mark, on a client or pipeline.
+
+    A mark with a token is cleared only while it is still that token's. A client
+    returns how many it freed, 0 or 1.
     """
     if kind == "lock" or (kind == "mark" and token is not None):
         # the compare-and-delete of a lock's release
@@ -734,8 +757,10 @@ def _release(lease, kind):
 
 
 def _milliseconds(ttl):
-    """``ttl`` seconds as whole milliseconds, rounded up. Raises for anything but a number of
-    seconds in (0, MAX_TTL], before any I/O, so that a caller's mistake never fails open.
+    """Return a TTL in seconds as whole milliseconds, rounded up.
+
+    It raises before any I/O for anything but a number of seconds in (0, MAX_TTL]. So
+    a caller's mistake never fails open.
     """
     if (
         isinstance(ttl, bool)
@@ -755,16 +780,15 @@ def _new_token():
 
 
 def _describe(params):
-    """Where a parsed Redis URL points, without its credentials."""
+    """Return where a parsed Redis URL points, without its credentials."""
     host, port = params.get("host", "localhost"), params.get("port", 6379)
     server = params.get("path") or f"{host}:{port}"
     return f"{server}/{params['db']}"
 
 
 def _server(params):
-    """The server a parsed Redis URL names: its socket path, or its host, as DNS compares
-    names, and its port.
-    """
+    """Return the server a parsed Redis URL names, to compare it with another's."""
+    # its socket path, or its host and port, the host compared as DNS compares names
     return params.get("path") or (
         params.get("host", "localhost").lower().rstrip("."),
         int(params.get("port", 6379)),

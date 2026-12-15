@@ -11,10 +11,10 @@ from __future__ import annotations
 import enum
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 
-# --- plugin instance status vocabulary (mirrors chris_backend/plugininstances/enums.py) -
+# --- plugin instance status vocabulary (mirrors chris_backend/plugininstances/enums.py)
 
 ACTIVE_STATUSES: frozenset[str] = frozenset(
     {
@@ -89,9 +89,7 @@ class Topology:
 
     @property
     def expected_files(self) -> int:
-        """The files CUBE registers for one feed of this topology once every instance
-        finished successfully.
-        """
+        """Count the files CUBE registers for a feed whose instances all succeeded."""
         return sum(node.output_files for node in self.nodes)
 
 
@@ -107,8 +105,9 @@ class FeedRef:
 
 @dataclass(frozen=True)
 class InstanceRef:
-    """A created instance plus the logical node it came from and the ids of its parents
-    (used to seed timelines).
+    """A created instance plus the logical node it came from and its parents' ids.
+
+    The parents' ids seed timelines.
     """
 
     instance_id: int
@@ -123,8 +122,9 @@ class InstanceRef:
 
 @dataclass(frozen=True)
 class RequestRecord:
-    """One measured API call. ``status_code == 0`` means no HTTP response
-    (timeout / connection error).
+    """One measured API call.
+
+    ``status_code == 0`` means no HTTP response (timeout / connection error).
     """
 
     endpoint_class: str  # "create" | "poll" | "list" | "delete" | "health"
@@ -138,15 +138,18 @@ class RequestRecord:
 
 @dataclass
 class StatusTimeline:
-    """Client-observed status history for one plugin instance. CUBE keeps no
-    transition history (start/end dates are overwritten), so the poller records the
-    wall-clock time each status was *first seen*, and in ``history`` each change of the
-    status it saw, in order (a status seen again after another is there twice);
-    resolution = poll cadence. The feed and the parents are those the harness created it
-    with (unknown for an unexpected one); ``error_code`` is the one the last read showed
-    (CUBE's ``CODEnn``, blank for none), and ``submitted`` whether any read showed a pfcon
-    response recorded for it (``raw``): a job of its went out, which one cancelled from
-    ``waiting`` never had.
+    """Client-observed status history for one plugin instance.
+
+    CUBE keeps no transition history (start/end dates are overwritten), so the poller
+    records the wall-clock time each status was *first seen*. In ``history`` it records
+    each change of the status it saw, in order. A status seen again after another is
+    there twice. The resolution is the poll cadence.
+
+    The feed and the parents are those the harness created it with, unknown for an
+    unexpected one. ``error_code`` is the one the last read showed (CUBE's ``CODEnn``,
+    blank for none). ``submitted`` says whether any read showed a pfcon response
+    recorded for it (``raw``). If so, one of its jobs went out, which never happens to
+    an instance cancelled from ``waiting``.
     """
 
     instance_id: int
@@ -175,12 +178,15 @@ class StatusTimeline:
 
 @dataclass(frozen=True)
 class ResourceSample:
-    """One reading of a container at time ``t``. ``cpu_pct`` is the CPU it used over the
-    ``cpu_window_s`` before ``t`` (100 = one core), ``None`` when the reading has no
-    window of its own (``docker_client.resource_sample`` says when: a service's first
-    reading in a scenario, among others). The blkio counters and ``cpu_total_ns`` count
-    from the container's start, ``started_at``, which the sampler inspects again after a
-    restart (a restart keeps the container's id and starts its counters from zero).
+    """One reading of a container at time ``t``.
+
+    ``cpu_pct`` is the CPU it used over the ``cpu_window_s`` before ``t`` (100 = one
+    core). It is ``None`` when the reading has no window of its own.
+    ``docker_client.resource_sample`` says when: a service's first reading in a
+    scenario, among others. The blkio counters and ``cpu_total_ns`` count from the
+    container's start, ``started_at``. The sampler reads ``started_at`` again after a
+    restart, because a restart keeps the container's id and starts its counters from
+    zero.
     """
 
     t: float
@@ -199,21 +205,25 @@ class ResourceSample:
     started_at: Optional[float] = None
 
 
-def _count(trouble: bool = False):
-    """A count that a level's repeats add up; with ``trouble``, any above 0 means the
-    sampling fell behind or failed.
-    """
+def _count(trouble: bool = False) -> Any:
+    """Declare a count that a level's repeats add up."""
+    # with trouble, any count above 0 means the sampling fell behind or failed
     return field(default=0, metadata={"rollup": "sum", "trouble": trouble})
 
 
 @dataclass(frozen=True)
 class SamplerSummary:
-    """How a scenario's resource and queue sampling went, so that a sampler that fell behind
-    or failed shows in the report rather than in thinner numbers. A late tick is a slot
-    skipped (never run) because the tick before it overran; a vanished container was
-    removed or had exited between the listing and its read, which job churn does all the
-    time; a busy skip is a container left out of a tick because its read from an earlier
-    tick was still running. A failed listing includes a tick that raised.
+    """How a scenario's resource and queue sampling went.
+
+    Its counts make a sampler that fell behind or failed show in the report, not hide in
+    thinner numbers.
+
+    - A late tick is a slot skipped (never run) because the tick before it overran.
+    - A vanished container was removed or had exited between the listing and its read.
+      Job churn does that all the time.
+    - A busy skip is a container left out of a tick because its read from an earlier
+      tick was still running.
+    - A failed listing includes a tick that raised.
     """
 
     interval_s: float = field(metadata={"rollup": "first"})
@@ -233,8 +243,10 @@ class SamplerSummary:
 
 
 def describe_sampler(record: dict) -> str:
-    """A run's sampler record (``environment.json``'s ``sampler``) in one line, as the report
-    and bench-compare show it.
+    """Describe a run's sampler record in one line.
+
+    The record is ``environment.json``'s ``sampler``. The report and bench-compare show
+    it this way.
     """
     queues = (
         f"queues every {record['queue_interval_s']} s"
@@ -249,10 +261,12 @@ def describe_sampler(record: dict) -> str:
 
 @dataclass(frozen=True)
 class QueueSample:
-    """Depth of one Celery broker queue at time ``t`` (backpressure indicator), and for the
-    ``status`` queue how long its oldest message had waited (``waited_s``: 0 when a worker
-    took its last message between the two reads, ``None`` when the queue was empty or the
-    message had no stamp of when CUBE published it).
+    """Depth of one Celery broker queue at time ``t``, a backpressure indicator.
+
+    For the ``status`` queue it also holds how long its oldest message had waited
+    (``waited_s``). That is 0 when a worker took its last message between the two reads.
+    It is ``None`` when the queue was empty or the message had no stamp of when CUBE
+    published it.
     """
 
     t: float
@@ -298,8 +312,9 @@ class Classification:
 
 @dataclass
 class PollResult:
-    """Facts observed while polling a scenario's feeds to completion. Policy
-    (PASS/DEGRADED/FAIL) is applied separately by ``classifier``.
+    """Facts observed while polling a scenario's feeds to completion.
+
+    Policy (PASS/DEGRADED/FAIL) is applied separately by ``classifier``.
     """
 
     timelines: list[StatusTimeline]
@@ -357,14 +372,15 @@ class BreakingPoint:
     criteria: tuple[str, ...]
 
 
-# --- persisted runs (read side) ---------------------------------------------------------
+# --- persisted runs (read side) -------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class RunData:
-    """A persisted benchmark run loaded read-only (produced by ``results.load_run``,
-    consumed by ``compare``). ``levels`` keeps the tidy ``levels.jsonl`` row dicts —
-    they are already the cross-run contract.
+    """A persisted benchmark run loaded read-only.
+
+    ``results.load_run`` produces it and ``compare`` consumes it. ``levels`` keeps the
+    tidy ``levels.jsonl`` row dicts: they are already the cross-run contract.
     """
 
     run_id: str

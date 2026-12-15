@@ -104,6 +104,15 @@ class UrlRewriteView(APIView):
         return Response({"foo": "bar"})
 
 
+class ApiRootView(APIView):
+    """A view DRF names "Api Root", as its router's root view."""
+
+    renderer_classes = (CollectionJsonRenderer,)
+
+    def get(self, request):
+        return Response({"dummy": "http://testserver/rest-api/dummy/"})
+
+
 class EmptyView(APIView):
     renderer_classes = (CollectionJsonRenderer,)
 

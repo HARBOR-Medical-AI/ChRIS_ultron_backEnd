@@ -3,7 +3,7 @@ import json
 import time
 import io
 import os
-from unittest import mock, skip
+from unittest import mock
 
 from django.test import TestCase, TransactionTestCase, tag
 from django.urls import reverse
@@ -43,8 +43,9 @@ def create_workflow(owner):
 
 
 def create_ds_instances(owner, previous, count, workflow=None):
-    """Create count 'mri_convert' plugin instances of owner after the previous instance,
-    in the workflow when one is given, and return them.
+    """Create count 'mri_convert' instances of owner after the previous instance.
+
+    They are in the workflow when one is given. Return the new plugin instances.
     """
     plugin = Plugin.objects.get(meta__name="mri_convert")
     return [
@@ -80,7 +81,7 @@ class ViewTests(QueryCountAssertionsMixin, TestCase):
         self.other_username = "boo"
         self.other_password = "far"
         self.compute_user = "pfcon"
-        self.compute_password = "pfcon1234"
+        self.compute_password = "pfcon1234"  # nosemgrep - a test password
 
         self.content_type = "application/vnd.collection+json"
 
@@ -131,10 +132,9 @@ class TasksViewTests(QueryCountAssertionsMixin, TransactionTestCase):
         logging.disable(logging.WARNING)
         logging.getLogger("plugininstances.tasks").setLevel(logging.CRITICAL)
         super().setUpClass()
-        # the test runner routes every task to the default 'celery' queue that only
-        # the tests use (core/testrunner.py)
-        # purge any stale messages from the default queue before starting
-        # the worker, so leftover tasks from previous runs don't produce noise
+        # the test runner routes every task to the default 'celery' queue, which only
+        # the tests use (core/testrunner.py). Purge its stale messages before the worker
+        # starts, so leftover tasks from previous runs don't produce noise.
         try:
             with celery_app.connection_for_write() as conn:
                 conn.default_channel.queue_purge("celery")
@@ -153,9 +153,9 @@ class TasksViewTests(QueryCountAssertionsMixin, TransactionTestCase):
         logging.disable(logging.NOTSET)
 
     def tearDown(self):
-        # purge any unstarted Celery tasks then wait for in-flight tasks to finish
-        # before the TransactionTestCase DB truncation to prevent spurious errors
-        # from stale cleanup tasks finding missing DB records
+        # purge any unstarted Celery tasks, then wait for in-flight tasks to finish
+        # before the TransactionTestCase DB truncation. Else stale cleanup tasks find
+        # missing DB records and raise spurious errors.
         try:
             celery_app.control.purge()
         except Exception:
@@ -188,7 +188,7 @@ class TasksViewTests(QueryCountAssertionsMixin, TransactionTestCase):
         self.other_username = "boo"
         self.other_password = "far"
         self.compute_user = "pfcon"
-        self.compute_password = "pfcon1234"
+        self.compute_password = "pfcon1234"  # nosemgrep - a test password
         self.content_type = "application/vnd.collection+json"
 
         token = pfcon.Client.get_auth_token(
@@ -286,7 +286,6 @@ class PluginInstanceListViewTests(TasksViewTests):
             )
             self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
-            # check that the run_plugin_instance task was called with appropriate args
             run_job_mock.delay.assert_called_with(
                 response.data["id"], "PluginInstanceAppJob"
             )
@@ -316,7 +315,6 @@ class PluginInstanceListViewTests(TasksViewTests):
             )
             self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
-            # check that the run_plugin_instance task was called with appropriate args
             run_job_mock.delay.assert_called_with(
                 response.data["id"], "PluginInstanceAppJob"
             )
@@ -333,7 +331,6 @@ class PluginInstanceListViewTests(TasksViewTests):
             )
             self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
-            # check that the run_plugin_instance task was not called
             run_job_mock.delay.assert_not_called()
             self.assertEqual(response.data["status"], "waiting")
 
@@ -348,7 +345,6 @@ class PluginInstanceListViewTests(TasksViewTests):
             )
             self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
-            # check that the run_plugin_instance task was not called
             run_job_mock.delay.assert_not_called()
             self.assertEqual(response.data["status"], "cancelled")
 
@@ -405,7 +401,6 @@ class PluginInstanceListViewTests(TasksViewTests):
             )
             self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
-            # check that the run_plugin_instance task was called with appropriate args
             run_job_mock.delay.assert_called_with(
                 response.data["id"], "PluginInstanceAppJob"
             )
@@ -422,7 +417,6 @@ class PluginInstanceListViewTests(TasksViewTests):
             )
             self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
-            # check that the run_plugin_instance task was not called
             run_job_mock.delay.assert_not_called()
             self.assertEqual(response.data["status"], "waiting")
 
@@ -437,7 +431,6 @@ class PluginInstanceListViewTests(TasksViewTests):
             )
             self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
-            # check that the run_plugin_instance task was not called
             run_job_mock.delay.assert_not_called()
             self.assertEqual(response.data["status"], "cancelled")
 
@@ -959,15 +952,6 @@ class PluginInstanceDetailViewTests(TasksViewTests):
         response = self.client.get(self.read_update_delete_url)
         self.assertContains(response, "pacspull")
         self.assertEqual(response.data["status"], "started")
-        # with mock.patch.object(views.check_plugin_instance_exec_status, 'delay',
-        #                        return_value=None) as delay_mock:
-        #     # make API request
-        #     self.client.login(username=self.username, password=self.password)
-        #     response = self.client.get(self.read_update_delete_url)
-        #     self.assertContains(response, "pacspull")
-        #     self.assertEqual(response.data['status'], 'started')
-        #     # check that the check_plugin_instance_exec_status task was called with appropriate args
-        #     delay_mock.assert_called_with(self.pl_inst.id)
 
     def test_plugin_instance_detail_fetches_related_objects_with_the_instance(self):
         user = User.objects.get(username=self.username)
@@ -1468,7 +1452,7 @@ class PluginInstanceDetailViewTests(TasksViewTests):
             response = self.client.delete(url)
             self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
 
-            # check that the delete_plugin_instance task was called with appropriate args
+            # check that the delete_plugin_instance task got the appropriate args
             delay_mock.assert_called_with(ds_inst.id)
 
     @tag("integration")
@@ -1596,9 +1580,9 @@ class PluginInstanceListQuerySearchViewTests(ViewTests):
         self.assertNotContains(response, "created")
 
     def test_all_plugin_instance_list_query_count_does_not_grow_with_instances(self):
-        # the related objects the serializer reads for every instance are fetched in
-        # the list query itself; the new instances set every relation, the workflow
-        # and its pipeline among them
+        # the related objects the serializer reads for every instance are fetched in the
+        # list query itself. The new instances set every relation, the workflow and its
+        # pipeline among them.
         self.client.login(username=self.username, password=self.password)
         user = User.objects.get(username=self.username)
         previous = PluginInstance.objects.get(plugin__meta__name="pacspull")
@@ -1700,9 +1684,9 @@ class PluginInstanceDescendantListViewTests(ViewTests):
         )
 
     def test_plugin_instance_descendant_list_query_count_grows_only_with_the_walk(self):
-        # the walk that finds the descendants costs one query per instance, but the
-        # related objects the serializer reads are fetched once for the whole page; an
-        # instance in a workflow puts every relation in the page before more are added
+        # the walk that finds the descendants costs one query per instance. The related
+        # objects the serializer reads are fetched once for the whole page. An instance
+        # in a workflow puts every relation in the page before more are added.
         self.client.login(username=self.username, password=self.password)
         user = User.objects.get(username=self.username)
         root = PluginInstance.objects.get(plugin__meta__name="pacspull")
@@ -1793,8 +1777,19 @@ class PluginInstanceSplitListViewTests(ViewTests):
                 self.create_read_url, data=post, content_type=self.content_type
             )
             self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-            # check that the run_plugin_instance task was called with appropriate args
             run_job_mock.delay.assert_called_once()
+
+    def test_plugin_instance_split_create_failure_no_topologicalcopy(self):
+        Plugin.objects.filter(meta__name="pl-topologicalcopy").delete()
+        post = json.dumps({"template": {"data": [{"name": "filter", "value": ""}]}})
+        self.client.login(username=self.username, password=self.password)
+
+        response = self.client.post(
+            self.create_read_url, data=post, content_type=self.content_type
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertContains(response, "pl-topologicalcopy", status_code=400)
 
     def test_plugin_instance_split_list_success(self):
         self.client.login(username=self.username, password=self.password)

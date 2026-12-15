@@ -1,4 +1,5 @@
 from collections import deque
+from typing import Any, override
 
 from django.db import models
 from django.db.models.signals import post_delete
@@ -33,13 +34,14 @@ class Pipeline(models.Model):
     class Meta:
         ordering = ("category",)
 
+    @override
     def __str__(self):
         return self.name
 
     def get_pipings_parameters_names(self):
-        """Custom method to get the list of all the plugin parameter names for all the
-        associated plugin pipings. The name of the parameters is transformed to have the
-        plugin id, piping id and previous piping id as a prefix.
+        """Return the plugin parameter names of all the associated plugin pipings.
+
+        Each name gets the plugin id, piping id and previous piping id as a prefix.
         """
         pipings = self.plugin_pipings.all()
         param_names = []
@@ -48,7 +50,7 @@ class Pipeline(models.Model):
             plg = pip.plugin
             prev_pip_id = pip.previous.id if pip.previous else "null"
 
-            # param name becomes <plugin.id>_<piping.id>_<previous_piping.id>_<param.name>
+            # each name is <plugin.id>_<piping.id>_<previous_piping.id>_<param.name>
             param_names.extend(
                 [
                     "%s_%s_%s_%s" % (plg.id, pip.id, prev_pip_id, param.name)
@@ -58,10 +60,11 @@ class Pipeline(models.Model):
         return param_names
 
     def get_default_parameters(self):
-        """Custom method to get the list of all the pipeline's plugin parameter default
-        values regardless of their type.
+        """Return the default parameter rows of the pipeline's pipings.
+
+        The list holds the rows of every parameter type.
         """
-        pipeline_default_parameters = []
+        pipeline_default_parameters: list[DefaultPipingParameter] = []
 
         pipeline_default_parameters.extend(
             list(DefaultPipingStrParameter.objects.filter(plugin_piping__pipeline=self))
@@ -85,38 +88,32 @@ class Pipeline(models.Model):
         return pipeline_default_parameters
 
     def get_pipings_tree(self):
-        """Custom method to return a dictionary containing a dictionary representing a tree
-        of pipings and the id of the piping that is the root of the tree. The keys of the
-        dictionary tree are the pipings' ids and the values are dictionaries containing
-        the piping and the list of child pipings' ids.
+        """Return the tree of pipings and the id of its root piping.
+
+        The tree is a dictionary keyed by the pipings' ids. Each value is a dictionary
+        with the piping and the list of its child pipings' ids. Raise ValueError unless
+        the pipeline has exactly one root piping.
         """
         pipings = list(self.plugin_pipings.all())
-        root_pip = [pip for pip in pipings if not pip.previous][0]
-        root_id = root_pip.id
+        roots = [pip for pip in pipings if pip.previous_id is None]
+        if len(roots) != 1:
+            raise ValueError(f"pipeline {self.id} has {len(roots)} root pipings, not 1")
 
-        tree = {}
-        tree[root_id] = {"piping": root_pip, "child_ids": []}
-
+        tree: dict[int, dict[str, Any]] = {
+            pip.id: {"piping": pip, "child_ids": []} for pip in pipings
+        }
         for pip in pipings:
-            if pip.id not in tree:
-                tree[pip.id] = {"piping": pip, "child_ids": []}
-                prev_id = pip.previous.id
-
-                if prev_id in tree:
-                    tree[prev_id]["child_ids"].append(pip.id)
-                else:
-                    tree[prev_id] = {"piping": pip.previous, "child_ids": [pip.id]}
-        return {"root_id": root_id, "tree": tree}
+            if pip.previous_id is not None:
+                tree[pip.previous_id]["child_ids"].append(pip.id)
+        return {"root_id": roots[0].id, "tree": tree}
 
     def check_parameter_defaults(self):
-        """Custom method to raise an exception if any of the plugin parameters associated to
-        any of the pipings in the pipeline doesn't have a default value.
-        """
+        """Raise an exception if a parameter of any piping has no default value."""
         for piping in self.plugin_pipings.all():
             piping.check_parameter_defaults()
 
     def get_plugin_tree(self):
-        """Custom method to return a list representation of the pipeline's plugin_tree."""
+        """Return a list representation of the pipeline's plugin_tree."""
         default_params = self.get_default_parameters()
 
         tree_nodes_dict, id_to_title, is_ts_dict = (
@@ -131,8 +128,8 @@ class Pipeline(models.Model):
 
     @staticmethod
     def _build_tree_nodes_from_defaults(default_params):
-        """Custom internal method to build the title-keyed map of tree nodes from the
-        iterable of default parameter rows.
+        """Build the title-keyed map of tree nodes from the default parameter rows.
+
         Returns (tree_nodes_dict, id_to_title, is_ts_dict).
         """
         tree_nodes_dict = {}
@@ -164,10 +161,7 @@ class Pipeline(models.Model):
 
     @staticmethod
     def _resolve_ts_parent_titles(node, id_to_title):
-        """Custom internal method to replace the comma-separated piping ids in the
-        'plugininstances' default with the corresponding piping titles for a 'ts'
-        tree node.
-        """
+        """Turn a 'ts' node's 'plugininstances' default from piping ids into titles."""
         for default_d in node["plugin_parameter_defaults"]:
             if default_d["name"] == "plugininstances":
                 default = default_d["default"]
@@ -181,15 +175,16 @@ class Pipeline(models.Model):
 
     @classmethod
     def _build_title_adjacency(cls, tree_nodes_dict, is_ts_dict, id_to_title):
-        """Custom internal method to find the root title and build a dict mapping each piping
-        title to the list of its child titles. Also resolves the 'plugininstances' default
-        for 'ts' plugins (rewriting piping ids as piping titles).
+        """Find the root title and map each piping title to its child titles.
+
+        It also turns the 'plugininstances' default of 'ts' plugins from piping ids
+        into titles.
         """
         root_title = next(
             t for t, n in tree_nodes_dict.items() if n["previous"] is None
         )
 
-        adjacency = {root_title: []}
+        adjacency: dict[str, list[str]] = {root_title: []}
 
         for title, node in tree_nodes_dict.items():
             if is_ts_dict[title]:
@@ -207,7 +202,8 @@ class Pipeline(models.Model):
 
     @staticmethod
     def _bfs_order_plugin_tree(root_title, adjacency, tree_nodes_dict):
-        """Custom internal method for breadth-first traversal of the title adjacency map.
+        """Traverse the title adjacency map breadth-first.
+
         Returns the ordered list of plugin tree nodes.
         """
         plugin_tree = [tree_nodes_dict[root_title]]
@@ -221,8 +217,10 @@ class Pipeline(models.Model):
 
     @staticmethod
     def get_accesible_pipelines(user):
-        """Custom method to get a filtered queryset with all the pipelines that are
-        accessible to a given user (not locked or otherwise own by the user).
+        """Return a queryset of the pipelines that a given user can access.
+
+        These are the pipelines that are not locked or are owned by the user.
+        Superuser chris gets them all.
         """
         queryset = Pipeline.objects.all()
 
@@ -277,10 +275,9 @@ class PipelineSourceFile(ChrisFile):
         proxy = True
 
     @classmethod
+    @override
     def get_base_queryset(cls):
-        """Custom method to return a queryset that is only comprised by the files
-        in the PIPELINES space tree.
-        """
+        """Return a queryset of only the files in the PIPELINES space tree."""
         return cls.objects.filter(fname__startswith="PIPELINES/")
 
 
@@ -344,6 +341,7 @@ class PipelineSourceFileMeta(models.Model):
     class Meta:
         ordering = ("uploader",)
 
+    @override
     def __str__(self):
         return str(self.id)
 
@@ -374,12 +372,17 @@ class PluginPiping(models.Model):
             "pipeline",
         )
 
+    @override
     def __str__(self):
         return str(self.title)
 
+    @override
     def save(self, *args, **kwargs):
-        """Overriden to save the default plugin parameters' values associated with this
-        piping.
+        """Save the piping, then the default values of its plugin parameters.
+
+        Each unset compute setting first takes the plugin's minimum. A new default row
+        gets the given default, or else the parameter's own. An existing row changes
+        only when a default is given.
         """
         param_defaults = kwargs.pop("parameter_defaults", [])
         self._set_compute_defaults()
@@ -413,7 +416,7 @@ class PluginPiping(models.Model):
                     default_piping_param.save()
 
     def _set_compute_defaults(self):
-        """Custom internal method to set compute-related defaults."""
+        """Give each unset compute setting the plugin's minimum."""
         if not self.cpu_limit:
             self.cpu_limit = CPUInt(self.plugin.min_cpu_limit)
 
@@ -427,11 +430,9 @@ class PluginPiping(models.Model):
             self.gpu_limit = self.plugin.min_gpu_limit
 
     def check_parameter_defaults(self):
-        """Custom method to raise an exception if any of the plugin parameters associated to
-        the piping doesn't have a default value.
-        """
-        for type in DEFAULT_PIPING_PARAMETER_MODELS:
-            typed_parameters = getattr(self, type + "_param")
+        """Raise an exception if a plugin parameter of the piping has no default."""
+        for param_type in DEFAULT_PIPING_PARAMETER_MODELS:
+            typed_parameters = getattr(self, param_type + "_param")
 
             for parameter in typed_parameters.all():
                 if parameter.value is None:
@@ -456,6 +457,7 @@ class DefaultPipingStrParameter(models.Model):
             "plugin_param",
         )
 
+    @override
     def __str__(self):
         return self.value
 
@@ -475,6 +477,7 @@ class DefaultPipingIntParameter(models.Model):
             "plugin_param",
         )
 
+    @override
     def __str__(self):
         return str(self.value)
 
@@ -494,6 +497,7 @@ class DefaultPipingFloatParameter(models.Model):
             "plugin_param",
         )
 
+    @override
     def __str__(self):
         return str(self.value)
 
@@ -513,11 +517,19 @@ class DefaultPipingBoolParameter(models.Model):
             "plugin_param",
         )
 
+    @override
     def __str__(self):
         return str(self.value)
 
 
-DEFAULT_PIPING_PARAMETER_MODELS = {
+DefaultPipingParameter = (
+    DefaultPipingStrParameter
+    | DefaultPipingIntParameter
+    | DefaultPipingFloatParameter
+    | DefaultPipingBoolParameter
+)
+
+DEFAULT_PIPING_PARAMETER_MODELS: dict[str, type[DefaultPipingParameter]] = {
     "string": DefaultPipingStrParameter,
     "integer": DefaultPipingIntParameter,
     "float": DefaultPipingFloatParameter,

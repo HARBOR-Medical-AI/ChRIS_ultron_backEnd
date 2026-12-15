@@ -2,8 +2,8 @@
 
 Two groups:
   - Helper-function unit tests (no DB, no storage).
-  - Task body tests: real DB objects + mocked storage, exercising
-    ``_find_series_for_file``, ``_backfill_series_tags``, and the full
+  - Task body tests: real DB objects + mocked storage. They exercise
+    ``_find_series_for_file`` and ``_backfill_series_tags``, and the full
     ``index_pacs_instance`` execution path.
 """
 
@@ -174,6 +174,7 @@ class TaskImportSmokeTests(TestCase):
 
 class DicomwebTaskTestBase(TestCase):
     """Creates a minimal PACS → ChrisFolder → PACSSeries → PACSFile fixture.
+
     Sub-folders are used in some tests to verify the folder-walk logic.
     """
 
@@ -525,11 +526,9 @@ class IndexPacsInstanceTaskTests(DicomwebTaskTestBase):
         )
 
     def test_backfill_study_runs_when_series_linked_to_study(self):
-        # When the series is linked to a PACSStudy, the task also backfills the
-        # study's study-level tags (StudyTime) from the header — the call site
-        # that is skipped when series.study is None. The task backfills the same
-        # tag onto both series and study, so assert they agree afterwards rather
-        # than hard-coding the fixture's StudyTime.
+        # With a PACSStudy linked, the task also backfills its StudyTime from the
+        # header: a call site skipped when series.study is None. Both series and study
+        # get the same tag, so assert they agree rather than hard-code the fixture's.
         study = PACSStudy.objects.create(pacs=self.pacs, StudyInstanceUID="1.2.3.study")
         PACSSeries.objects.filter(pk=self.series.pk).update(study=study)
 

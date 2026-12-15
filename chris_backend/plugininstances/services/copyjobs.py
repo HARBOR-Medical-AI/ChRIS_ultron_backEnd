@@ -1,10 +1,12 @@
-"""Copy job manager module that provides the interface for submitting and
-checking the execution status of copy jobs running in a remote compute
-environment (ChRIS / pfcon interface) as well as deleting them when finished.
+"""Manage the copy jobs of plugin instances in a remote compute environment.
+
+It submits them, checks their execution status and deletes them (ChRIS / pfcon
+interface).
 """
 
 import logging
 import os
+from typing import override
 
 from pfconclient.client import JobType
 from pfconclient.exceptions import PfconRequestException
@@ -21,9 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 class PluginInstanceCopyJob(PluginInstanceJob):
-    """``PluginInstanceCopyJob`` provides a concrete implementation for managing a remote
-    copy job related to a plugin instance.
-    """
+    """Manage the remote copy job of a plugin instance."""
 
     status = "copying"
 
@@ -33,6 +33,7 @@ class PluginInstanceCopyJob(PluginInstanceJob):
             self.c_plugin_inst.get_parameter_instances()
         )
 
+    @override
     def run(self):
         """Run the plugin instance copy job via a call to a remote pfcon service."""
         if not self.is_runnable():
@@ -41,7 +42,7 @@ class PluginInstanceCopyJob(PluginInstanceJob):
         job_id = self.str_job_id
         plugin = self.c_plugin_inst.plugin
         plugin_type = plugin.meta.type
-        inputdirs = []
+        inputdirs: list[str] = []
 
         _, d_path_params = self.get_plugin_instance_path_parameters()
         for path_param_value in [param_value for param_value in d_path_params.values()]:
@@ -76,6 +77,7 @@ class PluginInstanceCopyJob(PluginInstanceJob):
         pfcon_url = self.pfcon_client.url
 
         logger.info(f"Submitting copy job {job_id} to pfcon url -->{pfcon_url}<--")
+        d_resp: dict | None
         try:
             d_resp = self._submit(JobType.COPY, job_id, job_descriptors)
         except PfconRequestException as e:
@@ -105,11 +107,13 @@ class PluginInstanceCopyJob(PluginInstanceJob):
             end_date=now,
         )
 
+    @override
     def check_exec_status(self):
-        """Check a plugin instance copy job's execution status. If the associated job's
-        execution time exceeds the maximum set for the remote compute environment then
-        the job is cancelled. Otherwise the job's execution status is fetched from the
-        remote.
+        """Check a plugin instance copy job's execution status.
+
+        If the associated job's execution time exceeds the maximum set for the remote
+        compute environment then the job is cancelled. Otherwise the job's execution
+        status is fetched from the remote.
         """
         if self.c_plugin_inst.status == "copying":
             job_id = self.str_job_id
@@ -133,9 +137,8 @@ class PluginInstanceCopyJob(PluginInstanceJob):
                     f"[CODE02,{job_id}]: Error getting copy job status at pfcon "
                     f"url -->{pfcon_url}<--, detail: {str(e)}"
                 )
-                return (
-                    self.c_plugin_inst.status
-                )  # return, periodic task will retry later
+                # the periodic task will retry later
+                return self.c_plugin_inst.status
 
             status = d_resp["compute"]["status"]
             logger.info(
@@ -166,10 +169,9 @@ class PluginInstanceCopyJob(PluginInstanceJob):
                 self.handle_undefined_status()
         return self.c_plugin_inst.status
 
+    @override
     def delete(self):
-        """Delete a plugin instance copy job from the remote compute. It connects to the
-        remote service to delete the job.
-        """
+        """Delete a plugin instance copy job from the remote compute."""
         pfcon_url = self.pfcon_client.url
         job_id = self.str_job_id
         logger.info(f"Deleting copy job {job_id} from pfcon at url -->{pfcon_url}<--")
@@ -190,8 +192,10 @@ class PluginInstanceCopyJob(PluginInstanceJob):
                 self.c_plugin_inst.error_code = ""
 
     def get_plugin_instance_path_parameters(self):
-        """Get the unextpath and path parameters dictionaries in a tuple. The keys and
-        values in these dictionaries are parameters' flag and value respectively.
+        """Get the unextpath and path parameters dictionaries in a tuple.
+
+        The keys and values in these dictionaries are parameters' flag and value
+        respectively.
         """
         path_parameters_dict = {}
         unextpath_parameters_dict = {}
@@ -207,6 +211,7 @@ class PluginInstanceCopyJob(PluginInstanceJob):
                 path_parameters_dict[param.flag] = value
         return unextpath_parameters_dict, path_parameters_dict
 
+    @override
     def handle_finished_successfully_status(self):
         """Handle the 'finishedSuccessfully' status returned by the remote compute."""
         job_id = self.str_job_id
@@ -224,6 +229,7 @@ class PluginInstanceCopyJob(PluginInstanceJob):
         ):
             self.enqueue_run("PluginInstanceAppJob", moved_to="scheduled")
 
+    @override
     def handle_finished_with_error_status(self):
         """Handle the 'finishedWithError' status returned by the remote compute."""
         job_id = self.str_job_id
@@ -235,6 +241,7 @@ class PluginInstanceCopyJob(PluginInstanceJob):
 
         self.end("cancelled", "copying", "CODE18")
 
+    @override
     def handle_undefined_status(self):
         """Handle the 'undefined' status returned by the remote compute."""
         if (

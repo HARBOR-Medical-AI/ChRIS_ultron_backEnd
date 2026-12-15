@@ -1,4 +1,5 @@
 import json
+from typing import override
 
 from rest_framework.serializers import (
     HyperlinkedRelatedField,
@@ -116,22 +117,16 @@ class CollectionJsonRenderer(JSONRenderer):
         return {"error": {"message": message}}
 
     def _get_items_and_links(self, view, data):
-        # This lookup of the Api Root string isn't
-        # the right long-term approach. Even if we
-        # looked it up properly from the default
-        # router, we would still need to handle
-        # custom routers. Works okay for now.
-        # ------------------------------------------
-
         links = []
         if "collection_links" in data:
             l = data.pop("collection_links")
             links = [self._make_link(key, l[key]) for key in l.keys()]
 
+        # Looking up the Api Root string isn't the right long-term approach. A proper
+        # lookup from the default router would still miss custom routers. Works okay
+        # for now.
         if view.get_view_name() == "Api Root":
-            links = links.extend(
-                [self._make_link(key, data[key]) for key in data.keys()]
-            )
+            links.extend([self._make_link(key, data[key]) for key in data.keys()])
             items = []
         else:
             if self._is_paginated(data):
@@ -170,6 +165,7 @@ class CollectionJsonRenderer(JSONRenderer):
 
         return {"collection": collection}
 
+    @override
     def render(self, data, media_type=None, renderer_context=None):
         request = renderer_context["request"]
         view = renderer_context["view"]

@@ -1,13 +1,17 @@
-"""Tests for what the job classes log (HARBOR-planning #152): one line per registration
-rather than one per file, the line that says how each instance ended, pfcon's bodies and
-the job descriptions at DEBUG without the owner's token, and no log file in the benchmark
-settings.
+"""Tests for what the job classes log (HARBOR-planning #152).
+
+They check:
+
+- one line per registration rather than one per file
+- the line that says how each instance ended
+- pfcon's bodies and the job descriptions at DEBUG, without the owner's token
+- no log file in the benchmark settings
 """
 
 import json
 import logging
 import os
-import subprocess  # nosec B404 - runs this interpreter on a literal program
+import subprocess
 import sys
 from unittest import mock
 
@@ -339,7 +343,7 @@ print(json.dumps({'handlers': sorted(settings.LOGGING['handlers']),
 
     def test_the_benchmark_logs_the_apps_at_info_and_writes_no_file(self):
         env = {**os.environ, "DJANGO_SETTINGS_MODULE": "config.settings.benchmark"}
-        process = subprocess.run(  # nosec B603 nosemgrep - a literal program
+        process = subprocess.run(  # nosemgrep - a literal program
             [sys.executable, "-c", self.PROGRAM],
             env=env,
             text=True,

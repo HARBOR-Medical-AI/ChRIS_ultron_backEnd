@@ -13,7 +13,7 @@ from benchmarks.chris_api import (
 )
 
 
-# -- fakes -------------------------------------------------------------------------------
+# -- fakes -----------------------------------------------------------------------------
 
 
 class FakeResponse:
@@ -30,7 +30,7 @@ class FakeResponse:
 
 
 class FakeSession:
-    """Scripted transport: pops one queued item per call; an Exception item is raised."""
+    """Scripted transport: pops one queued item per call, raising an Exception item."""
 
     def __init__(self, post=(), responses=()):
         self.headers = {}
@@ -82,7 +82,7 @@ def make_api(session, *, token="tok", observer=None):
     return api
 
 
-# -- pure helpers ------------------------------------------------------------------------
+# -- pure helpers ----------------------------------------------------------------------
 
 
 def test_template_and_value_serialization():
@@ -108,7 +108,7 @@ def test_items_total_next_link_parsing():
     assert _items(None) == [] and _total(None) == 0 and _next_link({}) is None
 
 
-# -- token authentication ----------------------------------------------------------------
+# -- token authentication --------------------------------------------------------------
 
 
 def test_token_fetched_once_and_used_as_header():
@@ -156,7 +156,7 @@ def test_totals_tell_a_count_that_failed_from_zero():
     session = FakeSession(
         responses=[FakeResponse(200, cj(total=2)), FakeResponse(200, cj(total=0))]
     )
-    assert make_api(session).totals() == {"feeds": 2, "instances": 0}  # nosec B101 - pytest assertion
+    assert make_api(session).totals() == {"feeds": 2, "instances": 0}
 
     # a server error, a timeout, and a list that holds no total
     for failure in (
@@ -166,10 +166,10 @@ def test_totals_tell_a_count_that_failed_from_zero():
     ):
         session = FakeSession(responses=[FakeResponse(200, cj(total=2)), failure])
         api = make_api(session)
-        assert api.totals() is None  # nosec B101 - pytest assertion
+        assert api.totals() is None
 
 
-# -- measured call -----------------------------------------------------------------------
+# -- measured call ---------------------------------------------------------------------
 
 
 def test_call_records_error_status_and_observer():
@@ -214,11 +214,12 @@ def test_get_feed_instances_follows_pagination():
     assert session.request_calls[1][2]["params"] is None
 
 
-# -- plugin resolution -------------------------------------------------------------------
+# -- plugin resolution -----------------------------------------------------------------
 
 
 def test_get_plugin_selects_first_match_and_counts_versions():
-    # two installed versions; CUBE returns them -version-ordered, harness takes the first
+    # two installed versions. CUBE returns them -version-ordered; the harness takes the
+    # first.
     payload = cj(
         [
             {"id": 7, "name": "pl-x", "version": "1.0.13", "dock_image": "fnndsc/pl-x"},

@@ -1,6 +1,7 @@
-"""Tests for what every job of a plugin instance shares (plugininstances.services.abstractjobs):
-the check that the previous instance's output, the input of a 'ds' plugin's job, is all in
-storage before a job sends it to the remote.
+"""Tests for a check every job of a plugin instance shares (services.abstractjobs).
+
+Before a job sends the previous instance's output to the remote, it waits until that
+output is all in storage. That output is the input of a 'ds' plugin's job.
 """
 
 from unittest import mock
@@ -60,8 +61,10 @@ class PreviousOutputPathTests(PluginInstanceFixture, TestCase):
         )
 
     def job(self, storage_env, *listings, job_class=PluginInstanceCopyJob):
-        """A job of the child on ``storage_env`` whose listings of the parent's output find
-        ``listings[i]`` objects (the last one from then on), or raise it.
+        """Make a job of the child on ``storage_env`` that lists the parent's output.
+
+        Its listings find ``listings[i]`` objects, the last one from then on, or raise
+        it.
         """
         job = job_class(self.child)
         job.storage_env = storage_env
@@ -212,8 +215,9 @@ class PreviousOutputPathTests(PluginInstanceFixture, TestCase):
 
 
 class PreviousOutputCheckedOnceTests(PluginInstanceFixture, TestCase):
-    """The jobs that send the previous instance's output to the remote check it once: the
-    copy job when the remote needs one, else the plugin job.
+    """The jobs that send the previous instance's output to the remote check it once.
+
+    The copy job checks it when the remote needs one, else the plugin job.
     """
 
     def submit(self, job_class, status, requires_copy_job):

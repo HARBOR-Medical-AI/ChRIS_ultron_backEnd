@@ -1,16 +1,13 @@
 from pathlib import Path
+from typing import override
 
 from django.http import FileResponse
 
 from rest_framework import generics, permissions
 from rest_framework.reverse import reverse
 from rest_framework.authentication import BasicAuthentication, SessionAuthentication
-from drf_spectacular.utils import (
-    extend_schema,
-    extend_schema_view,
-    OpenApiResponse,
-    OpenApiTypes,
-)
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiResponse
 
 from collectionjson import services
 from core.renderers import BinaryFileRenderer
@@ -35,10 +32,9 @@ class UserFileList(generics.ListCreateAPIView):
     serializer_class = UserFileSerializer
     permission_classes = (permissions.IsAuthenticated,)
 
+    @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is only comprised by the files
-        owned by the currently authenticated user.
-        """
+        """Return the user's own files, or every user file for chris."""
         if getattr(self, "swagger_fake_view", False):
             return UserFile.objects.none()
 
@@ -50,12 +46,14 @@ class UserFileList(generics.ListCreateAPIView):
 
         return UserFile.get_base_queryset().filter(owner=user)
 
+    @override
     def perform_create(self, serializer):
-        """Overriden to associate an owner with the file before first saving to the DB."""
+        """Associate an owner with the file before first saving it to the DB."""
         serializer.save(owner=self.request.user)
 
+    @override
     def list(self, request, *args, **kwargs):
-        """Overriden to append a query list and a collection+json template to the response."""
+        """Append a query list and a Collection+JSON template to the response."""
         response = super(UserFileList, self).list(request, *args, **kwargs)
 
         # append query list
@@ -75,10 +73,9 @@ class UserFileListQuerySearch(generics.ListAPIView):
     permission_classes = (permissions.IsAuthenticated,)
     filterset_class = UserFileFilter
 
+    @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is only comprised by the files
-        owned by the currently authenticated user.
-        """
+        """Return the user's own files, or every user file for chris."""
         if getattr(self, "swagger_fake_view", False):
             return UserFile.objects.none()
         user = self.request.user
@@ -98,8 +95,9 @@ class UserFileDetail(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = UserFileSerializer
     permission_classes = (IsOwnerOrChris,)
 
+    @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template."""
+        """Append a Collection+JSON template to the response."""
         response = super(UserFileDetail, self).retrieve(request, *args, **kwargs)
         template_data = {"upload_path": "", "public": ""}
         return services.append_collection_template(response, template_data)
@@ -120,7 +118,7 @@ class UserFileResource(generics.GenericAPIView):
 
     @extend_schema(responses=OpenApiResponse(OpenApiTypes.BINARY))
     def get(self, request, *args, **kwargs):
-        """Overriden to be able to make a GET request to an actual file resource."""
+        """Download the file's contents as an attachment."""
         user_file = self.get_object()
         f = user_file.fname
         resp = FileResponse(f)

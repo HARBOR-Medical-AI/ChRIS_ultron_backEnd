@@ -50,7 +50,7 @@ class FileBrowserViewTests(TestCase):
     username = "foo"
     password = "foopass"
     other_username = "booo"
-    other_password = "booopass"
+    other_password = "booopass"  # nosemgrep - a test password
 
     @classmethod
     def setUpClass(cls):
@@ -108,7 +108,7 @@ class FileBrowserTasksViewTests(TransactionTestCase):
         self.username = "foo"
         self.password = "foopass"
         self.other_username = "booo"
-        self.other_password = "booopass"
+        self.other_password = "booopass"  # nosemgrep - a test password
 
         # create users with their home folders setup
         UserProxy.objects.create_user(username=self.username, password=self.password)
@@ -224,7 +224,6 @@ class FileBrowserFolderListViewTests(FileBrowserViewTests):
         self.client.login(username=self.username, password=self.password)
         response = self.client.get(self.create_read_url)
         self.assertContains(response, "path")
-        # import pdb; pdb.set_trace()
         self.assertEqual(response.data["results"][0]["path"], "")
 
     def test_filebrowserfolder_list_success_unauthenticated(self):
@@ -2569,8 +2568,6 @@ class FileBrowserFileUserPermissionListViewTests(FileBrowserViewTests):
         super(FileBrowserFileUserPermissionListViewTests, self).tearDown()
 
     def test_filebrowserfileuserpermission_create_success(self):
-        user = User.objects.get(username=self.username)
-
         self.client.login(username=self.username, password=self.password)
 
         response = self.client.post(
@@ -2758,8 +2755,6 @@ class FileBrowserFileUserPermissionDetailViewTests(FileBrowserViewTests):
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
     def test_filebrowserfileuserpermission_update_success(self):
-        user = User.objects.get(username=self.username)
-
         self.client.login(username=self.username, password=self.password)
         response = self.client.put(
             self.read_update_delete_url, data=self.put, content_type=self.content_type

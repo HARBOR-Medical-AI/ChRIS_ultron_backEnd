@@ -39,7 +39,7 @@ class SerializerTests(TestCase):
             "dummyInt": {"type": "integer", "optional": True, "default": 111111}
         }
         self.username = "foo"
-        self.password = "foo-pass"
+        self.password = "foo-pass"  # nosemgrep - a test password
 
         (self.compute_resource, tf) = ComputeResource.objects.get_or_create(
             name="host", compute_url=COMPUTE_RESOURCE_URL
@@ -122,9 +122,10 @@ class WorkflowSerializerTests(SerializerTests):
         )
 
     def test_create(self):
-        """Test whether overriden 'create' method successfully creates a new workflow after
-        deleting 'previous_plugin_inst_id' and 'nodes_info' from serializer data as they
-        are not model fields.
+        """Test that 'create' creates a new workflow.
+
+        It first deletes 'previous_plugin_inst_id' and 'nodes_info' from the serializer
+        data, as they are not model fields.
         """
         pipeline = Pipeline.objects.get(name=self.pipeline_name)
 
@@ -166,9 +167,10 @@ class WorkflowSerializerTests(SerializerTests):
         self.assertIsInstance(pipeline_inst, Workflow)
 
     def test_validate_previous_plugin_inst_id(self):
-        """Test whether overriden validate_previous_plugin_inst_id method validates that the
-        provided previous plugin instance id exists in the DB and that the user can run
-        plugins within the corresponding feed.
+        """Test that validate_previous_plugin_inst_id checks the instance and the user.
+
+        The provided previous plugin instance id must exist in the DB. The user must be
+        able to run plugins within the corresponding feed.
         """
         workflow_serializer = WorkflowSerializer()
         workflow_serializer.context["request"] = mock.Mock()
@@ -183,11 +185,11 @@ class WorkflowSerializerTests(SerializerTests):
             workflow_serializer.validate_previous_plugin_inst_id(self.pl_inst.id)
 
     def test_validate_nodes_info(self):
-        """Test whether overriden validate_nodes_info method validates the runtime data for
-        the workflow. It should be a JSON string encoding a list of dictionaries. Each
-        dictionary is a workflow node containing a plugin piping_id, compute_resource_name,
-        title and a list of dictionaries called plugin_parameter_defaults. Each
-        dictionary in this list has name and default keys.
+        """Test that validate_nodes_info refuses each kind of bad node list.
+
+        It refuses a non-list, a node without piping_id and an unknown compute resource.
+        It also refuses a title over 100 characters, a duplicated title and a bad or
+        missing default.
         """
         pipeline = Pipeline.objects.get(name=self.pipeline_name)
         workflow_serializer = WorkflowSerializer()
@@ -274,7 +276,7 @@ class WorkflowSerializerTests(SerializerTests):
                     ]
                 )
             )
-        with self.assertRaises(serializers.ValidationError) as e:
+        with self.assertRaises(serializers.ValidationError):
             workflow_serializer.validate_nodes_info(
                 json.dumps(
                     [
@@ -357,9 +359,10 @@ class WorkflowSerializerTests(SerializerTests):
         self.assertCountEqual(expected, actual)
 
     def test_validate_nodes_info_resource_overrides_accepted(self):
-        """Valid cpu_limit/memory_limit/number_of_workers/gpu_limit overrides
-        (including Kubernetes-style string forms) round-trip through
-        canonicalization untouched.
+        """Test that valid compute resource overrides round-trip untouched.
+
+        The cpu_limit, memory_limit, number_of_workers and gpu_limit overrides go
+        through canonicalization unchanged. That includes Kubernetes-style string forms.
         """
         pipeline = Pipeline.objects.get(name=self.pipeline_name)
         workflow_serializer = WorkflowSerializer()
@@ -392,7 +395,7 @@ class WorkflowSerializerTests(SerializerTests):
             self.assertIsNone(other[f])
 
     def test_validate_nodes_info_resource_out_of_range_rejected(self):
-        """Resource override values outside [plugin.min_*, plugin.max_*] raise."""
+        """Test that a resource override outside the plugin's range is refused."""
         pipeline = Pipeline.objects.get(name=self.pipeline_name)
         workflow_serializer = WorkflowSerializer()
         workflow_serializer.context["view"] = mock.Mock()
@@ -420,7 +423,7 @@ class WorkflowSerializerTests(SerializerTests):
             )
 
     def test_validate_nodes_info_resource_bad_format_rejected(self):
-        """A cpu_limit value that doesn't parse as 'xm' raises."""
+        """Test that a cpu_limit that does not parse as 'xm' is refused."""
         pipeline = Pipeline.objects.get(name=self.pipeline_name)
         workflow_serializer = WorkflowSerializer()
         workflow_serializer.context["view"] = mock.Mock()
@@ -439,8 +442,10 @@ class WorkflowSerializerTests(SerializerTests):
 
 
 class WorkflowSerializerHelperTests(SerializerTests):
-    """Direct unit tests for the private helpers extracted from
-    ``WorkflowSerializer.validate_nodes_info`` and ``validate_piping_params``.
+    """Direct unit tests for the private helpers of the workflow serializer.
+
+    They were extracted from ``WorkflowSerializer.validate_nodes_info`` and
+    ``validate_piping_params``.
     """
 
     def setUp(self):
@@ -538,8 +543,13 @@ class WorkflowSerializerHelperTests(SerializerTests):
     # ---- _validate_compute_resource ----------------------------------------------
 
     def test__validate_compute_resource_none_passes(self):
-        # No compute resource name supplied -> no DB hit, no raise.
         WorkflowSerializer._validate_compute_resource(self.pips[0], None)
+
+    def test__validate_compute_resource_none_raises_without_any(self):
+        self.pips[0].plugin.compute_resources.clear()
+
+        with self.assertRaises(serializers.ValidationError):
+            WorkflowSerializer._validate_compute_resource(self.pips[0], None)
 
     def test__validate_compute_resource_known_passes(self):
         WorkflowSerializer._validate_compute_resource(self.pips[0], "host")
@@ -586,9 +596,9 @@ class WorkflowSerializerHelperTests(SerializerTests):
 
 
 class WorkflowSerializerJobsCountFieldsTests(SerializerTests):
-    """Verify the SerializerMethodField -> IntegerField swap preserves output
-    semantics: annotated workflows surface the annotated counts, non-annotated
-    workflows surface 0 in every count field.
+    """Test the job count fields of WorkflowSerializer.
+
+    An annotated workflow gives its counts, and any other gives 0 in each field.
     """
 
     def setUp(self):

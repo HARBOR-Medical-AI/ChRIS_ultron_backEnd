@@ -4,7 +4,6 @@ from django.test import TestCase
 from django.urls import reverse
 from django.contrib.auth.models import User
 from django.conf import settings
-from rest_framework import status
 
 from plugins.models import PluginMeta, Plugin
 from plugins.models import PluginParameter, DefaultStrParameter
@@ -293,7 +292,6 @@ class PluginParameterListViewTests(ViewTests):
         )
         (plugin, tf) = Plugin.objects.get_or_create(meta=pl_meta, version="0.1")
 
-        # self.corresponding_plugin_url = reverse("plugin-detail", kwargs={"pk": plugin.id})
         self.list_url = reverse("pluginparameter-list", kwargs={"pk": plugin.id})
 
         # create two plugin parameters

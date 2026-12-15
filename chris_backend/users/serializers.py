@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import override
+
 from django.contrib.auth.models import User, Group
 from rest_framework import serializers
 from rest_framework.validators import UniqueValidator
@@ -29,25 +33,22 @@ class UserSerializer(serializers.HyperlinkedModelSerializer):
         if self.instance is not None:  # on update
             self.fields["username"].read_only = True
 
+    @override
     def create(self, validated_data):
-        """Overriden to take care of the password hashing."""
-        # create user taking care of the password hashing and setup groups and home folder
+        """Create the user with a hashed password, default groups and a home folder."""
         return UserProxy.objects.create_user(**validated_data)
 
     def validate_username(self, username):
-        """Overriden to check that the username does not contain commas
-        or forward slashes.
-        """
+        """Check that the username contains no commas or forward slashes."""
         if "/" in username or "," in username:
             raise serializers.ValidationError(
                 ["This field may not contain commas or forward slashes."]
             )
         return username
 
+    @override
     def validate(self, data):
-        """Overriden to validate that required fields are in data when creating a new
-        user.
-        """
+        """Check that the required fields are in the data when creating a new user."""
         if not self.instance:  # on create
             if "username" not in data:
                 raise serializers.ValidationError(
@@ -64,7 +65,7 @@ class GroupSerializer(serializers.HyperlinkedModelSerializer):
         fields = ("url", "id", "name", "users")
 
     def validate_name(self, name):
-        """Overriden to check that the name does not contain forward slashes."""
+        """Check that the group name has no forward slashes."""
         if "/" in name:
             raise serializers.ValidationError(
                 ["This field may not contain forward slashes."]
@@ -79,10 +80,12 @@ class GroupUserSerializer(serializers.HyperlinkedModelSerializer):
     user_id = serializers.ReadOnlyField(source="user.id")
     user_username = serializers.ReadOnlyField(source="user.username")
     user_email = serializers.ReadOnlyField(source="user.email")
-    group = serializers.HyperlinkedRelatedField(
-        view_name="group-detail", read_only=True
+    group: serializers.HyperlinkedRelatedField[Group] = (
+        serializers.HyperlinkedRelatedField(view_name="group-detail", read_only=True)
     )
-    user = serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
+    user: serializers.HyperlinkedRelatedField[User] = (
+        serializers.HyperlinkedRelatedField(view_name="user-detail", read_only=True)
+    )
 
     class Meta:
         model = User.groups.through
@@ -100,7 +103,7 @@ class GroupUserSerializer(serializers.HyperlinkedModelSerializer):
         )
 
     def validate_username(self, username):
-        """Custom method to check whether the provided username exists in the DB."""
+        """Return the user with that username, or refuse one not in the DB."""
         try:
             user = User.objects.get(username=username)
         except User.DoesNotExist:

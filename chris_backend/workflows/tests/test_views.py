@@ -43,7 +43,7 @@ class ViewTests(QueryCountAssertionsMixin, TestCase):
             "dummyInt": {"type": "integer", "optional": True, "default": 111111}
         }
         self.username = "foo"
-        self.password = "foo-pass"
+        self.password = "foo-pass"  # nosemgrep - a test password
 
         (self.compute_resource, tf) = ComputeResource.objects.get_or_create(
             name="host",
@@ -218,8 +218,10 @@ class WorkflowListViewTests(ViewTests):
                 self.assertIn(inst_id, [inst_ds1.id, inst_ds2.id])
 
     def test_workflow_create_with_resource_overrides(self):
-        """cpu_limit/memory_limit/number_of_workers/gpu_limit overrides on the
-        nodes_info entry propagate to the created plugin instance.
+        """Test that the resource overrides of a nodes_info entry reach the instance.
+
+        The cpu_limit, memory_limit, number_of_workers and gpu_limit overrides
+        propagate to the created plugin instance.
         """
         post = json.dumps(
             {
@@ -281,7 +283,7 @@ class WorkflowListViewTests(ViewTests):
             self.assertEqual(inst_ds2.gpu_limit, self.pips[1].gpu_limit)
 
     def test_workflow_create_rejects_out_of_range_resource(self):
-        """A resource override outside the plugin's allowed range yields HTTP 400."""
+        """Test that a resource override outside the plugin's range gets a 400."""
         post = json.dumps(
             {
                 "template": {
@@ -308,6 +310,36 @@ class WorkflowListViewTests(ViewTests):
             self.create_read_url, data=post, content_type=self.content_type
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_workflow_create_refuses_a_plugin_without_a_compute_resource(self):
+        """Test that the create answers 400 and saves no workflow.
+
+        A piping's plugin has no compute resource at all.
+        """
+        self.pips[1].plugin.compute_resources.clear()
+        nodes = [{"piping_id": self.pips[0].id, "title": "Inst_ds1"}]
+        post = json.dumps(
+            {
+                "template": {
+                    "data": [
+                        {"name": "previous_plugin_inst_id", "value": self.pl_inst.id},
+                        {"name": "nodes_info", "value": json.dumps(nodes)},
+                    ]
+                }
+            }
+        )
+        workflows = Workflow.objects.count()
+
+        self.client.login(username=self.username, password=self.password)
+        response = self.client.post(
+            self.create_read_url, data=post, content_type=self.content_type
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertContains(
+            response, "any compute resource", status_code=status.HTTP_400_BAD_REQUEST
+        )
+        self.assertEqual(Workflow.objects.count(), workflows)
 
     def test_workflow_list_success(self):
         pipeline = Pipeline.objects.get(name=self.pipeline_name)
@@ -480,8 +512,9 @@ class WorkflowPluginInstanceListViewTests(ViewTests):
         self.create_workflow_instances(2)
 
     def create_workflow_instances(self, count):
-        """Custom method to create count 'ds' plugin instances of the workflow after the
-        root plugin instance.
+        """Create count 'ds' plugin instances of the workflow.
+
+        They come after the root plugin instance.
         """
         owner = User.objects.get(username=self.username)
         plugin_ds = Plugin.objects.get(meta__name=self.plugin_ds_name)
@@ -574,8 +607,9 @@ class WorkflowPluginInstanceListViewTests(ViewTests):
 
 
 class WorkflowListPerformCreateHelperTests(ViewTests):
-    """Direct unit tests for the private helpers extracted from
-    ``WorkflowList.perform_create``.
+    """Direct unit tests for the private helpers of the workflow list view.
+
+    They were extracted from ``WorkflowList.perform_create``.
     """
 
     def setUp(self):
@@ -702,7 +736,7 @@ class WorkflowListPerformCreateHelperTests(ViewTests):
         self.assertEqual(param_after.value, expected_ids)
 
     def test__rewrite_ts_parent_ids_no_op_when_param_missing(self):
-        """If no 'plugininstances' string param exists, the helper is a no-op."""
+        """Test that the helper does nothing without a 'plugininstances' param."""
         plugin_ds = Plugin.objects.get(meta__name=self.plugin_ds_name)
         ds_inst = PluginInstance.objects.create(
             plugin=plugin_ds,

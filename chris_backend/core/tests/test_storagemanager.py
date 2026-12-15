@@ -1,6 +1,8 @@
-"""Unit tests for what every storage manager shares: the paths ChRIS gives objects whose
-names have commas (``sanitized_path``), and, on an object store kept in memory, what
-Swift and S3 share: the renames of ``sanitize_obj_names`` and the operations on paths.
+"""Unit tests for what every storage manager shares.
+
+They test the paths ChRIS gives objects whose names have commas (``sanitized_path``).
+On an object store kept in memory, they test what Swift and S3 share: the renames of
+``sanitize_obj_names`` and the operations on paths.
 """
 
 import contextlib
@@ -69,8 +71,9 @@ class SanitizedPathTests(SimpleTestCase):
 
 
 class MemoryStorage(ObjectStorageManager):
-    """Objects in a dict: an object store as Swift and S3 are, whose listing of a prefix
-    holds the names that start with it, in their order.
+    """Objects in a dict: an object store as Swift and S3 are.
+
+    Its listing of a prefix holds the names that start with it, in their order.
     """
 
     def __init__(self, *paths):
@@ -156,8 +159,9 @@ class IsPlainPathTests(SimpleTestCase):
 
 
 class ObjectStoragePathTests(PathContractTests, SimpleTestCase):
-    """The path contract, and the cases only an object store has, on the code that Swift and
-    S3 share.
+    """The path contract on the code that Swift and S3 share.
+
+    It also has the cases only an object store has.
     """
 
     def setUp(self):
@@ -242,9 +246,10 @@ class SanitizeObjNamesTests(SimpleTestCase):
 
 @contextlib.contextmanager
 def released_at_shutdown(release: threading.Event):
-    """Set ``release``, which the calls under way wait for, when ``each_at_once`` shuts its
-    pool down: once it has cancelled the calls not started, and before it waits for the
-    calls under way to end.
+    """Set ``release`` when ``each_at_once`` shuts its pool down.
+
+    The calls under way wait for ``release``. It is set after ``each_at_once`` has
+    cancelled the calls not started, and before the pool waits for those under way.
     """
     shutdown = ThreadPoolExecutor.shutdown
 
@@ -259,9 +264,10 @@ def released_at_shutdown(release: threading.Event):
 
 
 class EachAtOnceTests(SimpleTestCase):
-    """``each_at_once``, which object storage copies many objects with: a bounded number of
-    calls at once, a bounded number of items taken ahead, and a failure raised once the
-    calls under way end, those not started dropped.
+    """Tests of ``each_at_once``, which object storage copies many objects with.
+
+    It makes a bounded number of calls at once, and takes a bounded number of items
+    ahead. A failure is raised once the calls under way end, those not started dropped.
     """
 
     def test_every_item_is_called_with_at_most_the_workers_at_once(self):

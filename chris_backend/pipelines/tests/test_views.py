@@ -44,7 +44,7 @@ class ViewTests(TestCase):
             "dummyInt": {"type": "integer", "optional": True, "default": 111111}
         }
         self.username = "foo"
-        self.password = "foo-pass"
+        self.password = "foo-pass"  # nosemgrep - a test password
 
         (self.compute_resource, tf) = ComputeResource.objects.get_or_create(
             name="host", compute_url=COMPUTE_RESOURCE_URL
@@ -380,9 +380,7 @@ class PipelineSourceFileViewTests(PipelineViewTests):
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
     def test_pipelinesourcefile_list_success(self):
-        """Test that GET on the pipelinesourcefile-list returns a Collection+JSON
-        response with the write template containing the 'type' and 'fname' keys.
-        """
+        """Test that GET has a Collection+JSON write template of 'type' and 'fname'."""
         self.client.login(username=self.username, password=self.password)
         response = self.client.get(self.create_read_url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -391,15 +389,17 @@ class PipelineSourceFileViewTests(PipelineViewTests):
 
 
 class _SourceFileFixture:
-    """Helper mixin that uploads a small in-memory pipeline source file to storage
-    so list/detail serialization (which calls fname.size) works, and tracks the
-    storage path for cleanup.
+    """Helper mixin that uploads a small in-memory pipeline source file to storage.
+
+    The list and detail serialization calls fname.size, so it needs the file in
+    storage. The mixin also tracks the storage path for cleanup.
     """
 
     def _make_source_file(self, filename):
-        """Upload a tiny yaml blob to storage at PIPELINES/<username>/<filename>,
-        create the corresponding PipelineSourceFile + PipelineSourceFileMeta
-        rows, and register the storage path for tearDown cleanup. Returns the
+        """Upload a tiny yaml blob to storage at PIPELINES/<username>/<filename>.
+
+        It creates the corresponding PipelineSourceFile and PipelineSourceFileMeta
+        rows. It registers the storage path for tearDown cleanup. Returns the
         PipelineSourceFile instance.
         """
         from pipelines.models import PipelineSourceFileMeta
@@ -510,10 +510,10 @@ class PipelineSourceFileResourceViewTests(PipelineViewTests):
 
     @tag("integration")
     def test_integration_pipelinesourcefile_resource_download_success(self):
-        """Test the full upload + download round-trip for a pipeline source file:
-        upload via POST with multipart, then GET the resource URL and assert the
-        response has Content-Disposition with the filename and the original
-        bytes.
+        """Test that an uploaded pipeline source file downloads unchanged.
+
+        It uploads the file through a multipart POST, then GETs the resource URL. The
+        response must have the original bytes and the filename in Content-Disposition.
         """
         # full pipeline yaml needed for the upload to validate
         pipeline_yaml = (
@@ -685,9 +685,10 @@ class PluginPipingDetailViewTests(PipelineViewTests):
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
     def test_plugin_piping_update_success(self):
-        """Test that a PUT to the pluginpiping-detail view as the pipeline owner
-        updates the per-piping cpu_limit, memory_limit, number_of_workers and
-        gpu_limit values.
+        """Test that the pipeline owner can update a piping's compute limits.
+
+        A PUT to the pluginpiping-detail view updates the per-piping cpu_limit,
+        memory_limit, number_of_workers and gpu_limit values.
         """
         self.client.login(username=self.username, password=self.password)
         response = self.client.put(
@@ -707,21 +708,19 @@ class PluginPipingDetailViewTests(PipelineViewTests):
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
     def test_plugin_piping_update_failure_access_denied_locked_pipeline(self):
-        """Test that a PUT by a non-owner is rejected when the pipeline is locked
-        (the IsChrisOrOwnerAndLockedOrNotLockedReadOnly permission only grants
-        write to chris or the owner).
-        """
+        """Test that a PUT by a non-owner is rejected when the pipeline is locked."""
         self.client.login(username=self.other_username, password=self.other_password)
         response = self.client.put(
             self.read_update_url, data=self.put, content_type=self.content_type
         )
+        # IsChrisOrOwnerAndLockedOrNotLockedReadOnly only lets chris or the owner write
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_plugin_piping_update_success_chris_user(self):
-        """Test that the 'chris' superuser is always granted write access to a
-        plugin piping, even when the pipeline is locked and chris is not the
-        owner (covers the chris branch in
-        IsChrisOrOwnerAndLockedOrNotLockedReadOnly).
+        """Test that the 'chris' superuser can always write to a plugin piping.
+
+        It can even when the pipeline is locked and chris is not the owner. This
+        covers the chris branch in IsChrisOrOwnerAndLockedOrNotLockedReadOnly.
         """
         chris_user, _ = User.objects.get_or_create(username=self.chris_username)
         chris_user.set_password(self.chris_password)
@@ -754,9 +753,7 @@ class PluginPipingDetailViewTests(PipelineViewTests):
 
 
 class PipelineDetailChrisSuperuserViewTests(PipelineViewTests):
-    """Test the IsChrisOrOwnerOrNotLockedReadOnly permission's chris branch on the
-    pipeline-detail view.
-    """
+    """Test the chris branch of IsChrisOrOwnerOrNotLockedReadOnly on pipeline-detail."""
 
     def setUp(self):
         super(PipelineDetailChrisSuperuserViewTests, self).setUp()
@@ -768,19 +765,14 @@ class PipelineDetailChrisSuperuserViewTests(PipelineViewTests):
         self.read_update_url = reverse("pipeline-detail", kwargs={"pk": pipeline.id})
 
     def test_pipeline_detail_chris_can_read_locked_pipeline_owned_by_other(self):
-        """Test that the 'chris' superuser can read a locked pipeline owned by a
-        different user (covers the chris branch in
-        IsChrisOrOwnerOrNotLockedReadOnly).
-        """
+        """Test that the 'chris' superuser can read another user's locked pipeline."""
         self.client.login(username=self.chris_username, password=self.chris_password)
         response = self.client.get(self.read_update_url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertContains(response, self.pipeline_name)
 
     def test_pipeline_detail_chris_can_update_locked_pipeline_owned_by_other(self):
-        """Test that the 'chris' superuser can PUT a locked pipeline owned by a
-        different user.
-        """
+        """Test that the 'chris' superuser can PUT another user's locked pipeline."""
         self.client.login(username=self.chris_username, password=self.chris_password)
         put = json.dumps(
             {"template": {"data": [{"name": "name", "value": "ChrisRenamed"}]}}
@@ -792,8 +784,9 @@ class PipelineDetailChrisSuperuserViewTests(PipelineViewTests):
         self.assertContains(response, "ChrisRenamed")
 
     def test_pipeline_detail_other_user_can_read_unlocked_pipeline(self):
-        """Test that a non-owner user can GET an unlocked pipeline (covers the
-        unlocked-read branch of IsChrisOrOwnerOrNotLockedReadOnly).
+        """Test that a non-owner user can GET an unlocked pipeline.
+
+        This covers the unlocked-read branch of IsChrisOrOwnerOrNotLockedReadOnly.
         """
         pipeline = Pipeline.objects.get(name=self.pipeline_name)
         pipeline.locked = False
@@ -833,7 +826,6 @@ class DefaultPipingStrParameterDetailViewTests(ViewTests):
         self.client.login(username=self.username, password=self.password)
         response = self.client.get(self.read_update_url)
         self.assertContains(response, "test")
-        # self.assertTrue(response.data["feed"].endswith(self.corresponding_feed_url))
 
     def test_default_piping_str_parameter_detail_failure_access_denied_pipeline_locked(
         self,

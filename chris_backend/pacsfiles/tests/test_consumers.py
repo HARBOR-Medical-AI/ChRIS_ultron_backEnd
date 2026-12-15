@@ -1,3 +1,6 @@
+import json
+from unittest import mock
+
 import jwt
 
 from channels.db import database_sync_to_async
@@ -6,7 +9,7 @@ from django.contrib.auth.models import User, Group
 
 # note: use TransactionTestCase instead of TestCase for async tests that speak to DB.
 # See https://stackoverflow.com/a/71763849
-from django.test import TransactionTestCase, tag
+from django.test import RequestFactory, SimpleTestCase, TransactionTestCase, tag
 
 from channels.testing import WebsocketCommunicator
 from django.utils import timezone
@@ -16,6 +19,7 @@ from core.utils import download_token_signing_key
 from core.websockets.auth import TokenQsAuthMiddleware
 
 from pacsfiles.lonk import (
+    LonkClient,
     SubscriptionRequest,
     Lonk,
     LonkWsSubscription,
@@ -24,14 +28,14 @@ from pacsfiles.lonk import (
     LonkError,
     UnsubscriptionRequest,
 )
-from pacsfiles.consumers import PACSFileProgress
+from pacsfiles.consumers import PACSFileProgress, PACSFileProgressSSE
 from pacsfiles.tests.mocks import Mockidicom
 
 
 class PACSFileProgressTests(TransactionTestCase):
     def setUp(self):
         self.username = "PintoGideon"
-        self.password = "gideon1234"
+        self.password = "gideon1234"  # nosemgrep - a test password
         self.email = "gideon@example.org"
         self.user = User.objects.create_user(
             username=self.username, email=self.email, password=self.password
@@ -100,7 +104,10 @@ class PACSFileProgressTests(TransactionTestCase):
 
     @tag("integration")
     async def test_unsubscribe(self):
-        """https://chrisproject.org/docs/oxidicom/lonk-ws#unsubscribe"""
+        """Test that an unsubscribed client gets no progress of the series it left.
+
+        See https://chrisproject.org/docs/oxidicom/lonk-ws#unsubscribe
+        """
         communicator, oxidicom = await self.connect()
 
         series1 = {
@@ -166,7 +173,9 @@ class PACSFileProgressTests(TransactionTestCase):
 
     @database_sync_to_async
     def _get_download_token(self) -> FileDownloadToken:
-        """Copy-pasted from
+        """Return a download token for the user.
+
+        Copy-pasted from
         https://github.com/HARBOR-Medical-AI/ChRIS_ultron_backEnd/blob/7bcccc2031386955875ef4e9758025577f5ee067/chris_backend/userfiles/tests/test_views.py#L210-L213
         """
         dt = timezone.now() + timezone.timedelta(minutes=10)
@@ -176,3 +185,36 @@ class PACSFileProgressTests(TransactionTestCase):
             algorithm="HS512",
         )
         return FileDownloadToken.objects.create(token=token, owner=self.user)
+
+
+class PACSFileProgressSSETests(SimpleTestCase):
+    async def test_a_client_that_fails_to_close_ends_the_stream_with_an_error(self):
+        class Client:
+            """A NATS client that sends one series' end, then fails to close."""
+
+            async def subscribe(self, pacs_name, series_instance_uid, cb):
+                await cb(
+                    Lonk(
+                        pacs_name=pacs_name,
+                        SeriesInstanceUID=series_instance_uid,
+                        message=LonkDone(done=True),
+                    )
+                )
+
+            async def close(self):
+                raise ConnectionError("gone")
+
+        request = RequestFactory().get(
+            "/", {"pacs_name": "MINICHRISORTHANC", "series_uids": "1.2.3"}
+        )
+        connect = mock.AsyncMock(return_value=Client())
+
+        with mock.patch.object(LonkClient, "connect", connect):
+            stream = PACSFileProgressSSE().pacs_file_progress_sse(request)
+            events = [event async for event in stream]
+
+        last = json.loads(events[-1].split("data: ", 1)[1])
+        self.assertEqual(len(events), 2)
+        self.assertEqual(
+            last["message"], {"error": "unable to close nats: e: gone err: "}
+        )

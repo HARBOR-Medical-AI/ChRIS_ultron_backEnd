@@ -21,14 +21,14 @@ from benchmarks.stats_sampler import (
 from benchmarks.tests._frames import frame
 
 
-# -- the fixed-rate loop ---------------------------------------------------------------------
+# -- the fixed-rate loop ---------------------------------------------------------------
 
 
 def test_next_slot_runs_on_time_or_skips_the_slots_an_overrun_covered():
-    assert next_slot(10.0, 10.3, 1.0) == (11.0, 0)  # nosec B101 - pytest assertion
-    assert next_slot(10.0, 11.0, 1.0) == (11.0, 0)  # nosec B101 - pytest assertion
+    assert next_slot(10.0, 10.3, 1.0) == (11.0, 0)
+    assert next_slot(10.0, 11.0, 1.0) == (11.0, 0)
     # a tick due at 10 s that ended at 12.5 s skips the 11 and 12 s slots
-    assert next_slot(10.0, 12.5, 1.0) == (13.0, 2)  # nosec B101 - pytest assertion
+    assert next_slot(10.0, 12.5, 1.0) == (13.0, 2)
 
 
 def test_fixed_rate_ticks_start_to_start():
@@ -43,10 +43,10 @@ def test_fixed_rate_ticks_start_to_start():
     ticker.stop()
     gaps = sorted(b - a for a, b in zip(starts, starts[1:]))
 
-    # the 40 ms each tick takes does not stretch the period: the slots run or are skipped
-    # (a busy host can hold a tick back) but are never pushed back
-    assert 7 <= ticker.ticks + ticker.skipped <= 9  # nosec B101 - pytest assertion
-    assert 0.09 <= gaps[len(gaps) // 2] <= 0.115, gaps  # nosec B101 - pytest assertion
+    # the 40 ms each tick takes does not stretch the period. The slots run or are
+    # skipped (a busy host can hold a tick back) but are never pushed back.
+    assert 7 <= ticker.ticks + ticker.skipped <= 9
+    assert 0.09 <= gaps[len(gaps) // 2] <= 0.115, gaps
 
 
 def test_fixed_rate_counts_skipped_ticks_and_errors_and_runs_a_final_tick():
@@ -64,9 +64,9 @@ def test_fixed_rate_counts_skipped_ticks_and_errors_and_runs_a_final_tick():
     time.sleep(0.3)
     ticker.stop(final_tick=True)
 
-    assert ticker.skipped >= 2 and ticker.errors == 1  # nosec B101 - pytest assertion
-    assert ticker.longest >= 0.13  # nosec B101 - pytest assertion
-    assert ticker.ticks == len(calls) >= 4  # nosec B101 - pytest assertion
+    assert ticker.skipped >= 2 and ticker.errors == 1
+    assert ticker.longest >= 0.13
+    assert ticker.ticks == len(calls) >= 4
 
 
 def test_a_final_tick_given_as_a_callable_is_decided_after_the_running_tick():
@@ -81,16 +81,17 @@ def test_a_final_tick_given_as_a_callable_is_decided_after_the_running_tick():
     time.sleep(0.02)  # the first tick is running
     ticker.stop(final_tick=lambda: state["ready"])
 
-    assert ticker.ticks == 2  # nosec B101 - pytest assertion
+    assert ticker.ticks == 2
 
 
-# -- the sampler's ticks -----------------------------------------------------------------------
+# -- the sampler's ticks ---------------------------------------------------------------
 
 
 class ScriptedDocker:
-    """A stack whose listings, start times and reads a test scripts: ``listings`` gives each
-    tick's containers, each read of a container returns the next of its ``reads``, and
-    each takes ``delay`` seconds (``delays`` per container).
+    """A stack whose listings, start times and reads a test scripts.
+
+    ``listings`` gives each tick's containers. Each read of a container returns the next
+    of its ``reads``. Each takes ``delay`` seconds (``delays`` per container).
     """
 
     available = True
@@ -123,7 +124,7 @@ class ScriptedDocker:
 
 
 def _ticking(docker, sink, since=150.0):
-    """A sampler whose ticks the test runs itself."""
+    """Build a sampler whose ticks the test runs itself."""
     sampler = StatsSampler(docker, sink)
     sampler._since = since
     sampler._pool = ThreadPoolExecutor(4)
@@ -166,23 +167,25 @@ def test_each_tick_reads_every_container_and_counts_what_went_wrong():
     for sample in sink.resources():
         by[sample.container].append(sample.cpu_pct)
 
-    # the service's CPU from its second reading on, the job's since it started (0.75 s of
-    # CPU in its first 0.5 s), then over the second between its readings
+    # the service has a CPU figure from its second reading on. The job has its CPU
+    # since its start (0.75 s in its first 0.5 s), then over the second between its
+    # readings.
     assert by == {
-        "db": [None, 100.0],  # nosec B101 - pytest assertion
+        "db": [None, 100.0],
         "chris-jid-7": [150.0, 100.0],
     }
     summary = sampler.summary()
     counts = (summary.reads, summary.failed_reads, summary.vanished)
-    assert counts == (6, 1, 1)  # nosec B101 - pytest assertion
-    assert summary.jobs_seen == 1  # nosec B101 - pytest assertion
+    assert counts == (6, 1, 1)
+    assert summary.jobs_seen == 1
     # each container is inspected once, for its start time
-    assert sorted(docker.inspected) == ["db1", "j1", "x1"]  # nosec B101 - pytest assertion
+    assert sorted(docker.inspected) == ["db1", "j1", "x1"]
 
 
 class Restarting(ScriptedDocker):
-    """A stack whose ``db1`` restarts in place (same id) at 200.5: an inspect from then on
-    gives the new start time.
+    """A stack whose ``db1`` restarts in place (same id) at 200.5.
+
+    An inspect from then on gives the new start time.
     """
 
     def started_at(self, container_id):
@@ -211,12 +214,12 @@ def test_a_restart_in_place_is_inspected_again_and_not_counted_across():
     samples = sink.resources()
     # no figure across the restart: its CPU since the new start is 0.4 s in 0.5 s, then
     # the second after it
-    assert [s.cpu_pct for s in samples] == [None, 100.0, 80.0, 100.0]  # nosec B101 - pytest assertion
-    assert [s.started_at for s in samples] == [100.0, 100.0, 200.5, 200.5]  # nosec B101 - pytest assertion
-    assert docker.inspected == ["db1", "db1"]  # nosec B101 - pytest assertion
+    assert [s.cpu_pct for s in samples] == [None, 100.0, 80.0, 100.0]
+    assert [s.started_at for s in samples] == [100.0, 100.0, 200.5, 200.5]
+    assert docker.inspected == ["db1", "db1"]
     # 1000 before the restart and 100 after it, nothing across it
     rollup = resource_rollup(samples)
-    assert rollup["db"]["blkio_write_bytes"] == 1100  # nosec B101 - pytest assertion
+    assert rollup["db"]["blkio_write_bytes"] == 1100
 
 
 def test_a_window_too_short_for_a_figure_leaves_its_cpu_to_the_next_reading():
@@ -240,10 +243,10 @@ def test_a_window_too_short_for_a_figure_leaves_its_cpu_to_the_next_reading():
         sampler._sample_containers()
 
     samples = sink.resources()
-    # the reading after the short window has the burst, over the 1.7 s since 201.3; the
-    # throttling is counted once, over the window just before each reading
-    assert [s.cpu_pct for s in samples] == [None, 0.0, None, 82.35]  # nosec B101 - pytest assertion
-    assert [s.cpu_throttled_s for s in samples] == [None, 0.0, 0.3, 0.0]  # nosec B101 - pytest assertion
+    # the reading after the short window has the burst, over the 1.7 s since 201.3. The
+    # throttling is counted once, over the window just before each reading.
+    assert [s.cpu_pct for s in samples] == [None, 0.0, None, 82.35]
+    assert [s.cpu_throttled_s for s in samples] == [None, 0.0, 0.3, 0.0]
 
 
 def test_a_failed_inspect_is_made_again_at_the_next_tick():
@@ -258,8 +261,8 @@ def test_a_failed_inspect_is_made_again_at_the_next_tick():
     for _ in range(3):
         sampler._sample_containers()
 
-    assert docker.inspected == ["db1", "db1"]  # nosec B101 - pytest assertion
-    assert sampler._started == {"db1": 100.0}  # nosec B101 - pytest assertion
+    assert docker.inspected == ["db1", "db1"]
+    assert sampler._started == {"db1": 100.0}
 
 
 def test_a_container_gone_from_the_listing_is_forgotten():
@@ -276,8 +279,8 @@ def test_a_container_gone_from_the_listing_is_forgotten():
     sampler._sample_containers()
     sampler._sample_containers()
 
-    assert set(sampler._last) == {"db1"}  # nosec B101 - pytest assertion
-    assert set(sampler._started) == {"db1"}  # nosec B101 - pytest assertion
+    assert set(sampler._last) == {"db1"}
+    assert set(sampler._started) == {"db1"}
 
 
 def test_more_containers_than_workers_are_all_read_within_the_tick():
@@ -294,8 +297,8 @@ def test_more_containers_than_workers_are_all_read_within_the_tick():
 
     # three rounds of two reads in each of the two ticks: queued in the pool, not late
     summary = sampler.summary()
-    assert len(sink.resources()) == 12  # nosec B101 - pytest assertion
-    assert (summary.reads, summary.failed_reads, summary.busy_skips) == (12, 0, 0)  # nosec B101 - pytest assertion
+    assert len(sink.resources()) == 12
+    assert (summary.reads, summary.failed_reads, summary.busy_skips) == (12, 0, 0)
 
 
 def test_the_reads_of_a_tick_run_together():
@@ -310,9 +313,10 @@ def test_the_reads_of_a_tick_run_together():
     with StatsSampler(docker, sink, interval=10.0, workers=8) as sampler:
         pass
 
-    # two ticks (the first and the closing one) of eight 0.1 s reads, each well under 0.8 s
-    assert sampler.summary().max_tick_s < 0.4  # nosec B101 - pytest assertion
-    assert len(sink.resources()) == 16  # nosec B101 - pytest assertion
+    # two ticks (the first and the closing one) of eight 0.1 s reads, each well under
+    # 0.8 s
+    assert sampler.summary().max_tick_s < 0.4
+    assert len(sink.resources()) == 16
 
 
 def test_a_hung_read_holds_neither_the_ticks_nor_the_stop():
@@ -334,15 +338,16 @@ def test_a_hung_read_holds_neither_the_ticks_nor_the_stop():
 
     summary = sampler.summary()
     db_reads = [s for s in sink.resources() if s.container == "db"]
-    assert len(db_reads) >= 4  # nosec B101 - pytest assertion
-    assert summary.failed_reads == 1  # nosec B101 - pytest assertion
+    assert len(db_reads) >= 4
+    assert summary.failed_reads == 1
     # the ticks it held the container out of are counted too
-    assert summary.busy_skips == len(db_reads) - 1  # nosec B101 - pytest assertion
-    assert summary.max_tick_s < 0.3  # nosec B101 - pytest assertion
-    # the hung read was submitted once, not at every tick, and stop() did not wait for it
-    assert stopped_in < 1.0  # nosec B101 - pytest assertion
+    assert summary.busy_skips == len(db_reads) - 1
+    assert summary.max_tick_s < 0.3
+    # the hung read was submitted once, not at every tick, and stop() did not wait for
+    # it
+    assert stopped_in < 1.0
     hung_reads = [s for s in sink.resources() if s.container == "pfcon"]
-    assert not hung_reads  # nosec B101 - pytest assertion
+    assert not hung_reads
 
 
 def test_a_failed_listing_is_counted_and_reads_nothing():
@@ -355,8 +360,8 @@ def test_a_failed_listing_is_counted_and_reads_nothing():
     sampler = _ticking(Unlistable(), MetricSink())
     sampler._sample_containers()
 
-    assert sampler.summary().list_failures == 1  # nosec B101 - pytest assertion
-    assert sampler._listed is False  # nosec B101 - pytest assertion
+    assert sampler.summary().list_failures == 1
+    assert sampler._listed is False
 
 
 def test_an_unavailable_docker_counts_every_tick_as_a_failed_listing():
@@ -365,7 +370,7 @@ def test_an_unavailable_docker_counts_every_tick_as_a_failed_listing():
     sampler._sample_containers()
     sampler._sample_containers()
 
-    assert sampler.summary().list_failures == 2  # nosec B101 - pytest assertion
+    assert sampler.summary().list_failures == 2
 
 
 def test_an_unreadable_frame_is_a_failed_read_and_the_tick_goes_on():
@@ -382,11 +387,11 @@ def test_an_unreadable_frame_is_a_failed_read_and_the_tick_goes_on():
         pass
 
     summary = sampler.summary()
-    assert [s.container for s in sink.resources()] == ["db", "db"]  # nosec B101 - pytest assertion
-    assert (summary.reads, summary.failed_reads, summary.list_failures) == (4, 2, 0)  # nosec B101 - pytest assertion
+    assert [s.container for s in sink.resources()] == ["db", "db"]
+    assert (summary.reads, summary.failed_reads, summary.list_failures) == (4, 2, 0)
 
 
-# -- the sampler's lifetime ------------------------------------------------------------------
+# -- the sampler's lifetime ------------------------------------------------------------
 
 
 class SlowBroker:
@@ -413,11 +418,11 @@ def test_queue_depths_keep_their_cadence_while_container_reads_are_slow():
         time.sleep(0.3)
 
     summary = sampler.summary()
-    assert summary.queue_ticks >= 10  # nosec B101 - pytest assertion
-    assert len(sink.queues()) == summary.queue_ticks  # nosec B101 - pytest assertion
-    # the reads, slower than a tick, missed it rather than holding the ticks back: waiting
-    # for each 0.15 s read would leave about two ticks in the 0.3 s
-    assert summary.failed_reads >= 1 and summary.ticks >= 5  # nosec B101 - pytest assertion
+    assert summary.queue_ticks >= 10
+    assert len(sink.queues()) == summary.queue_ticks
+    # the reads, slower than a tick, missed it rather than holding the ticks back.
+    # Waiting for each 0.15 s read would leave about two ticks in the 0.3 s.
+    assert summary.failed_reads >= 1 and summary.ticks >= 5
 
 
 def test_stop_in_the_middle_of_both_ticks_waits_for_them_and_nothing_comes_after():
@@ -435,11 +440,11 @@ def test_stop_in_the_middle_of_both_ticks_waits_for_them_and_nothing_comes_after
     time.sleep(0.3)
 
     # the first resource tick and the closing one, and the queue tick that was running
-    assert counts == (2, 1)  # nosec B101 - pytest assertion
-    assert (len(sink.resources()), len(sink.queues())) == counts  # nosec B101 - pytest assertion
-    assert sampler._resources._thread is None  # nosec B101 - pytest assertion
-    assert sampler._queues._thread is None  # nosec B101 - pytest assertion
-    assert sampler._pool is None  # nosec B101 - pytest assertion
+    assert counts == (2, 1)
+    assert (len(sink.resources()), len(sink.queues())) == counts
+    assert sampler._resources._thread is None
+    assert sampler._queues._thread is None
+    assert sampler._pool is None
 
 
 def test_a_stop_during_a_listing_that_succeeds_still_runs_the_closing_tick():
@@ -457,8 +462,8 @@ def test_a_stop_during_a_listing_that_succeeds_still_runs_the_closing_tick():
     sampler.stop()
 
     # the first tick and the closing one, which the listing in flight did not cancel
-    assert sampler.summary().ticks == 2  # nosec B101 - pytest assertion
-    assert len(sink.resources()) == 2  # nosec B101 - pytest assertion
+    assert sampler.summary().ticks == 2
+    assert len(sink.resources()) == 2
 
 
 def test_a_job_born_while_sampling_gets_its_cpu_since_it_started():
@@ -480,7 +485,7 @@ def test_a_job_born_while_sampling_gets_its_cpu_since_it_started():
         time.sleep(0.12)
 
     job = [s for s in sink.resources() if s.container == "chris-jid-7"]
-    assert job[0].cpu_pct == 100.0  # nosec B101 - pytest assertion
+    assert job[0].cpu_pct == 100.0
 
 
 def test_failed_queue_reads_are_counted():
@@ -489,7 +494,7 @@ def test_failed_queue_reads_are_counted():
     )
     sampler._sample_queues()
 
-    assert sampler.summary().queue_failures == 1  # nosec B101 - pytest assertion
+    assert sampler.summary().queue_failures == 1
 
 
 def test_an_unavailable_broker_is_not_sampled():
@@ -500,12 +505,12 @@ def test_an_unavailable_broker_is_not_sampled():
         pass
 
     summary = sampler.summary()
-    assert summary.queue_interval_s is None  # nosec B101 - pytest assertion
-    assert summary.queue_ticks == 0  # nosec B101 - pytest assertion
+    assert summary.queue_interval_s is None
+    assert summary.queue_ticks == 0
 
 
 def test_sampler_record_names_the_method_and_its_settings():
-    assert sampler_record(1.0, 0.5, 8) == {  # nosec B101 - pytest assertion
+    assert sampler_record(1.0, 0.5, 8) == {
         "method": METHOD,
         "interval_s": 1.0,
         "queue_interval_s": 0.5,
@@ -513,15 +518,18 @@ def test_sampler_record_names_the_method_and_its_settings():
         "queues": [],
     }
     record = sampler_record(1.0, 0.5, 8, queues=("submit", "status"))
-    assert record["queues"] == ["submit", "status"]  # nosec B101 - pytest assertion
+    assert record["queues"] == ["submit", "status"]
 
 
-# -- against the stack -------------------------------------------------------------------------
+# -- against the stack -----------------------------------------------------------------
 
 
 def test_the_sampler_reads_every_running_service_each_second():
-    """Against the running stack's containers; skipped without one (``just bench-test``
-    after ``just bench-start`` runs it).
+    """Check that the sampler reads every running service about once a second.
+
+    Each has a CPU figure from its second reading on. No tick is late and no read or
+    listing fails. Skipped without a stack: ``just bench-test`` after
+    ``just bench-start`` runs it.
     """
     docker = DockerClient(
         project=os.environ.get("COMPOSE_PROJECT_NAME") or None,
@@ -543,18 +551,18 @@ def test_the_sampler_reads_every_running_service_each_second():
     for sample in sink.resources():
         by[sample.container].append(sample)
 
-    assert services <= set(by)  # nosec B101 - pytest assertion
+    assert services <= set(by)
     # the services only: a plugin job a benchmark runs meanwhile lives a second or two
     for name, samples in ((name, by[name]) for name in services):
         gaps = sorted(b.t - a.t for a, b in zip(samples, samples[1:]))
         windows = [s.cpu_pct is not None for s in samples[1:4]]
         median_gap = gaps[len(gaps) // 2]
 
-        assert len(samples) >= 4, name  # nosec B101 - pytest assertion
-        assert samples[0].cpu_pct is None, name  # nosec B101 - pytest assertion
-        assert all(windows), name  # nosec B101 - pytest assertion
-        assert median_gap == pytest.approx(1.0, abs=0.25), name  # nosec B101 - pytest assertion
+        assert len(samples) >= 4, name
+        assert samples[0].cpu_pct is None, name
+        assert all(windows), name
+        assert median_gap == pytest.approx(1.0, abs=0.25), name
 
     summary = sampler.summary()
     trouble = (summary.late_ticks, summary.failed_reads, summary.list_failures)
-    assert trouble == (0, 0, 0)  # nosec B101 - pytest assertion
+    assert trouble == (0, 0, 0)

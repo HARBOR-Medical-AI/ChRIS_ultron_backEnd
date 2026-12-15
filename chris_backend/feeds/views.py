@@ -1,3 +1,5 @@
+from typing import override
+
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, permissions, status
@@ -54,8 +56,9 @@ class NoteDetail(generics.RetrieveUpdateAPIView):
         IsChrisOrFeedOwnerOrHasFeedPermissionOrPublicFeedReadOnly,
     )
 
+    @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template."""
+        """Append a Collection+JSON template to the response."""
         response = super(NoteDetail, self).retrieve(request, *args, **kwargs)
         template_data = {"title": "", "content": ""}
         return services.append_collection_template(response, template_data)
@@ -70,12 +73,14 @@ class TagList(generics.ListCreateAPIView):
     queryset = Tag.objects.all()
     permission_classes = (permissions.IsAuthenticatedOrReadOnly,)
 
+    @override
     def perform_create(self, serializer):
-        """Overriden to associate an owner with the tag before first saving to the DB."""
+        """Associate an owner with the tag before first saving it to the DB."""
         serializer.save(owner=self.request.user)
 
+    @override
     def list(self, request, *args, **kwargs):
-        """Overriden to append document-level link relations and a collection+json template."""
+        """Append a query list, document-level link relations and a write template."""
         response = super(TagList, self).list(request, *args, **kwargs)
         # append query list
         query_list = [reverse("tag-list-query-search", request=request)]
@@ -108,8 +113,9 @@ class TagDetail(generics.RetrieveUpdateDestroyAPIView):
         IsOwnerOrChrisOrReadOnly,
     )
 
+    @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template."""
+        """Append a Collection+JSON template to the response."""
         response = super(TagDetail, self).retrieve(request, *args, **kwargs)
         template_data = {"name": "", "color": ""}
         return services.append_collection_template(response, template_data)
@@ -117,7 +123,7 @@ class TagDetail(generics.RetrieveUpdateDestroyAPIView):
 
 @extend_schema_view(get=extend_schema(operation_id="feed_tags_list"))
 class FeedTagList(generics.ListAPIView):
-    """A view for a feed-specific collection of user-specific tags."""
+    """A view for the collection of a feed's tags, whoever owns them."""
 
     http_method_names = ["get"]
     queryset = Feed.objects.all()
@@ -127,10 +133,11 @@ class FeedTagList(generics.ListAPIView):
         IsOwnerOrChrisOrHasPermissionOrPublicReadOnly,
     )
 
+    @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the tags for the queried feed that are
-        owned by the currently authenticated user. Document-level link relations are
-        also added to the response.
+        """Return the tags of the queried feed, whoever owns them.
+
+        Document-level link relations are also added to the response.
         """
         queryset = self.get_tags_queryset(request.user)
         response = services.get_list_response(self, queryset)
@@ -141,7 +148,7 @@ class FeedTagList(generics.ListAPIView):
         return services.append_collection_links(response, links)
 
     def get_tags_queryset(self, user):
-        """Custom method to get the actual tags queryset for the feed and user."""
+        """Return the queryset of the feed's tags."""
         feed = self.get_object()
         return feed.tags.all()
 
@@ -153,10 +160,9 @@ class TagFeedList(generics.ListAPIView):
     queryset = Tag.objects.all()
     serializer_class = FeedSerializer
 
+    @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the feeds for the queried tag.
-        Document-level link relations are also added to the response.
-        """
+        """Return the feeds of the queried tag, with document-level link relations."""
         queryset = self.get_feeds_queryset(request.user)
         response = services.get_list_response(self, queryset)
         tag = self.get_object()
@@ -164,7 +170,7 @@ class TagFeedList(generics.ListAPIView):
         return services.append_collection_links(response, links)
 
     def get_feeds_queryset(self, user):
-        """Custom method to get the actual feeds queryset for the tag and user."""
+        """Return the queryset of the tag's feeds that the user can see."""
         tag = self.get_object()
 
         if not user.is_authenticated:
@@ -190,10 +196,9 @@ class FeedTaggingList(generics.ListCreateAPIView):
         IsOwnerOrChrisOrHasPermissionOrPublicReadOnly,
     )
 
+    @override
     def perform_create(self, serializer):
-        """Overriden to associate a tag and feed with the tagging before first
-        saving to the DB.
-        """
+        """Associate a tag and feed with the tagging before first saving to the DB."""
         request_data = serializer.context["request"].data
         tag_id = ""
         if "tag_id" in request_data:
@@ -201,9 +206,11 @@ class FeedTaggingList(generics.ListCreateAPIView):
         tag = serializer.validate_tag(tag_id)
         serializer.save(tag=tag, feed=self.get_object())
 
+    @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the taggings for the queried feed.
-        Document-level link relations and a collection+json template are also
+        """Return a list of the taggings for the queried feed.
+
+        Document-level link relations and a Collection+JSON template are also
         added to the response.
         """
         queryset = self.get_taggings_queryset(request.user)
@@ -217,7 +224,7 @@ class FeedTaggingList(generics.ListCreateAPIView):
         return services.append_collection_template(response, template_data)
 
     def get_taggings_queryset(self, user):
-        """Custom method to get the actual taggings queryset for the feed."""
+        """Return the queryset of the feed's taggings."""
         feed = self.get_object()
         return Tagging.objects.filter(feed=feed)
 
@@ -230,10 +237,9 @@ class TagTaggingList(generics.ListCreateAPIView):
     serializer_class = TaggingSerializer
     permission_classes = (permissions.IsAuthenticatedOrReadOnly,)
 
+    @override
     def perform_create(self, serializer):
-        """Overriden to associate a tag and feed with the tagging before first
-        saving to the DB.
-        """
+        """Associate a tag and feed with the tagging before first saving to the DB."""
         request_data = serializer.context["request"].data
         feed_id = ""
         if "feed_id" in request_data:
@@ -241,9 +247,11 @@ class TagTaggingList(generics.ListCreateAPIView):
         feed = serializer.validate_feed(feed_id)
         serializer.save(tag=self.get_object(), feed=feed)
 
+    @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the taggings for the queried tag.
-        Document-level link relations and a collection+json template are also
+        """Return a list of the taggings for the queried tag.
+
+        Document-level link relations and a Collection+JSON template are also
         added to the response.
         """
         queryset = self.get_taggings_queryset(request.user)
@@ -255,7 +263,7 @@ class TagTaggingList(generics.ListCreateAPIView):
         return services.append_collection_template(response, template_data)
 
     def get_taggings_queryset(self, user):
-        """Custom method to get the actual taggings queryset for the tag."""
+        """Return the queryset of the tag's taggings that the user can see."""
         tag = self.get_object()
 
         if not user.is_authenticated:
@@ -287,11 +295,9 @@ class FeedList(generics.ListAPIView):
     http_method_names = ["get"]
     serializer_class = FeedSerializer
 
+    @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is only comprised by the feeds
-        owned by the currently authenticated user and those that have been shared with
-        the user.
-        """
+        """Return the user's own and shared feeds, or all non-public feeds for chris."""
         user = self.request.user
         if not user.is_authenticated:
             return Feed.objects.none()
@@ -307,10 +313,9 @@ class FeedList(generics.ListAPIView):
         )
         return Feed.add_jobs_status_count(Feed.objects.filter(lookup))
 
+    @override
     def list(self, request, *args, **kwargs):
-        """Overriden to append document-level link relations and a query list to the
-        response.
-        """
+        """Append document-level link relations and a query list to the response."""
         response = super(FeedList, self).list(request, *args, **kwargs)
 
         # append query list
@@ -362,11 +367,9 @@ class FeedListQuerySearch(generics.ListAPIView):
     serializer_class = FeedSerializer
     filterset_class = FeedFilter
 
+    @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is only comprised by the feeds
-        owned by the currently authenticated user and those that have been shared with
-        the user.
-        """
+        """Return the user's own and shared feeds, or all non-public feeds for chris."""
         user = self.request.user
         if not user.is_authenticated:
             return Feed.objects.none()
@@ -394,16 +397,16 @@ class FeedDetail(generics.RetrieveUpdateDestroyAPIView):
         IsOwnerOrChrisOrHasPermissionOrPublicReadOnly,
     )
 
+    @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template."""
+        """Append a Collection+JSON template to the response."""
         response = super(FeedDetail, self).retrieve(request, *args, **kwargs)
         template_data = {"name": "", "public": ""}
         return services.append_collection_template(response, template_data)
 
+    @override
     def destroy(self, request, *args, **kwargs):
-        """Overriden to asyncronously delete the feed and its folder/files from
-        storage.
-        """
+        """Delete the feed and its folder and files from storage, asynchronously."""
         instance = self.get_object()
 
         if instance.mark_deletion_pending():
@@ -419,14 +422,14 @@ class PublicFeedList(generics.ListAPIView):
     http_method_names = ["get"]
     serializer_class = FeedSerializer
 
+    @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is only comprised by the feeds
-        that are public.
-        """
+        """Return a queryset of only the public feeds."""
         return Feed.add_jobs_status_count(Feed.objects.filter(public=True))
 
+    @override
     def list(self, request, *args, **kwargs):
-        """Overriden to append a query list to the response."""
+        """Append a query list to the response."""
         response = super(PublicFeedList, self).list(request, *args, **kwargs)
 
         # append query list
@@ -441,10 +444,9 @@ class PublicFeedListQuerySearch(generics.ListAPIView):
     serializer_class = FeedSerializer
     filterset_class = FeedFilter
 
+    @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is only comprised by the feeds
-        that are public.
-        """
+        """Return a queryset of only the public feeds."""
         return Feed.add_jobs_status_count(Feed.objects.filter(public=True))
 
 
@@ -459,15 +461,18 @@ class FeedGroupPermissionList(generics.ListCreateAPIView):
         IsOwnerOrChrisOrHasPermissionReadOnly,
     )
 
+    @override
     def perform_create(self, serializer):
-        """Overriden to provide a group and feed before first saving to the DB."""
+        """Save the permission with its group and feed."""
         group = serializer.validated_data.pop("grp_name")
         feed = self.get_object()
         serializer.save(group=group, feed=feed)
 
+    @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the group permissions for the queried feed.
-        A query list, document-level link relations and a collection+json template are
+        """Return a list of the group permissions for the queried feed.
+
+        A query list, document-level link relations and a Collection+JSON template are
         also added to the response.
         """
         queryset = self.get_group_permissions_queryset()
@@ -492,15 +497,13 @@ class FeedGroupPermissionList(generics.ListCreateAPIView):
         return services.append_collection_template(response, template_data)
 
     def get_group_permissions_queryset(self):
-        """Custom method to get the actual group permissions queryset for the feed."""
+        """Return the queryset of the feed's group permissions."""
         feed = self.get_object()
         return FeedGroupPermission.objects.filter(feed=feed)
 
 
 class FeedGroupPermissionListQuerySearch(generics.ListAPIView):
-    """A view for the collection of feed-specific group permissions resulting from a query
-    search.
-    """
+    """A view for the feed-specific group permissions found by a query search."""
 
     http_method_names = ["get"]
     serializer_class = FeedGroupPermissionSerializer
@@ -510,10 +513,9 @@ class FeedGroupPermissionListQuerySearch(generics.ListAPIView):
     )
     filterset_class = FeedGroupPermissionFilter
 
+    @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is comprised by the feed-specific
-        group permissions.
-        """
+        """Return a queryset of the feed-specific group permissions."""
         if getattr(self, "swagger_fake_view", False):
             return FeedGroupPermission.objects.none()
         feed = get_object_or_404(Feed, pk=self.kwargs["pk"])
@@ -531,10 +533,11 @@ class FeedGroupPermissionDetail(generics.RetrieveDestroyAPIView):
         IsChrisOrFeedOwnerOrHasFeedPermissionReadOnly,
     )
 
+    @override
     def perform_destroy(self, instance):
-        """Overriden to remove the group permission for the link file in the SHARED folder
-        pointing to the feed's folder. The link file itself is removed if all
-        its permissions have been removed.
+        """Delete the permission and the group's access to the feed's SHARED link file.
+
+        The link file goes too once no user or group has a permission on it.
         """
         feed = instance.feed
         group = instance.group
@@ -562,15 +565,18 @@ class FeedUserPermissionList(generics.ListCreateAPIView):
         IsOwnerOrChrisOrHasPermissionReadOnly,
     )
 
+    @override
     def perform_create(self, serializer):
-        """Overriden to provide a user and feed before first saving to the DB."""
+        """Save the permission with its user and feed."""
         user = serializer.validated_data.pop("username")
         feed = self.get_object()
         serializer.save(user=user, feed=feed)
 
+    @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the user permissions for the queried feed.
-        A query list, document-level link relations and a collection+json template are
+        """Return a list of the user permissions for the queried feed.
+
+        A query list, document-level link relations and a Collection+JSON template are
         also added to the response.
         """
         queryset = self.get_user_permissions_queryset()
@@ -595,15 +601,13 @@ class FeedUserPermissionList(generics.ListCreateAPIView):
         return services.append_collection_template(response, template_data)
 
     def get_user_permissions_queryset(self):
-        """Custom method to get the actual user permissions queryset for the feed."""
+        """Return the queryset of the feed's user permissions."""
         feed = self.get_object()
         return FeedUserPermission.objects.filter(feed=feed)
 
 
 class FeedUserPermissionListQuerySearch(generics.ListAPIView):
-    """A view for the collection of feed-specific user permissions resulting from a query
-    search.
-    """
+    """A view for the feed-specific user permissions found by a query search."""
 
     http_method_names = ["get"]
     serializer_class = FeedUserPermissionSerializer
@@ -613,10 +617,9 @@ class FeedUserPermissionListQuerySearch(generics.ListAPIView):
     )
     filterset_class = FeedUserPermissionFilter
 
+    @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is comprised by the feed-specific
-        user permissions.
-        """
+        """Return a queryset of the feed-specific user permissions."""
         if getattr(self, "swagger_fake_view", False):
             return FeedUserPermission.objects.none()
         feed = get_object_or_404(Feed, pk=self.kwargs["pk"])
@@ -634,10 +637,11 @@ class FeedUserPermissionDetail(generics.RetrieveDestroyAPIView):
         IsChrisOrFeedOwnerOrHasFeedPermissionReadOnly,
     )
 
+    @override
     def perform_destroy(self, instance):
-        """Overriden to remove the group permission for the link file in the SHARED folder
-        pointing to the feed's folder. The link file itself is removed if all
-        its permissions have been removed.
+        """Delete the permission and the user's access to the feed's SHARED link file.
+
+        The link file goes too once no user or group has a permission on it.
         """
         feed = instance.feed
         user = instance.user
@@ -665,16 +669,17 @@ class CommentList(generics.ListCreateAPIView):
         IsOwnerOrChrisOrHasPermissionOrPublicReadOnly,
     )
 
+    @override
     def perform_create(self, serializer):
-        """Overriden to associate an owner and feed with the comment
-        before first saving to the DB.
-        """
+        """Give the comment an owner and a feed before first saving it to the DB."""
         serializer.save(owner=self.request.user, feed=self.get_object())
 
+    @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the comments for the queried feed.
-        A query list, collection+json write template and document-level link relation
-        are also added to the response.
+        """Return a list of the comments for the queried feed.
+
+        A query list, a Collection+JSON write template and a document-level link
+        relation are also added to the response.
         """
         queryset = self.get_comments_queryset()
         response = services.get_list_response(self, queryset)
@@ -699,13 +704,13 @@ class CommentList(generics.ListCreateAPIView):
         return services.append_collection_template(response, template_data)
 
     def get_comments_queryset(self):
-        """Custom method to get the actual comments' queryset."""
+        """Return the filtered queryset of the feed's comments."""
         feed = self.get_object()
         return self.filter_queryset(feed.comments.all())
 
 
 class CommentListQuerySearch(generics.ListAPIView):
-    """A view for the collection of feed-specific comments resulting from a query search."""
+    """A view for the feed-specific comments found by a query search."""
 
     http_method_names = ["get"]
     serializer_class = CommentSerializer
@@ -715,12 +720,11 @@ class CommentListQuerySearch(generics.ListAPIView):
     )
     filterset_class = CommentFilter
 
+    @override
     def get_queryset(self):
-        """Overriden to return a custom queryset that is comprised by the feed-specific
-        comments.
-        """
+        """Return a queryset of the feed-specific comments."""
         if getattr(self, "swagger_fake_view", False):
-            return Feed.comments.field.model.objects.none()
+            return Comment.objects.none()
         feed = get_object_or_404(Feed, pk=self.kwargs["pk"])
         return feed.comments.all()
 
@@ -736,16 +740,14 @@ class CommentDetail(generics.RetrieveUpdateDestroyAPIView):
         IsOwnerOrChrisOrFeedOwnerOrHasFeedPermissionReadOnlyOrPublicFeedReadOnly,
     )
 
+    @override
     def retrieve(self, request, *args, **kwargs):
-        """Overriden to append a collection+json template."""
+        """Append a Collection+JSON template to the response."""
         response = super(CommentDetail, self).retrieve(request, *args, **kwargs)
         template_data = {"title": "", "content": ""}
         return services.append_collection_template(response, template_data)
 
 
-# @extend_schema_view(
-#     get=extend_schema(operation_id='feed_plugins_instances_list')
-# )
 class FeedPluginInstanceList(generics.ListAPIView):
     """A view for the collection of feed-specific plugin instances."""
 
@@ -757,8 +759,9 @@ class FeedPluginInstanceList(generics.ListAPIView):
         IsOwnerOrChrisOrHasPermissionOrPublicReadOnly,
     )
 
+    @override
     def list(self, request, *args, **kwargs):
-        """Overriden to return a list of the plugin instances for the queried feed."""
+        """Return the queried feed's plugin instances, with a link to the feed."""
         queryset = self.get_plugin_instances_queryset()
         response = services.get_list_response(self, queryset)
         feed = self.get_object()
@@ -768,7 +771,7 @@ class FeedPluginInstanceList(generics.ListAPIView):
         return services.append_collection_links(response, links)
 
     def get_plugin_instances_queryset(self):
-        """Custom method to get the actual plugin instances queryset."""
+        """Return the filtered queryset of the feed's plugin instances."""
         feed = self.get_object()
         return self.filter_queryset(
             PluginInstance.add_serializer_relations(

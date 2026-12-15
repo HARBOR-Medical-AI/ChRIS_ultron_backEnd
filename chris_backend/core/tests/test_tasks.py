@@ -1,10 +1,12 @@
-"""Tests for the helpers the apps' Celery tasks share (core/tasks.py), against the stack's
-cache server under the test run's own key prefix (core/testrunner.py).
+"""Tests for the helpers the apps' Celery tasks share (core/tasks.py).
+
+They run against the stack's cache server, under the test run's own key prefix
+(core/testrunner.py).
 """
 
 import logging
 import os
-import subprocess  # nosec B404 - runs this interpreter on a literal program
+import subprocess
 import sys
 import uuid
 from unittest import mock
@@ -42,7 +44,7 @@ class DedupedTaskTests(CacheStateMixin, SimpleTestCase):
         self.addCleanup(clear_mark, self.task.pending_key(self.args))
 
     def returned(self, call, status="SUCCESS"):
-        """A worker's run of the message published by ``call`` returns."""
+        """Make a worker's run of a published message return."""
         # the worker has the arguments from a JSON message: a list
         self.task.after_return(
             status, None, call.kwargs["task_id"], list(call.args[0]), {}, None
@@ -170,7 +172,7 @@ class PendingTtlTests(SimpleTestCase):
         for value in ("0", str(MAX_TTL + 1)):
             with self.subTest(value=value):
                 env = {**os.environ, "CUBE_CELERY_PENDING_TTL": value}
-                process = subprocess.run(  # nosec B603 nosemgrep - a literal program
+                process = subprocess.run(  # nosemgrep - a literal program
                     [sys.executable, "-c", program],
                     env=env,
                     text=True,

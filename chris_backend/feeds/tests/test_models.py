@@ -86,13 +86,13 @@ class ModelTests(TestCase):
 
 class FeedModelTests(ModelTests):
     def test_save_creates_new_note_just_after_feed_is_created(self):
-        """Test whether overriden save method creates a note just after a feed is created."""
+        """Test that saving a new feed creates a note for it."""
         self.assertEqual(Note.objects.count(), 1)
 
     def test_add_jobs_status_count(self):
-        """Test whether custom add_jobs_status_count method properly adds the number of
-        associated plugin instances per execution status to each element of a Feed
-        queryset.
+        """Test that add_jobs_status_count adds the job counts to a Feed queryset.
+
+        Each element gets the number of its plugin instances per execution status.
         """
         feed = Feed.add_jobs_status_count(Feed.objects.all()).get(name=self.feed_name)
         count = feed.created_jobs
@@ -113,9 +113,7 @@ class FeedModelTests(ModelTests):
         self.assertEqual(count, 0)
 
     def test_get_jobs_status_count(self):
-        """Test whether custom get_jobs_status_count method properly returns
-        the number of plugin instances per execution status.
-        """
+        """Test that get_jobs_status_count counts plugin instances per status."""
         feed = Feed.objects.get(name=self.feed_name)
         count = feed.get_jobs_status_count()["created_jobs"]
         self.assertEqual(count, 1)
@@ -137,10 +135,11 @@ class FeedModelTests(ModelTests):
 
 class FeedGroupPermissionTests(ModelTests):
     def test_save(self):
-        """Test whether overriden save method grants the group write permission to all the
-        folders, files and link files within the feed's folder. In addition, tests
-        whether the same permission is applied to all objects pointed by the linked
-        files under the feed's folder if they are owned by the feed's owner.
+        """Test that save grants the group write permission.
+
+        The group gets it on all the folders, files and link files in the feed's folder.
+        It also gets it on the objects the link files there point to, when the feed's
+        owner owns them.
         """
         user = User.objects.get(username=self.username)
         grp = Group.objects.get(name="all_users")
@@ -191,10 +190,11 @@ class FeedGroupPermissionTests(ModelTests):
         ChrisFolder.objects.get(path=f"home/{self.username}").delete()
 
     def test_delete(self):
-        """Test whether overriden delete method removes the group's write permission from all
-        the folders, files and link files within the feed's folder. In addition, tests
-        whether the same permission is removed from all objects pointed by the linked
-        files under the feed's folder if they are owned by the feed's owner.
+        """Test that delete removes the group's write permission.
+
+        It goes from all the folders, files and link files in the feed's folder. It also
+        goes from the objects the link files there point to, when the feed's owner owns
+        them.
         """
         user = User.objects.get(username=self.username)
         grp = Group.objects.get(name="all_users")
@@ -248,10 +248,11 @@ class FeedGroupPermissionTests(ModelTests):
 
 class FeedUserPermissionTests(ModelTests):
     def test_save(self):
-        """Test whether overriden save method grants the user write permission to all the
-        folders, files and link files within the feed's folder. In addition, tests
-        whether the same permission is applied to all objects pointed by the linked
-        files under the feed's folder if they are owned by the feed's owner.
+        """Test that save grants the user write permission.
+
+        The user gets it on all the folders, files and link files in the feed's folder.
+        It also gets it on the objects the link files there point to, when the feed's
+        owner owns them.
         """
         user = User.objects.get(username=self.username)
         other_user = User.objects.get(username=self.other_username)
@@ -302,10 +303,11 @@ class FeedUserPermissionTests(ModelTests):
         ChrisFolder.objects.get(path=f"home/{self.username}").delete()
 
     def test_delete(self):
-        """Test whether overriden delete method removes the user's write permission from all
-        the folders, files and link files within the feed's folder. In addition, tests
-        whether the same permission is removed from all objects pointed by the linked
-        files under the feed's folder if they are owned by the feed's owner.
+        """Test that delete removes the user's write permission.
+
+        It goes from all the folders, files and link files in the feed's folder. It also
+        goes from the objects the link files there point to, when the feed's owner owns
+        them.
         """
         user = User.objects.get(username=self.username)
         other_user = User.objects.get(username=self.other_username)

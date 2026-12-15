@@ -1,12 +1,15 @@
+from typing import override
+
 from rest_framework import permissions
 
 
 class IsOwnerOrChrisOrCanWriteOrCanReadOnlyOrPublicReadOnly(permissions.BasePermission):
-    """Custom permission to only allow owners of an object, superuser 'chris' and users
-    with write permission to modify/edit it. Read-only access is allowed to other users
-    that have been granted read permission or to any user if the object is public.
+    """Let only chris, the owner and users with write permission change an object.
+
+    Users with read permission may read it, and so may anyone when it is public.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
         user = request.user
 
@@ -22,11 +25,12 @@ class IsOwnerOrChrisOrCanWriteOrCanReadOnlyOrPublicReadOnly(permissions.BasePerm
 
 
 class IsOwnerOrChrisOrHasAnyPermissionReadOnly(permissions.BasePermission):
-    """Custom permission to only allow superuser 'chris' and the owner of an object to
-    modify/edit it. Read-only access is allowed to other users that have been
-    granted any permission.
+    """Custom permission to let only superuser 'chris' and the owner modify an object.
+
+    Read-only access is allowed to other users that have been granted any permission.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
         user = request.user
 
@@ -39,11 +43,12 @@ class IsOwnerOrChrisOrHasAnyPermissionReadOnly(permissions.BasePermission):
 
 
 class IsFolderOwnerOrChrisOrHasAnyFolderPermissionReadOnly(permissions.BasePermission):
-    """Custom permission to only allow superuser 'chris' and the owner of an object's
-    related folder to modify/edit the object. Read-only access is allowed to other users
-    that have been granted any permission to the object's related folder.
+    """Let only chris and the folder's owner change an object of the folder.
+
+    Users with any permission on the folder may read the object.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
         user = request.user
 
@@ -57,11 +62,12 @@ class IsFolderOwnerOrChrisOrHasAnyFolderPermissionReadOnly(permissions.BasePermi
 
 
 class IsFileOwnerOrChrisOrHasAnyFilePermissionReadOnly(permissions.BasePermission):
-    """Custom permission to only allow superuser 'chris' and the owner of an object's
-    related file to modify/edit the object. Read-only access is allowed to other users
-    that have been granted any permission to the object's related file.
+    """Let only chris and the file's owner change an object of the file.
+
+    Users with any permission on the file may read the object.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
         user = request.user
 
@@ -77,11 +83,12 @@ class IsFileOwnerOrChrisOrHasAnyFilePermissionReadOnly(permissions.BasePermissio
 class IsLinkFileOwnerOrChrisOrHasAnyLinkFilePermissionReadOnly(
     permissions.BasePermission
 ):
-    """Custom permission to only allow superuser 'chris' and the owner of an object's
-    related link file to modify/edit the object. Read-only access is allowed to other
-    users that have been granted any permission to the object's related link file.
+    """Let only chris and the link file's owner change an object of the link file.
+
+    Users with any permission on the link file may read the object.
     """
 
+    @override
     def has_object_permission(self, request, view, obj):
         user = request.user
 

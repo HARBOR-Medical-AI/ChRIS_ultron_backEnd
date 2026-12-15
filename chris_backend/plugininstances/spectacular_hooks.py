@@ -1,15 +1,17 @@
 def additionalproperties_for_plugins_instances_create(result, **_kwargs):
-    """Set ``additionalProperties: {}`` for the request body of ``plugins_instances_create``
-    (``additionalProperties`` cannot be set ordinarily using drf-spectacular ``@extend_schema``).
-    This is necessary because ``[POST] api/v1/plugins/N/instances/`` receives
-    plugin instance parameters as arbitrary properties.
+    """Set ``additionalProperties: {}`` on the plugins_instances_create request body.
+
+    The hook is needed because ``[POST] api/v1/plugins/N/instances/`` takes the plugin's
+    parameters as arbitrary properties. drf-spectacular's ``@extend_schema`` cannot set
+    ``additionalProperties``.
 
     :param result: an OpenAPI specification
     """
     if "PluginInstanceRequest" not in result["components"]["schemas"]:
         return result
     plugin_instance_request = result["components"]["schemas"]["PluginInstanceRequest"]
-    assert plugin_instance_request["type"] == "object"
+    if plugin_instance_request["type"] != "object":
+        raise ValueError("the PluginInstanceRequest schema is not an object")
     plugin_instance_request["additionalProperties"] = {}
     plugin_instance_request["properties"]["previous_id"] = {
         "type": "integer",

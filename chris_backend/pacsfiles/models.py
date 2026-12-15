@@ -1,3 +1,5 @@
+from typing import override
+
 from django.db import models
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
@@ -19,6 +21,7 @@ class PACS(models.Model):
         ChrisFolder, on_delete=models.CASCADE, related_name="pacs"
     )
 
+    @override
     def __str__(self):
         return self.identifier
 
@@ -59,11 +62,12 @@ class PACSQuery(models.Model):
             "title",
         )
 
+    @override
     def __str__(self):
         return self.title
 
     def send(self):
-        """Custom method to send the query request to pfdcm service."""
+        """Send the query request to the pfdcm service."""
         pacs_name = str(self.pacs.identifier)
         query = self.query
         pfdcm_cl = PfdcmClient()
@@ -136,11 +140,12 @@ class PACSRetrieve(models.Model):
             "-creation_date",
         )
 
+    @override
     def __str__(self):
         return self.pacs_query.title
 
     def send(self):
-        """Custom method to send the retrieve request to pfdcm service."""
+        """Send the retrieve request to the pfdcm service."""
         pacs_query = self.pacs_query
         pacs_name = str(pacs_query.pacs.identifier)
         query = pacs_query.query
@@ -233,6 +238,7 @@ class PACSSeries(AsyncDeletableModel):
             ),
         ]
 
+    @override
     def __str__(self):
         return self.SeriesInstanceUID
 
@@ -304,10 +310,9 @@ class PACSFile(ChrisFile):
         proxy = True
 
     @classmethod
+    @override
     def get_base_queryset(cls):
-        """Custom method to return a queryset that is only comprised by the files
-        in the pacs space tree.
-        """
+        """Return the files in the PACS space tree."""
         return cls.objects.filter(fname__startswith="SERVICES/PACS/")
 
 
@@ -341,17 +346,16 @@ class PACSFileFilter(FilterSet):
         ]
 
     def filter_by_n_slashes(self, queryset, name, value):
-        """Custom method to return the files that have the queried number of slashes in
-        their fname property. If the queried number ends in 'u' or 'U' then only one
-        file per each last "folder" in the path is returned (useful to efficiently get
-        the list of immediate folders under the path).
-        """
+        """Return the files with the queried number of slashes in their fname."""
+        # A number ending in 'u' or 'U' returns one file per last "folder" in the path.
+        # That efficiently gets the list of immediate folders under the path.
         return filter_files_by_n_slashes(queryset, value)
 
     def filter_by_icontains_topdir_unique(self, queryset, name, value):
-        """Custom method to return the files containing all the substrings from the queried
-        string (which in turn represents a white-space-separated list of query strings)
-        case insensitive anywhere in their fname. But only one file is returned per top
+        """Return the files whose fname holds all the queried substrings.
+
+        The queried string is a white-space-separated list of query strings, matched
+        case insensitive anywhere in the fname. But only one file is returned per top
         level directory under SERVICES/PACS/pacs_name. This is useful to efficiently
         determine the top level directories containing a file that matches the query.
         """

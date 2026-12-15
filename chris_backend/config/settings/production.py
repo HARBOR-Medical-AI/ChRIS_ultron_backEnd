@@ -1,9 +1,14 @@
 # -*- coding: utf-8 -*-
-"""Production Configurations"""
+"""Production configurations."""
+
+from typing import Any
 
 import ldap
 from django_auth_ldap.config import LDAPSearch, GroupOfNamesType
 from .common import *  # noqa
+
+# The names read from common.py: pyflakes cannot see through the star import.
+from .common import CACHES, DATABASES, STORAGES, apply_dicomweb_fuzzy_threshold
 from environs import Env, EnvError
 from core.storage import verify_storage_connection
 from core.cache import set_location, verify_cache_connection
@@ -19,7 +24,7 @@ env.read_env()  # also read .env file, if it exists
 
 
 def get_secret(setting, secret_type=env, default=None):
-    """Get and return the secret variable or rise explicit exception."""
+    """Return the environment variable, or raise ImproperlyConfigured."""
     try:
         return (
             secret_type(setting)
@@ -34,6 +39,7 @@ def get_secret(setting, secret_type=env, default=None):
 
 # SECRET CONFIGURATION
 # ------------------------------------------------------------------------------
+
 # See: https://docs.djangoproject.com/en/6.0/ref/settings/#secret-key
 # Raises ImproperlyConfigured exception if DJANGO_SECRET_KEY not in os.environ
 SECRET_KEY = get_secret("DJANGO_SECRET_KEY")
@@ -45,6 +51,7 @@ CHRIS_SUPERUSER_PASSWORD = get_secret("CHRIS_SUPERUSER_PASSWORD")
 
 # SITE CONFIGURATION
 # ------------------------------------------------------------------------------
+
 # Hosts/domain names that are valid for this site
 # See https://docs.djangoproject.com/en/6.0/ref/settings/#allowed-hosts
 ALLOWED_HOSTS = get_secret("DJANGO_ALLOWED_HOSTS", env.list)
@@ -74,7 +81,7 @@ if DATABASE_CONN_POOL:
 
 # Apply the QIDO-RS fuzzy-matching similarity threshold GUC (see common.py),
 # whether or not the connection pool branch above ran.
-apply_dicomweb_fuzzy_threshold(DATABASES["default"])  # noqa: F405
+apply_dicomweb_fuzzy_threshold(DATABASES["default"])
 
 
 # STORAGE CONFIGURATION
@@ -148,7 +155,7 @@ CHRIS_STORE_URL = get_secret("CHRIS_STORE_URL")
 # See https://docs.djangoproject.com/en/6.0/topics/logging/ for
 # more details on how to customize your logging configuration.
 ADMINS = ['"FNNDSC Developers" <dev@babymri.org>']
-LOGGING = {
+LOGGING: dict[str, Any] = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {
@@ -205,15 +212,18 @@ CELERY_BROKER_URL = get_secret("CELERY_BROKER_URL")
 
 # CACHE SETTINGS (see common.py)
 # ------------------------------------------------------------------------------
-# Required: the status-check markers and the beat task's lock live there. A
-# Redis-protocol server of the cache's own, apart from the Celery broker's: the start-up
-# check refuses the broker's host and port as written, whatever the database, so an IP
-# address or an alias gets past it. For example redis://chris-cache:6379/0. TLS options
-# and socket timeouts (above 0, at most 5 s) can go in its query string, retry options
-# cannot. Its credentials move into OPTIONS, where Celery's settings dump masks the
-# password (not the user name), which it shows inside a URL.
-set_location(CACHES["default"], get_secret("CACHE_URL"))  # noqa: F405
-verify_cache_connection(CACHES["default"], CELERY_BROKER_URL)  # noqa: F405
+
+# CACHE_URL is required: the status-check markers and the beat task's lock live there.
+# It names a Redis-protocol server of the cache's own, apart from the broker's, such as
+# redis://chris-cache:6379/0.
+
+# The URL may set TLS options and socket timeouts (above 0, at most 5 s) in its query
+# string, but no retry options. Its credentials move into OPTIONS, because Celery's
+# settings dump masks a password there (not the user name) but not one inside the URL.
+set_location(CACHES["default"], get_secret("CACHE_URL"))
+# The start-up check refuses the broker's host and port as written, whatever the
+# database: an IP address or an alias gets past it.
+verify_cache_connection(CACHES["default"], CELERY_BROKER_URL)
 
 
 # REVERSE PROXY

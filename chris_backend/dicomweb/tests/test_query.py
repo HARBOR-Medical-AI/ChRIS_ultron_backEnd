@@ -1,5 +1,7 @@
-"""Unit tests for ``dicomweb.query`` — the QIDO-RS DICOM-tag query parser
-(PS3.18 §10.6 Search Transaction; matching semantics per PS3.4 §C.2.2.2).
+"""Unit tests for ``dicomweb.query``, the QIDO-RS DICOM-tag query parser.
+
+It follows PS3.18 §10.6 Search Transaction, with matching semantics per PS3.4
+§C.2.2.2.
 """
 
 from datetime import date, time, datetime
@@ -294,10 +296,9 @@ class ApplySqlShapeTest(TestCase):
         self.assertIn("<=", sql)
 
     def test_multiple_value_emits_in(self):
-        # The multiplevaluematching-gated multi path (VR in MULTI_VALUE_VRS with
-        # VM>1) has no such field in the resource maps, so drive it with a
-        # synthetic ModalitiesInStudy (CS VM 1-n) mapped onto a real column. The
-        # ungated UID-list IN path is covered separately by the real-map tests.
+        # No resource map field takes the multiplevaluematching-gated multi path (VR in
+        # MULTI_VALUE_VRS, VM>1). A synthetic ModalitiesInStudy (CS VM 1-n) mapped onto
+        # a real column drives it. Real-map tests cover the ungated UID-list IN path.
         from dicomweb.models import PACSStudy
 
         qf = QueryFilter("study")
@@ -338,11 +339,9 @@ class ApplySqlShapeTest(TestCase):
         self.assertIn('"SeriesInstanceUID" = ', sql)
 
     def test_instance_empty_value_follows_fk_relation(self):
-        # Empty-value matching on the instance map's series__ pass-through field
-        # must follow the FK relation to resolve the target column type. This is
-        # the only path that reaches the relation-following branch of
-        # _is_text_column; SeriesInstanceUID is text, so the compiled filter is
-        # the NULL-or-empty pair (`IS NULL` OR `= ''`).
+        # Empty-value matching on the series__ pass-through field of the instance map
+        # must follow the FK to its column. No other path reaches the relation-following
+        # branch of _is_text_column. SeriesInstanceUID is text: `IS NULL` OR `= ''`.
         from dicomweb.models import PACSInstance
 
         qf = QueryFilter("instance")
@@ -447,10 +446,9 @@ class ApplyBehaviorTest(TestCase):
 
     @unittest.expectedFailure  # ModalitiesInStudy missing
     def test_multiple_value_matching(self):
-        # multiple value matching asserts that all values of a
-        # comma-separated list appear in the matched object. We can
-        # test this by querying multiple values on ModalitiesInStudy.
-        # We should only get back studies that series with all modalities
+        # Multiple value matching asserts that all values of a comma-separated list
+        # appear in the matched object. Querying several values on ModalitiesInStudy
+        # should return only the studies whose series have all modalities.
         from dicomweb.models import PACSStudy
 
         self._study(PatientName="A", StudyInstanceUID="A.1", ModalitiesInStudy=r"CT\MR")

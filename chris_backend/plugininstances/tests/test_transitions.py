@@ -1,5 +1,7 @@
-"""Tests for the conditional writes of plugin instances (HARBOR-planning #152): the status
-transitions, what follows them only for the task that won, and the tasks that race.
+"""Tests for the conditional writes of plugin instances (HARBOR-planning #152).
+
+They cover the status transitions and what follows them only for the task that won. They
+also cover the tasks that race.
 """
 
 import ast
@@ -52,8 +54,9 @@ NEWER_RUN = "f" * 32
 
 
 class PluginInstanceFixture:
-    """A user, an fs and a ds plugin on a compute resource, and ``instance(...)`` to create
-    instances in a given status.
+    """A user, an fs and a ds plugin on a compute resource, and an instance maker.
+
+    ``instance(...)`` creates instances in a given status.
     """
 
     def setUp(self):
@@ -63,10 +66,10 @@ class PluginInstanceFixture:
             name="host",
             compute_url=COMPUTE_RESOURCE_URL,
             compute_user="pfcon",
-            compute_password="pfcon1234",  # nosec B106 - the dev pfcon's test user
+            compute_password="pfcon1234",
             compute_requires_copy_job=True,
         )
-        self.user = User.objects.create_user(username="foo", password="bar")  # nosec B106 - a test user
+        self.user = User.objects.create_user(username="foo", password="bar")
         self.plugins = {}
 
         for name, plugin_type in (("pacspull", "fs"), ("mri_convert", "ds")):
@@ -731,7 +734,7 @@ class RegistrationTaskTests(PluginInstanceFixture, TestCase):
         self.assertIn("a newer run owns it", logs.output[-1])
 
     def overtaken(self, inst):
-        """An app job of ``inst`` whose registration a newer run claimed after this one's."""
+        """Make an app job of ``inst`` whose registration a newer run has taken over."""
         job = PluginInstanceAppJob(inst)
         job._registration_token = job._claim_registration()
         PluginInstanceLock.objects.filter(plugin_inst_id=inst.pk).update(
@@ -864,12 +867,17 @@ class RegistrationTaskTests(PluginInstanceFixture, TestCase):
 
 
 class FollowerSchedulingTests(PluginInstanceFixture, TestCase):
-    """A registration that ends its instance 'finishedSuccessfully' schedules the instances of
-    its feed that are ready at once, rather than leaving them to the beat's next pass.
+    """A registration that ends its instance 'finishedSuccessfully' schedules followers.
+
+    It schedules the instances of its feed that are ready at once. It does not leave
+    them to the beat's next pass.
     """
 
     def ts_instance(self, previous, parents):
-        """A waiting 'ts' instance after ``previous`` whose 'plugininstances' are ``parents``."""
+        """Make a waiting 'ts' instance after ``previous`` with ``parents`` as inputs.
+
+        Its 'plugininstances' parameter names ``parents``.
+        """
         (meta, _) = PluginMeta.objects.get_or_create(
             name="pl-topologicalcopy", type="ts"
         )
@@ -893,8 +901,10 @@ class FollowerSchedulingTests(PluginInstanceFixture, TestCase):
         return inst
 
     def register(self, inst, final):
-        """Run the register queue's task for ``inst``, whose registration ends it ``final``
-        (None: a newer run owns it), and return the mocked submission of jobs.
+        """Run the register queue's task for ``inst``.
+
+        Its registration ends it ``final``. With None a newer run owns it. Return the
+        mocked submission of jobs.
         """
 
         def register_output(job):
@@ -1094,8 +1104,9 @@ class FollowerSchedulingTests(PluginInstanceFixture, TestCase):
 
 
 class CleanupTaskTests(PluginInstanceFixture, TestCase):
-    """The remote cleanup's tasks: the delete job of its data and the deletion of the
-    containers, which the periodic task drives phase by phase.
+    """The remote cleanup's tasks: its data delete job and the container deletion.
+
+    The periodic task drives them phase by phase.
     """
 
     def cleaning(self, phase):
@@ -1245,8 +1256,10 @@ class CleanupTaskTests(PluginInstanceFixture, TestCase):
 
 
 class TwoStatusChecksTests(PluginInstanceFixture, TestCase):
-    """Two status checks of a copy job that has finished, each holding the instance as it
-    was when it started: the overlap that submitted the app job twice.
+    """Two status checks of a copy job that has finished.
+
+    Each holds the instance as it was when it started. This is the overlap that
+    submitted the app job twice.
     """
 
     def checks(self):
@@ -1287,8 +1300,9 @@ class TwoStatusChecksTests(PluginInstanceFixture, TestCase):
 
 
 class ConcurrentStatusChecksTests(PluginInstanceFixture, TransactionTestCase):
-    """The same two checks in two threads, both of which read the remote's status before
-    either writes anything.
+    """The same two checks in two threads.
+
+    Both read the remote's status before either writes anything.
     """
 
     def test_two_concurrent_checks_submit_the_app_job_once(self):
@@ -1331,16 +1345,19 @@ class ConcurrentStatusChecksTests(PluginInstanceFixture, TransactionTestCase):
 
 
 class PublishFailureTests(PluginInstanceFixture, TestCase):
-    """A task that alone moves an instance on from the status a transition just wrote and
-    cannot be published (the broker gone): the instance is cancelled with CODE01 and its
-    remote cleanup armed, rather than left in that status with no task.
+    """A task that cannot be published, though it alone moves an instance on.
+
+    It would move the instance on from the status a transition just wrote, but the
+    broker is gone. The instance is cancelled with CODE01 and its remote cleanup armed.
+    It is not left in that status with no task.
     """
 
     BROKER_GONE = OperationalError("broker gone")
 
     def assert_given_up(self, inst, call, *args):
-        """``call(*args)`` raises PublishError, logged with CODE01, and leaves ``inst``
-        cancelled with CODE01 and its remote cleanup armed.
+        """Check that ``call(*args)`` raises PublishError, logged with CODE01.
+
+        It must leave ``inst`` cancelled with CODE01 and its remote cleanup armed.
         """
         with (
             self.assertLogs("plugininstances.tasks", "ERROR") as logs,
@@ -1456,8 +1473,8 @@ class PublishFailureTests(PluginInstanceFixture, TestCase):
         job = PluginInstanceCopyJob(inst)
 
         def stored_and_ran(*_):
-            # the broker kept the message, and its task moved the instance on, before the
-            # publish gave up waiting for the broker's answer
+            # the broker kept the message, and its task moved the instance on, before
+            # the publish gave up waiting for the broker's answer
             PluginInstance.objects.filter(pk=inst.pk).update(status="started")
             raise self.BROKER_GONE
 
@@ -1505,8 +1522,9 @@ class PublishFailureTests(PluginInstanceFixture, TestCase):
 
 
 class UploadTransitionTests(PluginInstanceFixture, TestCase):
-    """The end of an upload job, which only object storages run through pfcon (the
-    upload-job tests need Swift), so CI's storage never reaches it otherwise.
+    """The end of an upload job, which only object storages run through pfcon.
+
+    The upload-job tests need Swift, so CI's storage never reaches it otherwise.
     """
 
     def test_two_checks_of_a_finished_upload_queue_one_registration(self):
@@ -1570,10 +1588,12 @@ class StatusCheckBeatTests(PluginInstanceFixture, TestCase):
 
 
 class StatusWriteGuardTests(SimpleTestCase):
-    """Every write of a plugin instance's status goes through ``PluginInstance.transition``:
-    a status assigned and saved, or set by a plain UPDATE, is the lost update #152
-    removed. What it cannot see is a whole-row ``save()`` of an instance read before: the
-    job classes and the views write named fields only.
+    """Check that every write of a plugin instance's status goes through a transition.
+
+    The writes go through ``PluginInstance.transition``. A status assigned and saved is
+    the lost update #152 removed, and so is one set by a plain UPDATE. What the check
+    cannot see is a whole-row ``save()`` of an instance read before. The job classes and
+    the views write named fields only.
     """
 
     # the PACS queries and retrieves, which have a status of their own
@@ -1582,10 +1602,14 @@ class StatusWriteGuardTests(SimpleTestCase):
 
     @classmethod
     def status_writes(cls, tree):
-        """The lines of ``tree`` that write a ``status``: an assignment to an attribute of
-        that name, ``setattr``, an UPDATE that names it (a keyword, a key of ``**`` or
-        ``defaults``, a field of ``bulk_update``) and a ``save`` whose ``update_fields``
-        does.
+        """Return the lines of ``tree`` that write a ``status``.
+
+        These are the writes:
+
+        - an assignment to an attribute of that name, or ``setattr``
+        - an UPDATE that names it: a keyword, a key of ``**`` or ``defaults``, or a
+          field of ``bulk_update``
+        - a ``save`` whose ``update_fields`` names it
         """
 
         def names_status(nodes):

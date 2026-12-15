@@ -1,15 +1,17 @@
-"""The contract of the operations on paths that every storage manager keeps, mixed into
-each manager's tests, which give it ``self.manager`` and delete what it leaves under
-``test/``.
+"""The contract of the operations on paths that every storage manager keeps.
+
+It is mixed into each manager's tests. They give it ``self.manager``, and delete what it
+leaves under ``test/``.
 """
 
 from core.storage import IrregularFile
 
 
 class PathContractTests:
-    """A path names an object or a folder, never the objects of a sibling whose name only
-    starts with it, and what is not there counts as deleted. No path goes through a
-    symbolic link (only a filesystem has any: see its own tests).
+    """A path names an object or a folder, and what is not there counts as deleted.
+
+    It never names the objects of a sibling whose name only starts with it. No path goes
+    through a symbolic link (only a filesystem has any: see its own tests).
     """
 
     def upload(self, *paths):
@@ -32,9 +34,8 @@ class PathContractTests:
         self.assertEqual(manager.ls("test/sib/feed_1-x.txt"), ["test/sib/feed_1-x.txt"])
         self.assertTrue(manager.path_exists("test/sib/feed_1"))
         self.assertTrue(manager.path_exists("test/sib/feed_1-x.txt"))
-        self.assertFalse(
-            manager.path_exists("test/sib/feed")
-        )  # the start of names only
+        # the start of names only
+        self.assertFalse(manager.path_exists("test/sib/feed"))
 
         manager.copy_path("test/sib/feed_1", "test/sib/copy")
         self.assertEqual(

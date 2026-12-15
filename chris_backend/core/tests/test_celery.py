@@ -1,7 +1,9 @@
-"""Tests for the Celery configuration (core/celery.py): one queue per class of task, the
-options of each class, and the beat's entries. The tables are read directly: routing a
-task through the app's router would declare the real queues in this process, and the test
-runner routes every task to the 'celery' queue.
+"""Tests for the Celery configuration (core/celery.py).
+
+They cover the one queue per class of task, the options of each class, and the beat's
+entries. The tables are read directly. Routing a task through the app's router would
+declare the real queues in this process. And the test runner routes every task to the
+'celery' queue.
 """
 
 import logging
@@ -60,7 +62,7 @@ class QueueTests(SimpleTestCase):
         for entry in app.conf.beat_schedule.values():
             with self.subTest(task=entry["task"]):
                 self.assertEqual(TASK_QUEUES[entry["task"]], PERIODIC)
-                # django-celery-beat keeps expire_seconds, a whole number, and drops expires
+                # django-celery-beat keeps expire_seconds (an int), not expires
                 expire = entry["options"]["expire_seconds"]
                 self.assertIsInstance(expire, int)
                 self.assertGreaterEqual(expire, 1)
@@ -159,8 +161,9 @@ class QueueTests(SimpleTestCase):
 
 
 class BeatSchedulerTests(TransactionTestCase):
-    """What django-celery-beat's DatabaseScheduler, which celery-scheduler runs, makes of the
-    beat's entries.
+    """What django-celery-beat's DatabaseScheduler makes of the beat's entries.
+
+    The celery-scheduler service runs that scheduler.
     """
 
     def test_each_entry_s_expiry_reaches_the_messages_it_sends(self):

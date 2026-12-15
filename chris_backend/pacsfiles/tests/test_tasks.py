@@ -3,17 +3,15 @@ from unittest.mock import patch, Mock
 
 from django.test import TestCase, tag, override_settings
 from django.conf import settings
-from django.contrib.auth.models import User, Group
-from django.urls import reverse
+from django.contrib.auth.models import User
 
-from rest_framework import status
 from rest_framework.exceptions import ValidationError
 
 from celery.exceptions import Retry
 
 from core.models import ChrisFolder
 from core.storage import connect_storage
-from pacsfiles.models import PACS, PACSSeries, PACSFile
+from pacsfiles.models import PACS, PACSSeries
 from pacsfiles.tasks import register_pacs_series, delete_pacs_series
 
 
@@ -33,7 +31,7 @@ class DeletePacSSeriesTaskTests(TestCase):
 
         with patch("pacsfiles.tasks.PACSSeries.objects.get", return_value=mock_series):
             result = delete_pacs_series.apply(args=(1,))
-            # synchronous apply returns an EagerResult; .get() returns the task return value
+            # synchronous apply returns an EagerResult; .get() gives the task's result
             self.assertIsNone(result.get())
             mock_series.delete.assert_not_called()
 

@@ -1,21 +1,21 @@
 """Celery queue-depth sampling against the Redis-protocol broker (Dragonfly).
 
-Queue depth is the earliest place backpressure shows: a growing ``status`` list means
-status checks are produced faster than the worker slots consume them, long before
-CPU graphs make that obvious. Celery queues are plain Redis lists named after the
-queue so a depth sample is one ``LLEN`` per queue.
+Queue depth is the earliest place backpressure shows. A growing ``status`` list means
+status checks are produced faster than the worker slots consume them. That shows long
+before CPU graphs make it obvious. Celery queues are plain Redis lists named after the
+queue, so a depth sample is one ``LLEN`` per queue.
 
 Implemented over a raw socket (the RESP protocol is three lines of framing) to avoid
-adding a redis dependency to the harness. Degrades to unavailable — never raises out
-of ``depths()`` or ``oldest_wait()`` — so the rest of the harness runs without a broker,
-same as ``DockerClient`` without a socket.
+adding a redis dependency to the harness. It degrades to unavailable and never raises
+out of ``depths()`` or ``oldest_wait()``, so the harness runs without a broker.
+``DockerClient`` does the same without a socket.
 """
 
 from __future__ import annotations
 
 import json
 import socket
-from typing import Optional
+from typing import BinaryIO, Optional
 
 
 #: CUBE's Celery queues (chris_backend/core/celery.py QUEUES)
@@ -39,7 +39,7 @@ PUBLISHED_AT_HEADER = "cube_published_at"
 
 
 def encode_command(*args: str) -> bytes:
-    """RESP array of bulk strings, e.g. LLEN status."""
+    """Encode a command as a RESP array of bulk strings, e.g. LLEN status."""
     out = f"*{len(args)}\r\n".encode()
     for arg in args:
         data = arg.encode()
@@ -47,9 +47,11 @@ def encode_command(*args: str) -> bytes:
     return out
 
 
-def read_reply(stream) -> "int | str | bytes | None":
-    """Read one reply from ``stream``: a single-line one (``parse_reply``) or a bulk string,
-    its bytes (``None`` for a nil one, which LINDEX gives past the end of a list).
+def read_reply(stream: BinaryIO) -> "int | str | bytes | None":
+    """Read one reply from ``stream``.
+
+    A single-line reply goes through ``parse_reply``. A bulk string gives its bytes, or
+    ``None`` for a nil one. LINDEX gives a nil one past the end of a list.
     """
     line = stream.readline()
 
@@ -60,7 +62,7 @@ def read_reply(stream) -> "int | str | bytes | None":
     if length < 0:
         return None
 
-    data = stream.read(length + 2)
+    data: bytes = stream.read(length + 2)
     if len(data) != length + 2:
         raise ValueError("truncated RESP bulk string")
     return data[:-2]
@@ -106,23 +108,31 @@ class BrokerClient:
         return self.unavailable_reason is None
 
     def depths(self) -> dict[str, int]:
-        """Current depth per queue, the LLENs sent together on one connection; {} when the
-        broker is unreachable.
+        """Return the current depth per queue; {} when the broker is unreachable.
+
+        The LLENs go together on one connection.
         """
         if not self.available:
             return {}
         try:
             replies = self._pipeline([("LLEN", q) for q in self.queues])
-            return {q: int(reply) for q, reply in zip(self.queues, replies)}
+            depths = {}
+            for q, reply in zip(self.queues, replies):
+                if not isinstance(reply, int):  # nil or a string: LLEN never sends one
+                    raise ValueError(f"LLEN {q} answered {reply!r}")
+                depths[q] = reply
+            return depths
         except (OSError, ValueError):
             return {}
 
     def oldest_wait(self, queue: str, now: float) -> Optional[float]:
-        """How long the message a worker would take next from ``queue`` (the end of its list
-        that BRPOP pops, the oldest) has waited at the epoch time ``now``, from the stamp
-        CUBE puts in its headers; 0.0 when the queue is empty (a worker took its last
-        message since its depth was read: nothing waits), ``None`` when the message has no
-        stamp (oxidicom's) or the broker cannot tell.
+        """Return how long the message a worker would take next has waited.
+
+        The message is the oldest in ``queue``: the end of its list that BRPOP pops.
+        The wait is at the epoch time ``now``, from the stamp CUBE puts in its headers.
+        It is 0.0 when the queue is empty: a worker took its last message since its
+        depth was read, so nothing waits. It is ``None`` when the message has no stamp
+        (oxidicom's) or the broker cannot tell.
         """
         if not self.available:
             return None
@@ -137,14 +147,16 @@ class BrokerClient:
         except (OSError, ValueError, KeyError, TypeError):
             return None
 
-    def _command(self, *args: str):
+    def _command(self, *args: str) -> "int | str | bytes | None":
         return self._pipeline([args])[0]
 
-    def _pipeline(self, commands: list[tuple[str, ...]]) -> list:
+    def _pipeline(
+        self, commands: list[tuple[str, ...]]
+    ) -> list[int | str | bytes | None]:
         """Send ``commands`` at once on one connection and read their replies."""
         with socket.create_connection(
             (self.host, self.port), timeout=self.timeout
         ) as sock:
             sock.sendall(b"".join(encode_command(*args) for args in commands))
-            stream = sock.makefile("rb")
+            stream: BinaryIO = sock.makefile("rb")
             return [read_reply(stream) for _ in commands]

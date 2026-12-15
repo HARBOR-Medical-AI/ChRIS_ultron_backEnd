@@ -35,7 +35,7 @@ class PACSViewTests(TestCase):
 
         self.content_type = "application/vnd.collection+json"
         self.username = "test"
-        self.password = "testpass"
+        self.password = "testpass"  # nosemgrep - a test password
         self.other_username = "boo"
         self.other_password = "far"
         self.another_username = "loo"
@@ -126,7 +126,7 @@ class PACSTasksViewTests(TransactionTestCase):
 
         self.content_type = "application/vnd.collection+json"
         self.username = "test"
-        self.password = "testpass"
+        self.password = "testpass"  # nosemgrep - a test password
         self.other_username = "boo"
         self.other_password = "far"
         self.another_username = "loo"

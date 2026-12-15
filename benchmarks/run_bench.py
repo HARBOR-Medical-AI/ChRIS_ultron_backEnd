@@ -1,9 +1,9 @@
 """Composition root: wire the adapters and pure logic into a runnable benchmark.
 
 This is the only module that knows about every other one. It builds the API client and
-Docker client, resolves plugin ids, defines ``run_scenario`` (execute -> sample -> poll
--> aggregate -> classify -> persist -> clean up) and drives the escalation engine,
-persisting artifacts and rendering the report.
+Docker client and resolves plugin ids. It defines ``run_scenario`` (execute -> sample ->
+poll -> aggregate -> classify -> persist -> clean up). It drives the escalation engine,
+persists artifacts and renders the report.
 
 Run inside the benchmark container:  ``python -m benchmarks.run_bench --tier smoke``
 """
@@ -19,11 +19,20 @@ import time
 from collections import Counter
 from dataclasses import fields, replace
 from pathlib import Path
+from typing import Any, Callable
 
 from . import classifier, environment, escalation, metrics, report, topologies
 from .broker import BrokerClient
 from .chris_api import ChrisApi, ChrisApiError
-from .config import PluginPins, Tier, load_pins, load_tier, step_for, tier_fingerprint
+from .config import (
+    Baseline,
+    PluginPins,
+    Tier,
+    load_pins,
+    load_tier,
+    step_for,
+    tier_fingerprint,
+)
 from .docker_client import DockerClient, service_name
 from .pg_stats import (
     SERVER_START_KEY,
@@ -40,8 +49,10 @@ from .metrics import MetricSink
 from .models import (
     BreakingPoint,
     Classification,
+    FeedRef,
     LevelResult,
     PluginRole,
+    RequestRecord,
     SamplerSummary,
     ScenarioParams,
     ScenarioResult,
@@ -60,26 +71,26 @@ PLUGIN_NAMES = {
     PluginRole.TS: "pl-topologicalcopy",
 }
 
-#: the resource sampler's tick, which is also its CPU window: one second, as in Docker's
-#: own figure (a two-second window would average away the 2 s Celery beat's bursts)
+#: the resource sampler's tick and CPU window. One second, as in Docker's own figure: a
+#: two-second window would average away the 2 s Celery beat's bursts.
 STATS_INTERVAL_S = 1.0
-#: a quarter of the 2 s Celery beat's period: a queue the beat fills shows within half a
-#: second, at one of four fixed phases of each beat
+#: a quarter of the 2 s Celery beat's period. A queue the beat fills shows within half a
+#: second, at one of four fixed phases of each beat.
 QUEUE_INTERVAL_S = 0.5
 SAMPLER_WORKERS = 8
-#: the sampler's own Docker client gives up a call after this rather than docker-py's 60 s:
-#: a tick waits for its reads only 0.8 of a tick, but a hung listing holds it
+#: how long the sampler's own Docker client waits on a call, not docker-py's 60 s. A
+#: tick waits for its reads only 0.8 of a tick, but a hung listing holds it.
 SAMPLER_DOCKER_TIMEOUT_S = 10.0
 #: how often the database's wait events are sampled (pg_waits)
 WAITS_INTERVAL_S = 1.0
 
-#: idle Postgres backends publish their statistics within ~10 s, so the run's last counter
-#: snapshot waits this long to include them
+#: idle Postgres backends publish their statistics within ~10 s, so the run's last
+#: counter snapshot waits this long to include them
 RUN_STATS_SETTLE_S = 11.0
 
-#: CUBE's own services: the run refuses to start when any of them is missing (a queue
-#: nobody consumes leaves its scenarios hanging to their timeout) and restarts them when
-#: health does not come back after a failure
+#: CUBE's own services. The run refuses to start when any is missing: a queue nobody
+#: consumes leaves its scenarios hanging to their timeout. It restarts them when health
+#: does not come back after a failure.
 RESTART_SERVICES = (
     "chris",
     "worker-mains",
@@ -101,9 +112,9 @@ PFCON_CONFLICT = b"already in use"
 _CONFLICT_CONTAINER = re.compile(rb'name \\?"/?([^"\\]+?)\\?" is already in use')
 _JOB_SUFFIXES = {b"-copy": "copy", b"-upload": "upload", b"-delete": "delete"}
 
-#: the jobs of a plugin instance's run, a second submission of which is a duplicate the
-#: lost updates of HARBOR-planning #152 made; the remote cleanup's delete job is not one
-#: of them (its check and its run task can both submit it, which CUBE takes as done)
+#: the jobs of a plugin instance's run: a second submission of one is a duplicate, as
+#: the lost updates of HARBOR-planning #152 made. Not the remote cleanup's delete job:
+#: its check and its run task can both submit it, which CUBE takes as done.
 RUN_JOBS = ("plugin", "copy", "upload")
 
 
@@ -130,11 +141,12 @@ class BenchmarkRunner:
         self.cleanup = cleanup
         self.restart_on_fail = restart_on_fail
 
-        # whether the next scenario's file count can be checked: with cleanup, the last
-        # cleanup brought the feed and instance counts back to ``quiet_counts`` (read when
-        # the last checked scenario began), so no earlier feed is still being deleted;
-        # without cleanup, no scenario has failed, so none left an instance running
+        # whether the next scenario's file count can be checked. With cleanup, no
+        # earlier feed is still being deleted. Without cleanup, no scenario has failed
+        # and so none left an instance running.
         self.settled = True
+        # the feed and instance counts when the last checked scenario began. With
+        # cleanup, settled means the last cleanup brought the counts back to these.
         self.quiet_counts: dict | None = None
         self._sink = MetricSink()
 
@@ -190,7 +202,7 @@ class BenchmarkRunner:
 
         self.plugin_ids = {role: p["id"] for role, p in self.plugins.items()}
 
-    def _record_request(self, record) -> None:
+    def _record_request(self, record: RequestRecord) -> None:
         self._sink.record_request(record)
 
     # -- escalation glue -------------------------------------------------------------
@@ -208,8 +220,8 @@ class BenchmarkRunner:
         )
 
     def run_scenario(self, params: ScenarioParams) -> ScenarioResult:
-        # the database's wait events, sampled from before the workload to the end of its
-        # cleanup in a psql session that must end however the scenario does
+        # the database's wait events, sampled in a psql session from before the workload
+        # to the end of its cleanup. That session must end however the scenario does.
         waits = WaitSampler(self.docker, interval=WAITS_INTERVAL_S).start()
         try:
             return self._run_scenario(params, waits)
@@ -430,11 +442,14 @@ class BenchmarkRunner:
             {"criteria": list(level.criteria), "recovery": summary},
         )
 
-    def _cleanup_and_quiesce(self, feeds, before_counts: dict, notes: list) -> None:
-        """Delete the scenario's feeds and wait for CUBE to settle back to the
-        pre-scenario baseline. Feed deletion is asynchronous, so returning as soon as
-        the DELETEs are accepted would let deletion churn bleed into the next level's
-        measurements; anomalies are recorded in the scenario's notes.
+    def _cleanup_and_quiesce(
+        self, feeds: list[FeedRef], before_counts: dict, notes: list
+    ) -> None:
+        """Delete the scenario's feeds and wait for the pre-scenario counts to return.
+
+        Feed deletion is asynchronous. Returning as soon as the DELETEs are accepted
+        would let deletion churn bleed into the next level's measurements. Anomalies
+        are recorded in the scenario's notes.
         """
         failed = 0
         for feed in feeds:
@@ -454,21 +469,21 @@ class BenchmarkRunner:
             notes.append(
                 f"quiesce_incomplete_after_{self.tier.thresholds.quiesce_timeout_s}s"
             )
-        # settled only when the counts are back at both this scenario's starting counts
-        # and ``quiet_counts``: the former can still include an earlier scenario's feeds
-        # whose deletion went on, which would remove files while the next scenario
-        # counts them
+        # settled only when the counts are back at this scenario's starting counts and
+        # at ``quiet_counts``. The former can include an earlier scenario's feeds still
+        # being deleted, which would remove files while the next scenario counts them.
         self.settled = quiesced and self._counts_at_most(self.quiet_counts)
 
     def _settled_counts(self) -> dict | None:
-        """CUBE's feed and instance counts for the quiescence gate, or None when a request
-        for one fails: read as 0 (``_global_counts``), a failure would pass for settled.
-        """
+        """Return CUBE's feed and instance counts for the quiescence gate."""
+        # totals gives None for a failed request: _global_counts reads one as 0, which
+        # would pass for settled
         return self.api.totals()
 
     def _counts_at_most(self, limits: dict | None) -> bool:
-        """Whether CUBE's feeds and instances number at most ``limits`` (no limits: yes; a
-        count that cannot be read: no).
+        """Tell whether CUBE's feeds and instances number at most ``limits``.
+
+        No limits: yes. A count that cannot be read: no.
         """
         if limits is None:
             return True
@@ -478,12 +493,15 @@ class BenchmarkRunner:
         )
 
     def _db_snapshot(self) -> dict:
-        """The Postgres server's cumulative counters plus the db container's cgroup counters
-        (bytes written, swap, OOM kills), so a window's delta also covers the writes
-        Postgres makes after its statements end (checkpoints, background writes). Each
-        half is read on its own, even when the other fails (the container's counters
-        while Postgres is in crash recovery, say), and a failure only leaves its keys
-        out: instrumentation must never end a scenario or lose a run's summary.
+        """Read the Postgres server's counters and the db container's cgroup counters.
+
+        The server's counters are cumulative. The cgroup counters are bytes written,
+        swap and OOM kills. With them a window's delta also covers the writes Postgres
+        makes after its statements end: checkpoints and background writes.
+
+        Each half is read on its own, even when the other fails (the container's
+        counters while Postgres is in crash recovery, say). A failure only leaves its
+        keys out: instrumentation must never end a scenario or lose a run's summary.
         """
         snapshot: dict = {}
 
@@ -495,10 +513,10 @@ class BenchmarkRunner:
         return snapshot
 
     def _counters_error(self) -> str:
-        """Why the Postgres counters cannot be read, from psql itself. The query runs
-        again for this, so a failure that has cleared since reads "they read empty".
-        """
+        """Return why the Postgres counters cannot be read, as psql itself tells it."""
         try:
+            # the query runs again, so a failure that has cleared since reads "they read
+            # empty"
             return server_counters_error(self.docker) or "they read empty"
         except Exception as exc:  # noqa: BLE001 - best effort
             return repr(exc)
@@ -510,12 +528,15 @@ class BenchmarkRunner:
             "files": self.api.file_count(),
         }
 
-    def _db_deltas(self, before: dict, feeds, files_expected: int) -> dict:
-        """Feed/instance/file count deltas plus the absolute totals after the scenario
-        (read before cleanup deletes the feeds), and the files the scenario's feeds
-        should have registered (``files_expected``, see ``apply_file_count``). The
-        absolutes are the x-axis for state-aging analysis: probe latency as a function
-        of accumulated DB rows.
+    def _db_deltas(
+        self, before: dict, feeds: list[FeedRef], files_expected: int
+    ) -> dict:
+        """Return the scenario's feed, instance and file count deltas and totals.
+
+        The totals are the absolute counts after the scenario, read before cleanup
+        deletes the feeds. ``files_expected`` is the files the scenario's feeds should
+        have registered (see ``apply_file_count``). The absolutes are the x-axis for
+        state-aging analysis: probe latency as a function of accumulated DB rows.
         """
         after = self._global_counts()
         output_bytes = 0
@@ -558,8 +579,8 @@ class BenchmarkRunner:
         # runs are comparable at all
         env["matrix"] = tier_fingerprint(self.tier)
 
-        # how the resources and queues were sampled: bench-compare cautions when two runs
-        # were sampled differently
+        # how the resources and queues were sampled: bench-compare cautions when two
+        # runs were sampled differently
         env["sampler"] = sampler_record(
             STATS_INTERVAL_S,
             QUEUE_INTERVAL_S if self.broker.available else None,
@@ -583,8 +604,8 @@ class BenchmarkRunner:
             else self.docker.unavailable_reason,
         }
 
-        # the workload plugins the run used, the images they resolved to, and the pin they
-        # were checked against
+        # the workload plugins the run used, the images they resolved to, and the pin
+        # they were checked against
         env["workload_plugins"] = build_workload_manifest(
             self.plugins, self.plugin_images
         )
@@ -641,8 +662,9 @@ class BenchmarkRunner:
 def apply_build_errors(
     classification: Classification, build_errors: list
 ) -> Classification:
-    """A DAG that could not be fully created (e.g. a 4xx) is a hard failure for the
-    level, even if everything that *was* created completed cleanly.
+    """Fail the level when a DAG could not be fully created (e.g. a 4xx).
+
+    It is a hard failure even if everything that *was* created completed cleanly.
     """
     if build_errors and classification.verdict is not Verdict.FAIL:
         return Classification(
@@ -653,7 +675,7 @@ def apply_build_errors(
 
 
 def missing_services(docker: DockerClient, services: tuple[str, ...]) -> list[str]:
-    """The ``services`` that have no running container; none when Docker cannot tell."""
+    """Return the services with no running container, none when Docker cannot tell."""
     if not docker.available:
         return []
     return [s for s in services if docker.find_service(s) is None]
@@ -662,12 +684,12 @@ def missing_services(docker: DockerClient, services: tuple[str, ...]) -> list[st
 def apply_orphan_cancels(
     classification: Classification, orphans: list
 ) -> Classification:
-    """A child cancelled before it ran under parents that all finished is a lost update
-    (``metrics.cancel_evidence``): a hard failure, named for its cause beside the
-    cancellation it already is.
-    """
+    """Fail the scenario when it has orphan cancels, which only lost updates explain."""
     if not orphans:
         return classification
+    # an orphan is a child cancelled before it ran under parents that all finished
+    # (``metrics.cancel_evidence``). Its criterion names the cause beside the
+    # cancellation it already is.
     return Classification(
         Verdict.FAIL, classification.criteria + (f"orphan_cancel:{len(orphans)}",)
     )
@@ -676,14 +698,17 @@ def apply_orphan_cancels(
 def apply_file_count(
     classification: Classification, db_deltas: dict, settled: bool = True
 ) -> Classification:
-    """A scenario that did not fail otherwise must leave the files its topology produces
-    (``files_expected``: ``Topology.expected_files`` times the scenario's feeds). Any
-    other count means CUBE lost or duplicated output, or the workload is not the one its
-    builder states (a filter that keeps nothing), which neither the statuses nor the
-    timings show. A scenario that started before CUBE settled (``settled`` false: an
-    earlier cleanup's deletions may still be removing files, or, with ``--no-cleanup``, a
-    failed scenario's instances may still be adding some) is not checked: its count
-    proves nothing (the runner notes ``files_registered_unchecked``).
+    """Fail a scenario that does not leave the files its topology produces.
+
+    This applies to a scenario that did not fail otherwise. ``files_expected`` is
+    ``Topology.expected_files`` times the scenario's feeds. Any other count means CUBE
+    lost or duplicated output, or the workload is not the one its builder states (a
+    filter that keeps nothing). Neither the statuses nor the timings show that.
+
+    A scenario that started before CUBE settled (``settled`` false) is not checked: its
+    count proves nothing. An earlier cleanup's deletions may still be removing files.
+    Or, with ``--no-cleanup``, a failed scenario's instances may still be adding some.
+    The runner notes ``files_registered_unchecked``.
     """
     registered, expected = db_deltas["files_delta"], db_deltas["files_expected"]
 
@@ -697,23 +722,22 @@ def apply_file_count(
 
 
 def status_queue_bound(params: ScenarioParams) -> int | None:
-    """The most status checks a scenario can queue once each running instance has at most
-    one pending: its instances that can run at once (``None`` for a shape that cannot be
-    built).
-    """
+    """Return the most status checks a scenario can queue: one per running instance."""
     try:
         topology = topologies.build(params.topology, params)
     except ValueError:
-        return None
+        return None  # a shape that cannot be built
+    # one pending check per running instance, for the instances that can run at once
     return params.feeds * topologies.max_width(topology)
 
 
 def conflicting_jobs(lines: list[bytes]) -> Counter:
-    """The containers Docker refused in pfcon's ``already in use`` lines, by the kind of job
-    they are for: ``plugin``, ``copy``, ``upload`` or ``delete``, and ``unknown`` for a
-    line that names none.
+    """Count the containers Docker refused in pfcon's conflict lines, by kind of job.
+
+    The lines are pfcon's ``already in use`` lines. The kinds of job are ``plugin``,
+    ``copy``, ``upload`` and ``delete``. A line that names none counts as ``unknown``.
     """
-    kinds = Counter()
+    kinds: Counter[str] = Counter()
 
     for line in lines:
         match = _CONFLICT_CONTAINER.search(line)
@@ -739,19 +763,21 @@ def log_evidence(
     since: float,
     workers: tuple[str, ...] = WORKER_SERVICES,
 ) -> dict:
-    """What the services' logs show since the epoch time ``since``:
+    """Return what the services' logs show since the epoch time ``since``.
 
-    * ``worker_log_bytes``: the bytes each Celery worker logged, running or stopped since,
-      and ``worker_logs_unread``: the ``workers`` whose log could not be read, or that had
-      no container, which that total leaves out;
+    * ``worker_log_bytes``: the bytes each Celery worker logged, running or stopped
+      since.
+    * ``worker_logs_unread``: the ``workers`` whose log could not be read, or that had
+      no container. ``worker_log_bytes`` has no entry for them.
     * ``pfcon_conflicts``: the duplicate submissions pfcon refused of a run's jobs
-      (``RUN_JOBS``), and of jobs its line does not name (``unknown``: not shown to be the
-      cleanup's), and ``pfcon_conflicts_by_job`` all the containers it refused by job
-      (``conflicting_jobs``), summed over pfcon's containers; ``None`` when pfcon's log
-      could not be read.
+      (``RUN_JOBS``) and of jobs its line does not name. The latter are ``unknown``:
+      not shown to be the cleanup's.
+    * ``pfcon_conflicts_by_job``: all the containers pfcon refused, by job
+      (``conflicting_jobs``).
 
-    ``{}`` when Docker is not available; a log that cannot be read is left out, since
-    instrumentation must never end a scenario.
+    Both pfcon counts are summed over pfcon's containers, and are ``None`` when pfcon's
+    log could not be read. The result is ``{}`` when Docker is not available. A log that
+    cannot be read is left out, since instrumentation must never end a scenario.
     """
     if docker is None or not docker.available:
         return {}
@@ -789,24 +815,22 @@ def log_evidence(
 
 
 def effective_poll_cadence(base: float, feeds: int) -> float:
-    """Observation cadence for a scenario. The poller issues one search per feed per
-    cycle, so a fixed cadence makes the harness's own traffic grow linearly with the
-    feeds axis; slowing the cadence as feeds escalate keeps observer load roughly
-    bounded (~20 req/s) at the cost of coarser phase timing — which is already
-    cadence-limited by design.
-    """
+    """Return the observation cadence for a scenario, slower as feeds escalate."""
+    # the poller sends one search per feed per cycle. Slowing the cadence by 0.05 s
+    # per feed holds that traffic to about 20 req/s, up to the 5 s cap at 100 feeds.
+    # Phase timing gets coarser, but it is cadence-limited by design anyway.
     return max(base, min(5.0, feeds * 0.05))
 
 
 def make_scenario_params(
-    baseline,
+    baseline: Baseline,
     poll_interval: float,
     topology: str,
     axis: str,
     level: int,
     repeat_index: int,
 ) -> ScenarioParams:
-    """OFAT: take the tier baseline and override exactly the escalated axis with level."""
+    """Take the tier baseline and set exactly the escalated axis to the level (OFAT)."""
     b = baseline.as_dict()
     b[axis] = level
 
@@ -841,7 +865,7 @@ def _level_row(level: LevelResult) -> dict:
     }
     peak_job_cpu = None  # one aggregate over job containers
     peak_queue: dict[str, int] = {}
-    final = Counter()
+    final: Counter[str] = Counter()
 
     for r in reps:
         for svc, m in r.resources.items():
@@ -869,11 +893,11 @@ def _level_row(level: LevelResult) -> dict:
     cancels = [r.cancels or metrics.cancel_evidence(r.timelines) for r in reps]
     # a count over fewer repeats than the row shows would read as fewer conflicts
     conflicts = [(r.logs or {}).get("pfcon_conflicts") for r in reps]
-    by_job = Counter()
+    by_job: Counter[str] = Counter()
     for r in reps:
         by_job.update((r.logs or {}).get("pfcon_conflicts_by_job") or {})
-    # the worker log volumes of the repeat that logged the most, whose total they add up
-    # to; no total when a repeat left a worker's log unread, which could be the largest
+    # the worker log volumes of the repeat that logged the most: the total is their sum.
+    # No total when a repeat left a worker's log unread, which could be the largest.
     worker_bytes = max(
         (lg for lg in ((r.logs or {}).get("worker_log_bytes") for r in reps) if lg),
         key=lambda lg: sum(lg.values()),
@@ -882,9 +906,10 @@ def _level_row(level: LevelResult) -> dict:
     unread = sorted(
         {s for r in reps for s in (r.logs or {}).get("worker_logs_unread", ())}
     )
-    status_fresh = [
+    status_fresh: list[int | None] = [
         ((r.queues or {}).get("status") or {}).get("depth_peak_fresh") for r in reps
     ]
+    fresh = [n for n in status_fresh if n is not None]
 
     return {
         "topology": level.topology,
@@ -913,21 +938,20 @@ def _level_row(level: LevelResult) -> dict:
         "cpu_throttled_s": peaks["throttled"],
         "peak_queue_depth": peak_queue,
         "status_queue_bound": status_queue_bound(reps[0].params) if reps else None,
-        # the status queue's peak over the samples whose every check was still alive
-        # (None unless every repeat sampled the status queue, and read the wait of its
-        # oldest message whenever it held any)
+        # the status queue's peak over the samples whose every check was still alive.
+        # None unless every repeat sampled the status queue and read the wait of its
+        # oldest message whenever it held any.
         "status_queue_peak_fresh": (
-            max(status_fresh) if status_fresh and None not in status_fresh else None
+            max(fresh) if fresh and len(fresh) == len(status_fresh) else None
         ),
-        # the evidence of lost updates and duplicate submissions, added up over the
-        # repeats (None unless pfcon's log was read in every one); the log volumes are
-        # the largest repeat's (None when no worker log could be read)
+        # the repeats' counts added up: None unless pfcon's log was read in each
         "pfcon_conflicts": (
             sum(conflicts) if conflicts and None not in conflicts else None
         ),
         "pfcon_conflicts_by_job": dict(by_job),
         "orphan_cancels": sum(len(c["orphan_cancels"]) for c in cancels),
         "masked_cancels": sum(len(c["masked_cancels"]) for c in cancels),
+        # {} when no repeat read a worker's log: the total is then None
         "worker_log_bytes": worker_bytes or {},
         "worker_logs_unread": unread,
         "worker_log_bytes_total": (
@@ -943,29 +967,37 @@ def _level_row(level: LevelResult) -> dict:
 
 
 def _larger(a, b):
-    """The larger of two values either of which may be missing (``None``)."""
+    """Return the larger of two values, either of which may be missing."""
     return b if a is None else a if b is None else max(a, b)
 
 
-def _sampler_rollup(reps) -> dict:
-    """The repeats' sampler summaries rolled up as each field says (the counts added up, the
-    longest tick the longest of them); ``{}`` when none has one.
+def _sampler_rollup(reps: list[ScenarioResult]) -> dict:
+    """Roll up the repeats' sampler summaries as each field says.
+
+    The counts are added up, and the longest tick is the longest of them. The result is
+    ``{}`` when no repeat has a summary.
     """
     summaries = [r.sampler for r in reps if r.sampler is not None]
 
     if not summaries:
         return {}
 
-    rollups = {"sum": sum, "max": max, "first": lambda values: values[0]}
+    rollups: dict[str, Callable[[list], Any]] = {
+        "sum": sum,
+        "max": max,
+        "first": lambda values: values[0],
+    }
     return {
         f.name: rollups[f.metadata["rollup"]]([getattr(s, f.name) for s in summaries])
         for f in fields(SamplerSummary)
     }
 
 
-def _db_counters_rollup(reps) -> dict:
-    """Per window (workload, cleanup), each counter's largest delta across the level's
-    repeats, like the other peaks (``pg_stats.max_deltas``).
+def _db_counters_rollup(reps: list[ScenarioResult]) -> dict:
+    """Return each counter's largest delta across the level's repeats, per window.
+
+    The windows are the workload and the cleanup. ``pg_stats.max_deltas`` keeps the
+    largest, as the level's other peaks do.
     """
     out = {}
 
@@ -979,9 +1011,11 @@ def _db_counters_rollup(reps) -> dict:
     return out
 
 
-def _waits_rollup(reps) -> dict:
-    """Per window (workload, cleanup), the wait events of the level's repeats as one
-    (``pg_waits.merge_rollups``): the backend-samples added up, the peaks the largest.
+def _waits_rollup(reps: list[ScenarioResult]) -> dict:
+    """Merge the wait events of the level's repeats into one, per window.
+
+    The windows are the workload and the cleanup. ``pg_waits.merge_rollups`` adds up
+    the backend-samples and keeps the largest peaks.
     """
     out = {}
 
@@ -1009,11 +1043,12 @@ def _bp_row(bp: BreakingPoint) -> dict:
 
 
 def build_workload_manifest(plugins: dict, images: dict) -> dict:
-    """Per-role workload-plugin provenance for the environment manifest:
-    ``{role.value: {name, version, id, dock_image, matches, image}}``. ``matches`` is how
-    many installed versions the name resolved to (a run starts only with one), and
-    ``image`` the local image the reference resolved to (``docker_client.image_record``;
-    ``None`` when Docker could not tell).
+    """Return per-role workload-plugin provenance for the environment manifest.
+
+    The shape is ``{role.value: {name, version, id, dock_image, matches, image}}``.
+    ``matches`` is how many installed versions the name resolved to: a run starts only
+    with one. ``image`` is the local image the reference resolved to
+    (``docker_client.image_record``), ``None`` when Docker could not tell.
     """
     return {
         role.value: {
@@ -1029,8 +1064,10 @@ def build_workload_manifest(plugins: dict, images: dict) -> dict:
 
 
 def resolve_plugin(api: ChrisApi, name: str) -> dict:
-    """``api.get_plugin(name)``, or a record of no match when CUBE has no plugin of that
-    name, so that ``pin_mismatches`` reports it with the other problems.
+    """Return ``api.get_plugin(name)``, or a record of no match.
+
+    The record stands for a plugin CUBE does not have, so that ``pin_mismatches``
+    reports it with the other problems.
     """
     try:
         return api.get_plugin(name)
@@ -1050,10 +1087,12 @@ def resolve_plugin(api: ChrisApi, name: str) -> dict:
 def pin_mismatches(
     plugins: dict, pins: PluginPins, images: dict, *, docker_available: bool
 ) -> list[str]:
-    """How CUBE's workload-plugin registrations differ from the pin, one line per problem.
-    Empty when each plugin has exactly one version, the pinned one under the pinned
-    image, and (where Docker can tell) that image is present: otherwise pfcon would pull
-    it inside the first measured scenario.
+    """List the ways CUBE's workload-plugin registrations differ from the pin.
+
+    There is one line per problem. The list is empty when each plugin has exactly one
+    version, the pinned one under the pinned image. Where Docker can tell, that image
+    must also be present: otherwise pfcon would pull it inside the first measured
+    scenario.
     """
     problems = []
 
@@ -1099,8 +1138,11 @@ def pin_mismatches(
 
 
 def pin_mismatch_message(pins: PluginPins, problems: list[str]) -> str:
-    """Why the runner refuses to start and what puts the pinned registrations back: the
-    pin ``just bench-start`` registered when it was another one, else fresh volumes.
+    """Explain why the runner refuses to start and how to fix the registrations.
+
+    If ``just bench-start`` was given another pin, the run must check against it.
+    Otherwise this pin is registered again on fresh volumes. A missing image alone
+    needs only a pull.
     """
     lines = "\n".join(f"  - {problem}" for problem in problems)
     pin = Path(pins.path).name
@@ -1247,10 +1289,12 @@ def _override_baseline(
     sleep_length: float | None,
     file_count: int | None = None,
 ) -> Tier:
-    """Apply CLI baseline overrides (the file-size sanity check, the long-active-job
-    workload class, and the baseline file count) without editing matrix.yml.
+    """Apply the CLI's baseline overrides without editing matrix.yml.
+
+    They are the file-size sanity check, the long-active-job workload class and the
+    baseline file count.
     """
-    changes = {}
+    changes: dict[str, Any] = {}
 
     if file_size is not None:
         changes["file_size"] = file_size

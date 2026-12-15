@@ -1,5 +1,6 @@
 import logging
 import io
+from typing import override
 
 from django.contrib.auth.models import User, Group
 from django_auth_ldap.backend import LDAPBackend
@@ -41,10 +42,9 @@ class UserProxy(User):
         ordering = ("-username",)
         proxy = True
 
+    @override
     def save(self, *args, **kwargs):
-        """Overriden to assign the user's default groups and setup its home folder the
-        first time it's saved to the DB.
-        """
+        """Save the user, and set up their groups and home folder on the first save."""
         first_save = False if self.pk else True
         super(UserProxy, self).save(*args, **kwargs)
 
@@ -55,7 +55,7 @@ class UserProxy(User):
                 pacs_grp = Group.objects.get(name="pacs_users")
             except Group.DoesNotExist:
                 logger.error(
-                    f"Error while retrieving groups: ['all_users', 'pacs_users']"
+                    "Error while retrieving groups: ['all_users', 'pacs_users']"
                 )
                 raise
 
@@ -103,5 +103,6 @@ class UserProxy(User):
 
 
 class CustomLDAPBackend(LDAPBackend):
+    @override
     def get_user_model(self):
         return UserProxy

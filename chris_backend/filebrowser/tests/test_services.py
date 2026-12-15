@@ -1,5 +1,4 @@
 import logging
-from unittest import mock, skip
 
 from django.test import TestCase
 from django.contrib.auth.models import User
@@ -14,7 +13,7 @@ CHRIS_SUPERUSER_PASSWORD = settings.CHRIS_SUPERUSER_PASSWORD
 
 
 class ServiceTests(TestCase):
-    """Test top-level functions in the services module"""
+    """Test top-level functions in the services module."""
 
     # superuser chris (owner of root and top-level folders)
     chris_username = "chris"
@@ -47,9 +46,7 @@ class ServiceTests(TestCase):
         logging.disable(logging.NOTSET)
 
     def test_get_folder_queryset_folder_does_not_exist(self):
-        """Test whether the services.get_folder_queryset function returns
-        an empty queryset if a folder doesn't exist.
-        """
+        """Test that get_folder_queryset returns nothing for a missing folder."""
         user = User.objects.get(username=self.username)
         path = f"home/{self.username}/uploads/crazyfolder"
         pk_dict = {"path": path}
@@ -57,9 +54,7 @@ class ServiceTests(TestCase):
         self.assertEqual(qs.count(), 0)
 
     def test_get_folder_queryset_from_user_success_for_chris_user(self):
-        """Test whether the services.get_folder_queryset function
-        allows the chris superuser to see any existing folder.
-        """
+        """Test that get_folder_queryset shows the chris superuser any folder."""
         chris_user = User.objects.get(username=self.chris_username)
         path = f"home/{self.username}/uploads"
         pk_dict = {"path": path}
@@ -68,9 +63,7 @@ class ServiceTests(TestCase):
         self.assertEqual(qs.first().path, pk_dict["path"])
 
     def test_get_folder_queryset_from_user_failure_other_user(self):
-        """Test whether the services.get_folder_queryset function
-        doesn't allow a user to see other user's existing private folders.
-        """
+        """Test that get_folder_queryset hides another user's private folders."""
         other_user = User.objects.get(username=self.other_username)
         path = f"home/{self.username}/uploads"
         pk_dict = {"path": path}
@@ -78,9 +71,7 @@ class ServiceTests(TestCase):
         self.assertEqual(qs.count(), 0)
 
     def test_get_folder_queryset_from_user_public_success_other_user(self):
-        """Test whether the services.get_folder_queryset function
-        allows a user to see other user's existing public folders.
-        """
+        """Test that get_folder_queryset shows a user another user's public folders."""
         other_user = User.objects.get(username=self.other_username)
         path = f"home/{self.username}/uploads"
         folder = ChrisFolder.objects.get(path=path)
@@ -92,9 +83,7 @@ class ServiceTests(TestCase):
         folder.remove_public_access()
 
     def test_get_folder_queryset_from_user_shared_success_other_user(self):
-        """Test whether the services.get_folder_queryset function
-        allows a user to see other user's existing shared folders.
-        """
+        """Test that get_folder_queryset shows a user another user's shared folders."""
         other_user = User.objects.get(username=self.other_username)
         path = f"home/{self.username}/uploads"
         folder = ChrisFolder.objects.get(path=path)
@@ -106,8 +95,9 @@ class ServiceTests(TestCase):
         folder.remove_user_permission(other_user, "r")
 
     def test_get_folder_queryset_from_user_shared_group_success_other_user(self):
-        """Test whether the services.get_folder_queryset function
-        allows a user to see other user's existing shared folders with its group.
+        """Test that get_folder_queryset shows folders shared with a user's group.
+
+        The folders belong to another user.
         """
         other_user = User.objects.get(username=self.other_username)
         other_user_group = other_user.groups.first()
@@ -121,9 +111,7 @@ class ServiceTests(TestCase):
         folder.remove_group_permission(other_user_group, "r")
 
     def test_get_folder_queryset_top_level_folders(self):
-        """Test whether the services.get_folder_queryset function returns the
-        appropriate queryset for top-level folders for any authenticated user.
-        """
+        """Test that any authenticated user gets the root and each top-level folder."""
         user = User.objects.get(username=self.username)
         other_user = User.objects.get(username=self.other_username)
 
@@ -137,9 +125,7 @@ class ServiceTests(TestCase):
             self.assertEqual(qs.first().path, pk_dict["path"])
 
     def test_get_folder_queryset_top_level_folders_unauthenticated(self):
-        """Test whether the services.get_folder_queryset function returns the
-        appropriate queryset for top-level folders for unauthenticated users.
-        """
+        """Test that an anonymous user gets the root, PIPELINES and PUBLIC folders."""
         for path in ("", "PIPELINES", "PUBLIC"):
             pk_dict = {"path": path}
             qs = services.get_folder_queryset(pk_dict)
@@ -147,9 +133,7 @@ class ServiceTests(TestCase):
             self.assertEqual(qs.first().path, pk_dict["path"])
 
     def test_get_folder_queryset_user_space(self):
-        """Test whether the services.get_folder_queryset function
-        allows users to see any existing folder owned by them.
-        """
+        """Test that get_folder_queryset shows users any folder they own."""
         user = User.objects.get(username=self.username)
         path = f"home/{self.username}"
         pk_dict = {"path": path}
@@ -158,9 +142,7 @@ class ServiceTests(TestCase):
         self.assertEqual(qs.first().path, pk_dict["path"])
 
     def test_get_folder_children_queryset_from_user_success_for_chris_user(self):
-        """Test whether the services.get_folder_children_queryset function
-        allows the chris superuser to see all the child folders of any existing folder.
-        """
+        """Test that chris sees the child folders of any folder."""
         chris_user = User.objects.get(username=self.chris_username)
         path = f"home/{self.username}"
         folder = ChrisFolder.objects.get(path=path)
@@ -170,10 +152,7 @@ class ServiceTests(TestCase):
         self.assertIn(f"{path}/feeds", [f.path for f in qs.all()])
 
     def test_get_folder_children_queryset_from_user_failure_other_user(self):
-        """Test whether the services.get_folder_children_queryset function
-        doesn't allow a user to see the private child folders of other user's
-        existing private folders.
-        """
+        """Test that a private folder hides its private children from other users."""
         other_user = User.objects.get(username=self.other_username)
         path = f"home/{self.username}"
         folder = ChrisFolder.objects.get(path=path)
@@ -181,9 +160,7 @@ class ServiceTests(TestCase):
         self.assertEqual(qs.count(), 0)
 
     def test_get_folder_children_queryset_from_user_public_success_other_user(self):
-        """Test whether the services.get_folder_children_queryset function
-        allows a user to see the child folders of other user's existing public folders.
-        """
+        """Test that a user sees the child folders of another user's public folder."""
         other_user = User.objects.get(username=self.other_username)
         path = f"home/{self.username}"
         folder = ChrisFolder.objects.get(path=path)
@@ -195,9 +172,7 @@ class ServiceTests(TestCase):
         folder.remove_public_access()
 
     def test_get_folder_children_queryset_from_user_shared_success_other_user(self):
-        """Test whether the services.get_folder_children_queryset function
-        allows a user to see the child folders of other user's existing shared folders.
-        """
+        """Test that a user sees the child folders of another user's shared folder."""
         other_user = User.objects.get(username=self.other_username)
         path = f"home/{self.username}"
         folder = ChrisFolder.objects.get(path=path)
@@ -211,9 +186,9 @@ class ServiceTests(TestCase):
     def test_get_folder_children_queryset_from_user_shared_group_success_other_user(
         self,
     ):
-        """Test whether the services.get_folder_children_queryset function
-        allows a user to see the child folders of other user's existing folders
-        shared with its group.
+        """Test that a user sees the child folders of a folder shared with their group.
+
+        The folder belongs to another user.
         """
         other_user = User.objects.get(username=self.other_username)
         other_user_group = other_user.groups.first()
@@ -228,9 +203,7 @@ class ServiceTests(TestCase):
         folder.remove_group_permission(other_user_group, "r")
 
     def test_get_folder_children_queryset_top_level_folders(self):
-        """Test whether the services.get_folder_children_queryset function returns the
-        appropriate queryset for top-level folders for any authenticated user.
-        """
+        """Test that an authenticated user sees all five folders under the root."""
         user = User.objects.get(username=self.username)
 
         folder = ChrisFolder.objects.get(path="")
@@ -242,9 +215,7 @@ class ServiceTests(TestCase):
             self.assertIn(path, paths)
 
     def test_get_folder_children_queryset_top_level_folders_unauthenticated(self):
-        """Test whether the services.get_folder_children_queryset function returns the
-        appropriate queryset for top-level folders for unauthenticated users.
-        """
+        """Test that an anonymous user sees only PIPELINES and PUBLIC under the root."""
         folder = ChrisFolder.objects.get(path="")
         qs = services.get_folder_children_queryset(folder)
         self.assertEqual(qs.count(), 2)
@@ -254,9 +225,7 @@ class ServiceTests(TestCase):
             self.assertIn(path, paths)
 
     def test_get_folder_children_queryset_user_space(self):
-        """Test whether the services.get_folder_children_queryset function
-        allows users to see any existing folder owned by them.
-        """
+        """Test that get_folder_children_queryset shows users the folders they own."""
         user = User.objects.get(username=self.username)
         path = f"home/{self.username}"
         folder = ChrisFolder.objects.get(path=path)
@@ -267,9 +236,7 @@ class ServiceTests(TestCase):
         self.assertIn(f"{path}/feeds", paths)
 
     def test_get_folder_files_queryset_from_user_success_for_chris_user(self):
-        """Test whether the services.get_folder_files_queryset function
-        allows the chris superuser to see all the child files of any existing folder.
-        """
+        """Test that chris sees the files of any folder."""
         chris_user = User.objects.get(username=self.chris_username)
         path = f"home/{self.username}/uploads"
         folder = ChrisFolder.objects.get(path=path)
@@ -278,10 +245,7 @@ class ServiceTests(TestCase):
         self.assertEqual(f"{path}/welcome.txt", qs.first().fname.name)
 
     def test_get_folder_files_queryset_from_user_failure_other_user(self):
-        """Test whether the services.get_folder_files_queryset function
-        doesn't allow a user to see the private child files of other user's
-        existing private folders.
-        """
+        """Test that a private folder hides its private files from other users."""
         other_user = User.objects.get(username=self.other_username)
         path = f"home/{self.username}/uploads"
         folder = ChrisFolder.objects.get(path=path)
@@ -289,9 +253,7 @@ class ServiceTests(TestCase):
         self.assertEqual(qs.count(), 0)
 
     def test_get_folder_files_queryset_from_user_public_success_other_user(self):
-        """Test whether the services.get_folder_files_queryset function
-        allows a user to see the child files of other user's existing public folders.
-        """
+        """Test that a user sees the files of another user's public folder."""
         other_user = User.objects.get(username=self.other_username)
         path = f"home/{self.username}/uploads"
         folder = ChrisFolder.objects.get(path=path)
@@ -302,9 +264,7 @@ class ServiceTests(TestCase):
         folder.remove_public_access()
 
     def test_get_folder_files_queryset_from_user_shared_success_other_user(self):
-        """Test whether the services.get_folder_files_queryset function
-        allows a user to see the child files of other user's existing shared folders.
-        """
+        """Test that a user sees the files of another user's shared folder."""
         other_user = User.objects.get(username=self.other_username)
         path = f"home/{self.username}/uploads"
         folder = ChrisFolder.objects.get(path=path)
@@ -315,9 +275,9 @@ class ServiceTests(TestCase):
         folder.remove_user_permission(other_user, "r")
 
     def test_get_folder_files_queryset_from_user_shared_group_success_other_user(self):
-        """Test whether the services.get_folder_files_queryset function
-        allows a user to see the child files of other user's existing folders
-        shared with its group.
+        """Test that a user sees the files of a folder shared with their group.
+
+        The folder belongs to another user.
         """
         other_user = User.objects.get(username=self.other_username)
         other_user_group = other_user.groups.first()
@@ -330,9 +290,7 @@ class ServiceTests(TestCase):
         folder.remove_group_permission(other_user_group, "r")
 
     def test_get_folder_files_queryset_user_space(self):
-        """Test whether the services.get_folder_files_queryset function
-        allows users to see any existing folder's files owned by them.
-        """
+        """Test that get_folder_files_queryset shows users the files they own."""
         user = User.objects.get(username=self.username)
         path = f"home/{self.username}/uploads"
         folder = ChrisFolder.objects.get(path=path)
@@ -341,9 +299,7 @@ class ServiceTests(TestCase):
         self.assertEqual(f"{path}/welcome.txt", qs.first().fname.name)
 
     def test_get_folder_link_files_queryset_from_user_success_for_chris_user(self):
-        """Test whether the services.get_folder_link_files_queryset function
-        allows the chris superuser to see all the child link files of any existing folder.
-        """
+        """Test that chris sees the link files of any folder."""
         chris_user = User.objects.get(username=self.chris_username)
         path = f"home/{self.username}"
         folder = ChrisFolder.objects.get(path=path)
@@ -354,10 +310,7 @@ class ServiceTests(TestCase):
         self.assertIn(f"{path}/shared.chrislink", paths)
 
     def test_get_folder_link_files_queryset_from_user_failure_other_user(self):
-        """Test whether the services.get_folder_link_files_queryset function
-        doesn't allow a user to see the private child link files of other user's
-        existing private folders.
-        """
+        """Test that a private folder hides its private link files from other users."""
         other_user = User.objects.get(username=self.other_username)
         path = f"home/{self.username}"
         folder = ChrisFolder.objects.get(path=path)
@@ -365,9 +318,7 @@ class ServiceTests(TestCase):
         self.assertEqual(qs.count(), 0)
 
     def test_get_folder_link_files_queryset_from_user_public_success_other_user(self):
-        """Test whether the services.get_folder_link_files_queryset function
-        allows a user to see the child link files of other user's existing public folders.
-        """
+        """Test that a user sees the link files of another user's public folder."""
         other_user = User.objects.get(username=self.other_username)
         path = f"home/{self.username}"
         folder = ChrisFolder.objects.get(path=path)
@@ -380,9 +331,7 @@ class ServiceTests(TestCase):
         folder.remove_public_access()
 
     def test_get_folder_link_files_queryset_from_user_shared_success_other_user(self):
-        """Test whether the services.get_folder_link_files_queryset function
-        allows a user to see the child link files of other user's existing shared folders.
-        """
+        """Test that a user sees the link files of another user's shared folder."""
         other_user = User.objects.get(username=self.other_username)
         path = f"home/{self.username}"
         folder = ChrisFolder.objects.get(path=path)
@@ -397,9 +346,9 @@ class ServiceTests(TestCase):
     def test_get_folder_link_files_queryset_from_user_shared_group_success_other_user(
         self,
     ):
-        """Test whether the services.get_folder_link_files_queryset function
-        allows a user to see the child link files of other user's existing folders
-        shared with its group.
+        """Test that a user sees the link files of a folder shared with their group.
+
+        The folder belongs to another user.
         """
         other_user = User.objects.get(username=self.other_username)
         other_user_group = other_user.groups.first()
@@ -414,9 +363,7 @@ class ServiceTests(TestCase):
         folder.remove_group_permission(other_user_group, "r")
 
     def test_get_folder_link_files_queryset_user_space(self):
-        """Test whether the services.get_folder_link_files_queryset function
-        allows users to see any existing folder's link files owned by them.
-        """
+        """Test that get_folder_link_files_queryset shows users their link files."""
         user = User.objects.get(username=self.username)
         path = f"home/{self.username}"
         folder = ChrisFolder.objects.get(path=path)

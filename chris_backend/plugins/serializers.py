@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import re
+from typing import override
 
 from django.utils import timezone
 from django.conf import settings
@@ -48,9 +51,11 @@ class ComputeResourceSerializer(serializers.HyperlinkedModelSerializer):
             "max_job_exec_seconds",
         )
 
+    @override
     def validate(self, data):
-        """Overriden to validate that the remote compute resource configuration
-        matches the compute resource descriptor values being registered.
+        """Fill the pfcon flags from its server info, getting a token if none is given.
+
+        Refuse an in-network pfcon whose storage_env is not this server's STORAGE_ENV.
         """
         compute_url = data["compute_url"]
         token = data.get("compute_auth_token")
@@ -105,11 +110,11 @@ class ComputeResourceSerializer(serializers.HyperlinkedModelSerializer):
         data["compute_requires_upload_job"] = d_resp["requires_upload_job"]
         return data
 
+    @override
     def to_representation(self, instance):
-        """Overriden to hide certain sensitive fields from responses when the request
-        user is not authenticated. DRF automatically injects the request into the
-        serializer `context` when used in the standard views, so we rely on
-        `self.context.get('request')` here.
+        """Hide the compute urls from anonymous users and when there is no request.
+
+        DRF puts the request in the serializer's context in the standard views.
         """
         representation = super().to_representation(instance)
         request = (
@@ -148,8 +153,9 @@ class PluginMetaSerializer(serializers.HyperlinkedModelSerializer):
             "plugins",
         )
 
+    @override
     def update(self, instance, validated_data):
-        """Overriden to add modification date."""
+        """Set the modification date to now, then update the meta."""
         instance.modification_date = timezone.now()
         instance.save()
         return super(PluginMetaSerializer, self).update(instance, validated_data)
@@ -167,8 +173,10 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
     authors = serializers.ReadOnlyField(source="meta.authors")
     documentation = serializers.ReadOnlyField(source="meta.documentation")
     stars = serializers.ReadOnlyField(source="meta.stars")
-    meta = serializers.HyperlinkedRelatedField(
-        view_name="pluginmeta-detail", read_only=True
+    meta: serializers.HyperlinkedRelatedField[PluginMeta] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginmeta-detail", read_only=True
+        )
     )
     parameters = serializers.HyperlinkedIdentityField(view_name="pluginparameter-list")
     instances = serializers.HyperlinkedIdentityField(view_name="plugininstance-list")
@@ -178,7 +186,7 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
 
     class Meta:
         model = Plugin
-        fields = (
+        fields: tuple[str, ...] = (
             "url",
             "id",
             "creation_date",
@@ -212,10 +220,9 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
             "compute_resources",
         )
 
+    @override
     def validate(self, data):
-        """Overriden to validate compute-related descriptors in the plugin app
-        representation.
-        """
+        """Validate the compute-related descriptors in the plugin app representation."""
         # validate compute-related descriptors
         if "min_number_of_workers" in data:
             data["min_number_of_workers"] = self.validate_app_workers_descriptor(
@@ -288,7 +295,7 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
         return data
 
     def validate_version(self, version):
-        """Overriden to check that a proper version type and format has been submitted."""
+        """Check that the submitted version has a proper type and format."""
         if not isinstance(version, str):
             raise serializers.ValidationError(
                 ["Invalid type for plugin app version field. Must be a string."]
@@ -301,7 +308,7 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def validate_app_workers_descriptor(descriptor_dict):
-        """Custom method to validate plugin maximum and minimum workers descriptors."""
+        """Validate the plugin's maximum and minimum workers descriptors."""
         error_msg = "This field must be a positive integer."
         int_d = PluginSerializer.validate_app_int_descriptor(descriptor_dict, error_msg)
         if int_d < 1:
@@ -310,7 +317,7 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def validate_app_cpu_descriptor(descriptor_dict):
-        """Custom method to validate plugin maximum and minimum cpu descriptors."""
+        """Validate the plugin's maximum and minimum CPU descriptors."""
         try:
             return CPUInt(descriptor_dict["value"])
         except ValueError as e:
@@ -318,7 +325,7 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def validate_app_memory_descriptor(descriptor_dict):
-        """Custom method to validate plugin maximum and minimum memory descriptors."""
+        """Validate the plugin's maximum and minimum memory descriptors."""
         try:
             return MemoryInt(descriptor_dict["value"])
         except ValueError as e:
@@ -326,25 +333,27 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
 
     @staticmethod
     def validate_app_gpu_descriptor(descriptor_dict):
-        """Custom method to validate plugin maximum and minimum gpu descriptors."""
+        """Validate the plugin's maximum and minimum GPU descriptors."""
         error_msg = "This field must be a non-negative integer."
         return PluginSerializer.validate_app_int_descriptor(descriptor_dict, error_msg)
 
     @staticmethod
     def validate_app_int_descriptor(descriptor_dict, error_msg):
-        """Custom method to validate a positive integer descriptor."""
+        """Validate a non-negative integer descriptor."""
+        error = {descriptor_dict["name"]: [error_msg]}
         try:
             int_d = int(descriptor_dict["value"])
-            assert int_d >= 0
-        except (ValueError, AssertionError):
-            raise serializers.ValidationError({descriptor_dict["name"]: [error_msg]})
+        except ValueError:
+            raise serializers.ValidationError(error)
+        if int_d < 0:
+            raise serializers.ValidationError(error)
         return int_d
 
     @staticmethod
     def validate_app_descriptor_limits(
         app_repr, min_descriptor_name, max_descriptor_name, error_msg=""
     ):
-        """Custom method to validate that a descriptor's minimum is smaller than its maximum."""
+        """Check that a descriptor's minimum is not above its maximum."""
         if (
             (min_descriptor_name in app_repr)
             and (max_descriptor_name in app_repr)
@@ -354,10 +363,10 @@ class PluginSerializer(serializers.HyperlinkedModelSerializer):
 
 
 class PluginParameterSerializer(serializers.HyperlinkedModelSerializer):
-    plugin = serializers.HyperlinkedRelatedField(
-        view_name="plugin-detail", read_only=True
+    plugin: serializers.HyperlinkedRelatedField[Plugin] = (
+        serializers.HyperlinkedRelatedField(view_name="plugin-detail", read_only=True)
     )
-    default = serializers.SerializerMethodField()
+    default = serializers.SerializerMethodField(method_name="get_default_value")
 
     class Meta:
         model = PluginParameter
@@ -376,10 +385,9 @@ class PluginParameterSerializer(serializers.HyperlinkedModelSerializer):
             "plugin",
         )
 
+    @override
     def validate(self, data):
-        """Overriden to check that optional is always false for parameters of type 'path'
-        and 'unextpath'.
-        """
+        """Check that a parameter of type 'path' or 'unextpath' is never optional."""
         optional = data.get("optional")
         param_type = data.get("type")
         if optional and param_type in ("path", "unextpath"):
@@ -387,8 +395,11 @@ class PluginParameterSerializer(serializers.HyperlinkedModelSerializer):
             raise serializers.ValidationError({"non_field_errors": [error_msg]})
         return data
 
-    def get_default(self, obj) -> str | int | float | bool | None:
-        """Overriden to get the default parameter value regardless of type."""
+    # not get_default, which would override DRF's Field.get_default
+    def get_default_value(
+        self, obj: PluginParameter
+    ) -> str | int | float | bool | None:
+        """Return the parameter's default value, whatever its type."""
         default = obj.get_default()
         return default.value if default else None
 
@@ -396,8 +407,10 @@ class PluginParameterSerializer(serializers.HyperlinkedModelSerializer):
 class DefaultStrParameterSerializer(serializers.HyperlinkedModelSerializer):
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -408,8 +421,10 @@ class DefaultStrParameterSerializer(serializers.HyperlinkedModelSerializer):
 class DefaultIntParameterSerializer(serializers.HyperlinkedModelSerializer):
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -420,8 +435,10 @@ class DefaultIntParameterSerializer(serializers.HyperlinkedModelSerializer):
 class DefaultFloatParameterSerializer(serializers.HyperlinkedModelSerializer):
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:
@@ -432,8 +449,10 @@ class DefaultFloatParameterSerializer(serializers.HyperlinkedModelSerializer):
 class DefaultBoolParameterSerializer(serializers.HyperlinkedModelSerializer):
     param_name = serializers.ReadOnlyField(source="plugin_param.name")
     type = serializers.ReadOnlyField(source="plugin_param.type")
-    plugin_param = serializers.HyperlinkedRelatedField(
-        view_name="pluginparameter-detail", read_only=True
+    plugin_param: serializers.HyperlinkedRelatedField[PluginParameter] = (
+        serializers.HyperlinkedRelatedField(
+            view_name="pluginparameter-detail", read_only=True
+        )
     )
 
     class Meta:

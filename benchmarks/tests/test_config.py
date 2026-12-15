@@ -1,5 +1,6 @@
-"""Tests for benchmarks.config — matrix/tier loading, the workload fingerprint and the
-workload-plugin pin.
+"""Tests for benchmarks.config.
+
+They cover matrix/tier loading, the workload fingerprint and the workload-plugin pin.
 """
 
 import hashlib
@@ -86,15 +87,15 @@ def test_full_linear_feeds_is_the_marquee_and_merges_escalated():
 def test_full_linear_file_count_reaches_the_level_the_baselines_measure():
     # the 100,000-file level of the registration baselines (HARBOR-planning #155)
     t = load_tier("full")
-    assert t.topology_axes["linear"]["file_count"] == 100000  # nosec B101 - pytest assertion
+    assert t.topology_axes["linear"]["file_count"] == 100000
 
 
 def test_constant_data_diamond_is_in_the_full_and_default_tiers_only():
     # not in smoke: a topology added there would change the workload fingerprint of
     # every smoke run, which the smoke baselines are compared by
-    assert load_tier("full").topology_axes["diamond_constant"] == {"layers": 16}  # nosec B101 - pytest assertion
-    assert load_tier("default").topology_axes["diamond_constant"] == {"layers": 4}  # nosec B101 - pytest assertion
-    assert "diamond_constant" not in load_tier("smoke").topology_axes  # nosec B101 - pytest assertion
+    assert load_tier("full").topology_axes["diamond_constant"] == {"layers": 16}
+    assert load_tier("default").topology_axes["diamond_constant"] == {"layers": 4}
+    assert "diamond_constant" not in load_tier("smoke").topology_axes
 
 
 # -- workload fingerprint --------------------------------------------------------------
@@ -152,22 +153,21 @@ def test_load_tier_coerces_baseline_types():
 def test_committed_pin_names_the_workload_plugins_by_digest():
     pins = load_pins()
 
-    assert pins.path == "benchmarks/chrisomatic/benchmark.yml"  # nosec B101 - pytest assertion
-    assert set(pins.plugins) == {  # nosec B101 - pytest assertion
+    assert pins.path == "benchmarks/chrisomatic/benchmark.yml"
+    assert set(pins.plugins) == {
         "dbg-bigfiles",
         "pl-simpledsapp",
         "pl-topologicalcopy",
     }
-    assert pins.plugins["pl-topologicalcopy"].version == "1.0.13"  # nosec B101 - pytest assertion
-    assert all(
-        "@sha256:" in p.dock_image  # nosec B101 - pytest assertion
-        for p in pins.plugins.values()
-    )
+    assert pins.plugins["pl-topologicalcopy"].version == "1.0.13"
+    assert all("@sha256:" in p.dock_image for p in pins.plugins.values())
 
 
 def _pulled_refs(text):
-    """The references `just bench-pull-plugins` reads from a pin, as its sed and tr do: each
-    line without its comment and trailing space, what follows `dock_image:`, unquoted.
+    """Return the references `just bench-pull-plugins` reads from a pin.
+
+    It reads them as its sed and tr do. From each line without its comment and trailing
+    space, it takes what follows `dock_image:`, unquoted.
     """
     refs = []
 
@@ -187,26 +187,23 @@ def test_the_pull_recipe_reads_a_reference_past_comments_quotes_and_crlf():
     )
     expected = ["fnndsc/x@sha256:abc", "alpine:3.20"]
 
-    assert _pulled_refs(text) == expected  # nosec B101 - pytest assertion
+    assert _pulled_refs(text) == expected
 
 
 def test_committed_pin_keeps_to_what_chrisomatic_and_the_pull_recipe_read():
-    # BaseLoader reads more than chrisomatic's StrictYAML does (flow style, anchors, any
-    # key), and `just bench-pull-plugins` reads the references line by line
+    # BaseLoader reads more than chrisomatic's StrictYAML does: flow style, anchors, any
+    # key. And `just bench-pull-plugins` reads the references line by line.
     text = DEFAULT_PINS.read_text()
     code = [line.split("#", 1)[0] for line in text.splitlines()]
-    doc = yaml.load(text, Loader=yaml.BaseLoader)  # nosec B506 - BaseLoader: strings only
+    doc = yaml.load(text, Loader=yaml.BaseLoader)
     allowed = {"name", "version", "dock_image", "public_repo", "compute_resource"}
     pinned = [p.dock_image for p in load_pins().plugins.values()]
     flow = [line for line in code if set(line) & set("{}[]&*")]
 
-    assert flow == []  # nosec B101 - pytest assertion
-    assert all(
-        set(entry) <= allowed  # nosec B101 - pytest assertion
-        for entry in doc["cube"]["plugins"]
-    )
-    assert doc["on"]["public_store"] == ""  # nosec B101 - pytest assertion
-    assert _pulled_refs(text) == pinned  # nosec B101 - pytest assertion
+    assert flow == []
+    assert all(set(entry) <= allowed for entry in doc["cube"]["plugins"])
+    assert doc["on"]["public_store"] == ""
+    assert _pulled_refs(text) == pinned
 
 
 def test_load_pins_keeps_versions_as_strings_and_skips_bare_entries(tmp_path):
@@ -218,19 +215,17 @@ def test_load_pins_keeps_versions_as_strings_and_skips_bare_entries(tmp_path):
     )
     pins = load_pins(p)
 
-    assert pins.plugins == {  # nosec B101 - pytest assertion
-        "pl-x": PluginPin("pl-x", "1.10", "fnndsc/pl-x:1.10")
-    }
+    assert pins.plugins == {"pl-x": PluginPin("pl-x", "1.10", "fnndsc/pl-x:1.10")}
     digest = hashlib.sha256(p.read_bytes()).hexdigest()
 
     # outside the repository, the path reads as given
-    assert pins.path == str(p)  # nosec B101 - pytest assertion
-    assert pins.sha256 == digest  # nosec B101 - pytest assertion
-    assert pins.record() == {"path": str(p), "sha256": digest}  # nosec B101 - pytest assertion
+    assert pins.path == str(p)
+    assert pins.sha256 == digest
+    assert pins.record() == {"path": str(p), "sha256": digest}
 
 
 def test_load_pins_takes_a_file_name_in_the_pin_directory_as_bench_start_does():
-    assert load_pins("benchmark.yml") == load_pins()  # nosec B101 - pytest assertion
+    assert load_pins("benchmark.yml") == load_pins()
 
 
 def test_load_pins_rejects_incomplete_and_duplicate_entries(tmp_path):
