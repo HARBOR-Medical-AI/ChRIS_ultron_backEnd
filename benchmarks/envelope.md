@@ -32,7 +32,7 @@ artificial dev cap.
 | `CUBE_DB_MAX_CONNECTIONS` | `300` | Postgres `max_connections` (must cover all process pools) |
 | `CUBE_DB_SYNCHRONOUS_COMMIT` | `on` | Postgres `synchronous_commit` (see below) |
 | `CUBE_DB_CPUS` / `CUBE_DB_MEM_LIMIT` | `2` / `4g` | `db` CPU and memory |
-| `PFCON_WORKERS` | `8` | `gunicorn -w` on `pfcon` (compute-side request parallelism) |
+| `PFCON_WORKERS` | `4` | `gunicorn -w` on `pfcon`: its ASGI worker processes, each of which answers up to 40 requests at once in threads (compute-side request parallelism; see below) |
 | `PFCON_CPUS` / `PFCON_MEM_LIMIT` | `2` / `2g` | `pfcon` CPU and memory |
 | `CUBE_WORKER_PERIODIC_CPUS` / `CUBE_WORKER_PERIODIC_MEM_LIMIT` | `1` / `1g` | `worker-periodic` (the beat tasks) CPU and memory |
 | `CUBE_SCHEDULER_CPUS` / `CUBE_SCHEDULER_MEM_LIMIT` | `0.5` / `512m` | `celery-scheduler` (beat) CPU and memory |
@@ -52,6 +52,13 @@ stack frame. Runs up to and including 2026-09-17 had it on (it came from
 them. `CUBE_DEBUG=true` brings that overhead back for a comparison with those runs, but not the
 connection leak that broke their Locust steps from 100 users up, which CUBE has fixed since
 (REPORT.md § 14).
+
+**Why 4 pfcon workers:** pfcon is a FastAPI application that gunicorn's ASGI worker serves
+(`-k asgi ... pfcon.asgi:application`, HARBOR-Medical-AI/pfcon#129). A worker process answers
+up to 40 requests at once, in threads, so 4 of them answer 160. Runs from before that move
+had 8 sync workers (`gunicorn -w 8 -t 120 pfcon.wsgi:application`), which answered one request
+each. A report records `PFCON_WORKERS` but not the worker class: `bench-compare` flags
+`envelope.PFCON_WORKERS` between a run of 8 and one of 4.
 
 **Why `synchronous_commit` stays on:** it is PostgreSQL's default, and what a deployment that
 cannot lose acknowledged writes runs with: each commit waits until its WAL is flushed to disk.

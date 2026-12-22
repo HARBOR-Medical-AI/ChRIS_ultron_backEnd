@@ -260,7 +260,9 @@ services:
   pfcon:
     image: ${PFCON_IMAGE:-ghcr.io/fnndsc/pfcon:latest}
     environment:
-      SECRET_KEY: secret
+      # Signs pfcon's tokens (HS256), which takes a key of 32 bytes or more: a shorter one
+      # can be guessed, and PyJWT warns of it. A value for development only, as pfcon's own.
+      SECRET_KEY: pfcon-development-secret-key-not-for-production
       PFCON_USER: pfcon
       PFCON_PASSWORD: pfcon1234
       PFCON_INNETWORK: "true"
@@ -272,7 +274,7 @@ services:
       JOB_LABELS: "org.chrisproject.miniChRIS=plugininstance"
       REMOVE_JOBS: "yes"
     # port is hard-coded in chris_backend/config/settings/local.py
-    command: gunicorn -b 0.0.0.0:30005 -w 8 -t 120 pfcon.wsgi:application
+    command: gunicorn -b 0.0.0.0:30005 -k asgi -w 4 pfcon.asgi:application
     ports:
       - "30005:30005"
     volumes:
