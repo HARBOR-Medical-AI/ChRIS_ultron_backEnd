@@ -25,9 +25,9 @@ is a component of the _ChRIS_ system. It is responsible for maintaining the data
 of users, files, plugins, and pipelines.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://chrisproject.org/img/figures/ChRIS_architecture_dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://chrisproject.org/img/figures/ChRIS_architecture.svg">
-  <img alt="Architecture diagram" src="https://chrisproject.org/img/figures/ChRIS_architecture.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/ChRIS_architecture_dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="./docs/assets/ChRIS_architecture.svg">
+  <img alt="ChRIS architecture diagram: API clients, the CUBE backend, PACS integration and the pfcon compute resource" src="https://raw.githubusercontent.com/HARBOR-Medical-AI/ChRIS_ultron_backEnd/master/docs/assets/ChRIS_architecture.svg">
 </picture>
 
 Here lives the code of _CUBE_. It is a Django project using PostgreSQL and Celery.
