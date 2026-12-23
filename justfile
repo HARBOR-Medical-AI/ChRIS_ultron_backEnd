@@ -240,18 +240,20 @@ pull: (docker-compose 'pull')
     $(just get-engine) pull "$(just storage={{ storage }} get-op-image)"
 
 # pfcon pulls its op-job image only when it is missing, so the two are refreshed together.
-# Another PFCON_IMAGE is left alone, because its op-job image can be a local build too.
+# PFCON_IMAGE and PFCON_OP_IMAGE can name local builds, so neither is pulled if one is set.
 #
 # Pull the latest pfcon and its op-job image, or keep the local ones if that fails.
 [group('(4) docker-compose')]
 pull-pfcon:
     #!/bin/sh
     images="$(just storage={{ storage }} docker-compose config --images)" || exit 1
-    if ! printf '%s\n' "$images" | grep -Eqx 'ghcr\.io/fnndsc/pfcon(:latest)?'; then
-        echo '[pull-pfcon] Nothing to pull: this stack does not run ghcr.io/fnndsc/pfcon:latest.'
+    op_image="$(just storage={{ storage }} get-op-image)" || exit 1
+    if ! printf '%s\n' "$images" | grep -Eqx 'ghcr\.io/fnndsc/pfcon(:latest)?' ||
+       ! printf '%s\n' "$op_image" | grep -Eqx 'ghcr\.io/fnndsc/pfconopjob(-swift|-s3)?(:latest)?'; then
+        echo '[pull-pfcon] Nothing to pull: this stack does not run the latest published pfcon images.'
         exit 0
     fi
-    for image in ghcr.io/fnndsc/pfcon:latest "$(just storage={{ storage }} get-op-image)"; do
+    for image in ghcr.io/fnndsc/pfcon:latest "$op_image"; do
         $(just get-engine) pull "$image" && continue
         >&2 echo "[pull-pfcon] Could not pull $image: going on with the local images, which may be old."
         exit 0
@@ -275,7 +277,7 @@ docker-compose +command:
 # Get the image of pfcon's copy, upload and delete jobs in the current storage mode.
 [group('helper function')]
 get-op-image:
-    @just storage={{ storage }} docker-compose config | sed -n 's/^ *PFCON_OP_IMAGE: *//p'
+    @just storage={{ storage }} docker-compose config | sed -n 's/^ *PFCON_OP_IMAGE: *//p' | grep .
 
 # Get the container engine to use (docker or podman)
 [group('helper function')]
@@ -414,7 +416,7 @@ bench-start pins='benchmark.yml': check-builder (bench-pull-plugins pins)
     just bench-compose 'run --rm chris python manage.py migrate --noinput'
     just bench-compose 'up -d --build chris worker-mains worker-register worker-heavy worker-background worker-periodic celery-scheduler'
     just bench-compose '--profile cube run --rm chrisomatic chrisomatic /etc/chrisomatic-benchmark/{{ pins }}' \
-        || { >&2 echo "[bench] chrisomatic failed. If a dev 'just' ran on these volumes, reset them with 'just bench-nuke' (it deletes the dev stack's data too) and run 'just bench-start {{ pins }}' again."; exit 1; }
+        || { >&2 echo "[bench] chrisomatic failed. If pfcon is not running, its image may be too old: run 'just storage=fslink pull'. If a dev 'just' ran on these volumes, reset them with 'just bench-nuke' (it deletes the dev stack's data too) and run 'just bench-start {{ pins }}' again."; exit 1; }
 
 # chrisomatic 1.0.0 cannot pull an image by digest but registers one that is present, so
 # pull what the pin names first. A reference that is present is never pulled again.

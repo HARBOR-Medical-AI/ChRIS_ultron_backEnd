@@ -260,21 +260,22 @@ services:
   pfcon:
     image: ${PFCON_IMAGE:-ghcr.io/fnndsc/pfcon:latest}
     environment:
-      # Signs pfcon's tokens (HS256), which takes a key of 32 bytes or more: a shorter one
-      # can be guessed, and PyJWT warns of it. A value for development only, as pfcon's own.
+      # pfcon signs its tokens with this key (HS256), which should have 32 bytes or more.
+      # This is pfcon's own development key: never use it in production.
       SECRET_KEY: pfcon-development-secret-key-not-for-production
       PFCON_USER: pfcon
       PFCON_PASSWORD: pfcon1234
       PFCON_INNETWORK: "true"
       STORAGE_ENV: "fslink"
       # Runs the copy, upload and delete jobs. `just get-op-image` reads its name here.
-      PFCON_OP_IMAGE: ghcr.io/fnndsc/pfconopjob
+      PFCON_OP_IMAGE: ${PFCON_OP_IMAGE:-ghcr.io/fnndsc/pfconopjob}
       STOREBASE_MOUNT: /var/local/storeBase
       CONTAINER_ENV: docker
       CONTAINER_USER: "${UID}:${GID}"
       ENABLE_HOME_WORKAROUND: "yes"
       JOB_LABELS: "org.chrisproject.miniChRIS=plugininstance"
       REMOVE_JOBS: "yes"
+    # The ASGI worker needs pfcon 6.1.0 or later: an older image exits at start.
     # port is hard-coded in chris_backend/config/settings/local.py
     command: gunicorn -b 0.0.0.0:30005 -k asgi -w 4 pfcon.asgi:application
     ports:

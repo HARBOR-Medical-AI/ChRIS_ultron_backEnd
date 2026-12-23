@@ -154,11 +154,13 @@ just up
 
 #### Update the container images
 
-`just` and the `just test-*` recipes first pull the latest pfcon images. Without a connection they go on with the ones you have. Set `PFCON_IMAGE` to run another version or your own build, which is never pulled for you. To update every image of the stack:
+`just`, `just start` and the `just test-*` recipes first pull the latest pfcon images. If that fails, they use the ones you have. `just up` and `just test <label>` do not update them. To update every image of the stack:
 
 ```shell
 just pull && just up
 ```
+
+To run another pfcon version or your own build, set both `PFCON_IMAGE` and `PFCON_OP_IMAGE`, the image of its copy, upload and delete jobs. `just` then leaves both images alone.
 
 #### Rebuild the image after changing package dependencies
 

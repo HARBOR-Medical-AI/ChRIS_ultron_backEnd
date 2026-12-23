@@ -53,12 +53,13 @@ them. `CUBE_DEBUG=true` brings that overhead back for a comparison with those ru
 connection leak that broke their Locust steps from 100 users up, which CUBE has fixed since
 (REPORT.md § 14).
 
-**Why 4 pfcon workers:** pfcon is a FastAPI application that gunicorn's ASGI worker serves
-(`-k asgi ... pfcon.asgi:application`, HARBOR-Medical-AI/pfcon#129). A worker process answers
-up to 40 requests at once, in threads, so 4 of them answer 160. Runs from before that move
-had 8 sync workers (`gunicorn -w 8 -t 120 pfcon.wsgi:application`), which answered one request
-each. A report records `PFCON_WORKERS` but not the worker class: `bench-compare` flags
-`envelope.PFCON_WORKERS` between a run of 8 and one of 4.
+**Why 4 pfcon workers:** pfcon's own image runs 4. pfcon is a FastAPI application that gunicorn's
+ASGI worker serves (`-k asgi ... pfcon.asgi:application`, HARBOR-Medical-AI/pfcon#129). Each
+worker process answers up to 40 requests at once, in threads, so 4 of them answer up to 160.
+Older runs had 8 sync workers (`gunicorn -w 8 -t 120 pfcon.wsgi:application`), which answered
+one request each. A report records `PFCON_WORKERS` but not the worker class, so `bench-compare`
+flags a run of 4 against those runs but not one with `PFCON_WORKERS=8`. Do not compare that one
+with them: its 8 ASGI workers answer up to 320.
 
 **Why `synchronous_commit` stays on:** it is PostgreSQL's default, and what a deployment that
 cannot lose acknowledged writes runs with: each commit waits until its WAL is flushed to disk.
@@ -392,9 +393,10 @@ lldap, Orthanc, pfdcm).
 
 **Pulling.** chrisomatic 1.0.0 cannot pull an image by digest, so `just bench-start` first pulls
 each image the pin names that is not present (`just bench-pull-plugins`); an image that is
-present is never pulled again. Nor does it update the stack's own images, so that the runs of a
-campaign share one pfcon: run `just pull` before a campaign, never between its runs. A dev `just`
-or a `just test-*` recipe in between pulls pfcon too.
+present is never pulled again. `just bench-start` does not update the stack's own images either,
+so that all the runs of a campaign use one pfcon. Run `just storage=fslink pull` before a campaign
+(the benchmark always runs on fslink) and not between its runs. Do not run a dev `just` or a
+`just test-*` recipe between them either: they pull pfcon too.
 
 **Changing a pin.** Look up the index digest (`docker buildx imagetools inspect
 fnndsc/<plugin>:<tag>`), edit the entry's `version` and `dock_image`, and commit the file with
