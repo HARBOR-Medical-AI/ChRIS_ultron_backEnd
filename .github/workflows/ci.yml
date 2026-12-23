@@ -55,18 +55,23 @@ jobs:
         run: just scripts-test
 
   test:
+    name: test (${{ matrix.engine }}, ${{ matrix.test-kind }}${{ matrix.storage != 'fslink' && format(', {0}', matrix.storage) || '' }})
     if: github.ref_type == 'branch' || github.ref_name == 'pull_request'
     # 26.04 ships Podman 5.7, a version the README supports (5.4 or above, see
     # `just check-builder`).
     runs-on: ubuntu-26.04
     # A hung `compose run` otherwise burns the full 6h job budget.
-    # The slowest green run to date is ~10 min.
+    # The slowest green run to date is ~15 min.
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         engine: [ 'docker', 'podman' ]
         test-kind: [ 'unit', 'integration' ]
+        storage: [ 'fslink' ]
+        include:
+          # with fslink no upload job runs and the tests of S3 storage are skipped
+          - { engine: 'docker', test-kind: 'integration', storage: 's3' }
     steps:
       - name: Start podman daemon
         if: matrix.engine == 'podman'
@@ -91,6 +96,7 @@ jobs:
         with:
           engine: ${{ matrix.engine }}
           command: test-${{ matrix.test-kind }}
+          storage: ${{ matrix.storage }}
 
   build:
     name: Build

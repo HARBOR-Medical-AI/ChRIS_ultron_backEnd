@@ -11,9 +11,13 @@ inputs:
     description: "Just command (e.g. test-all, test-integration, test-unit)"
     required: false
     default: "test-integration"
+  storage:
+    description: "Storage mode to run with (fslink, swift or s3)"
+    required: false
+    default: "fslink"
 
 runs:
-  using: node20
+  using: node24
   pre: githubActions/setup.js
   main: githubActions/main.js
   post: githubActions/cleanup.js

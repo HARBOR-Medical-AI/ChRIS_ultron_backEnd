@@ -3,6 +3,7 @@ const path = require('path');
 
 const CONTAINER_ENGINE = process.env.INPUT_ENGINE;
 const JUST_COMMAND = process.env.INPUT_COMMAND;
+const STORAGE = process.env.INPUT_STORAGE || 'fslink';
 
 // On Ubuntu 26.04 the AppArmor profile for pasta does not let it receive a signal from
 // Podman, so removing the last container on a rootless network fails with "rootless
@@ -27,6 +28,7 @@ const script = `
 set -x
 ${CONTAINER_ENGINE === 'podman' ? PASTA_APPARMOR_FIX : ''}
 just prefer ${CONTAINER_ENGINE}
+just set-storage ${STORAGE} || exit 1
 
 # start-up is being retried as a workaround for
 # https://github.com/HARBOR-Medical-AI/ChRIS_ultron_backEnd/issues/573

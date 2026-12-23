@@ -374,6 +374,7 @@ jobs:
         with:
           engine: docker  # or podman
           command: test-integration  # or test-unit, ...
+          storage: fslink  # or swift, s3
         # optionally run your own builds of CUBE, pfcon and pfcon's op-job image for this storage
         env:
           CUBE_IMAGE: localhost/fnndsc/cube:dev

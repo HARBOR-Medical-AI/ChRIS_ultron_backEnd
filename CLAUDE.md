@@ -93,7 +93,8 @@ does when a push changes `benchmarks/`.
   running scripts. Its `CacheProxy` takes the server away mid-test (stopped or hung).
 - `core.storage.helpers.mock_storage(target_settings)` swaps the storage backend for a temp
   directory. `core/tests/test_swiftmanager.py` and `test_s3manager.py` need the matching
-  `just set-storage` environment.
+  `just set-storage` environment. CI runs the integration tests with fslink and with S3, never
+  with Swift.
 - A test that submits a real job calls `self.addCleanup(job.delete_all_remote_containers)` before
   any assertion, or its containers stay in the engine until `just nuke`.
 - Test fixtures create users directly with `User.objects.create_user`; the `chris` superuser and
