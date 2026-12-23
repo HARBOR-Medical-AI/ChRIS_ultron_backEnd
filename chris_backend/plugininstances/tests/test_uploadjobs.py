@@ -30,9 +30,6 @@ CHRIS_SUPERUSER_PASSWORD = settings.CHRIS_SUPERUSER_PASSWORD
 
 class PluginInstanceUploadJobTests(TestCase):
     def setUp(self):
-        if settings.STORAGE_ENV not in ("swift", "s3"):
-            self.skipTest("Upload jobs are only needed with Swift or S3 storage")
-
         # avoid cluttered console output (for instance logging all the http requests)
         logging.disable(logging.WARNING)
         logging.getLogger("plugininstances.services.uploadjobs").setLevel(
@@ -466,6 +463,9 @@ class PluginInstanceUploadJobTests(TestCase):
         consumes the tests' queue here. So this submits each job itself, as the task
         that a status check enqueues would.
         """
+        if settings.STORAGE_ENV not in ("swift", "s3"):
+            self.skipTest("pfcon runs upload jobs only with Swift or S3 storage")
+
         input_path = f"home/{self.username}/uploads/test.txt"
         self.storage_manager.upload_obj(
             input_path, "Test file", content_type="text/plain"
@@ -498,6 +498,7 @@ class PluginInstanceUploadJobTests(TestCase):
         self.addCleanup(register.stop)
 
         copy_job = PluginInstanceCopyJob(pl_inst)
+        self.addCleanup(copy_job.delete_all_remote_containers)
         copy_job.run()
         self.wait_for_end(copy_job)
         self.assertEqual(pl_inst.status, "scheduled")
@@ -529,6 +530,7 @@ class PluginInstanceUploadJobTests(TestCase):
         self.wait_for_end(upload_job)
         self.assertEqual(pl_inst.status, "finishedSuccessfully")
 
-        uploadjobs.PluginInstanceUploadJob(pl_inst).delete()
+        upload_job.delete()
 
         self.assertNotEqual(pl_inst.error_code, "CODE12")
+        self.assertIsNone(upload_job.job_exists(JobType.UPLOAD))

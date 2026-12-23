@@ -94,6 +94,8 @@ does when a push changes `benchmarks/`.
 - `core.storage.helpers.mock_storage(target_settings)` swaps the storage backend for a temp
   directory. `core/tests/test_swiftmanager.py` and `test_s3manager.py` need the matching
   `just set-storage` environment.
+- A test that submits a real job calls `self.addCleanup(job.delete_all_remote_containers)` before
+  any assertion, or its containers stay in the engine until `just nuke`.
 - Test fixtures create users directly with `User.objects.create_user`; the `chris` superuser and
   root folders already exist because `core/apps.py` creates them on `post_migrate`.
 - The plugin-instance and feed list views have a test built on

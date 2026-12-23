@@ -333,6 +333,7 @@ class PluginInstanceAppJobTests(TestCase):
             self.storage_manager.upload_obj(
                 user_space_path + "test.txt", f.read(), content_type="text/plain"
             )
+        self.addCleanup(self.storage_manager.delete_obj, user_space_path + "test.txt")
 
         # create a plugin's instance in 'copying' status
         user = User.objects.get(username=self.username)
@@ -356,6 +357,7 @@ class PluginInstanceAppJobTests(TestCase):
 
         # run the copy job
         plg_inst_copy_job = copyjobs.PluginInstanceCopyJob(pl_inst)
+        self.addCleanup(plg_inst_copy_job.delete_all_remote_containers)
         plg_inst_copy_job.run()
         self.assertEqual(pl_inst.status, "copying")
 
@@ -369,11 +371,6 @@ class PluginInstanceAppJobTests(TestCase):
                 break
             time.sleep(5)
             currentLoop += 1
-        if pl_inst.status == "cancelled":
-            self.storage_manager.delete_obj(user_space_path + "test.txt")
-            self.skipTest(
-                "Copy job failed to transition to scheduled - likely pfcon Docker issue"
-            )
         self.assertEqual(pl_inst.status, "scheduled")
 
         # run the app job and poll it until it finishes or transitions to uploading;
@@ -431,7 +428,6 @@ class PluginInstanceAppJobTests(TestCase):
 
         # delete files from storage
         self.storage_manager.delete_path(pl_inst.output_folder.path)
-        self.storage_manager.delete_obj(user_space_path + "test.txt")
 
     @tag("integration")
     def test_integration_plugin_job_can_register_output_files(self):
