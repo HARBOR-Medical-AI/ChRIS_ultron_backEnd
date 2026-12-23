@@ -392,7 +392,9 @@ lldap, Orthanc, pfdcm).
 
 **Pulling.** chrisomatic 1.0.0 cannot pull an image by digest, so `just bench-start` first pulls
 each image the pin names that is not present (`just bench-pull-plugins`); an image that is
-present is never pulled again.
+present is never pulled again. Nor does it update the stack's own images, so that the runs of a
+campaign share one pfcon: run `just pull` before a campaign, never between its runs. A dev `just`
+or a `just test-*` recipe in between pulls pfcon too.
 
 **Changing a pin.** Look up the index digest (`docker buildx imagetools inspect
 fnndsc/<plugin>:<tag>`), edit the entry's `version` and `dock_image`, and commit the file with

@@ -152,6 +152,14 @@ If you modify `docker-compose.yml` (or the override compose files when developin
 just up
 ```
 
+#### Update the container images
+
+`just` and the `just test-*` recipes first pull the latest pfcon images. Without a connection they go on with the ones you have. Set `PFCON_IMAGE` to run another version or your own build, which is never pulled for you. To update every image of the stack:
+
+```shell
+just pull && just up
+```
+
 #### Rebuild the image after changing package dependencies
 
 If you modify `Dockerfile`, `pyproject.toml` or `uv.lock`, you need to rebuild the image and recreate your containers.

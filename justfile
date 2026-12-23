@@ -27,7 +27,7 @@ dev: chrisomatic attach
 
 # Start the ChRIS backend in development mode.
 [group('(1) start-up')]
-start: start-ancillary migrate up
+start: pull-pfcon start-ancillary migrate up
 
 # Start services (without running database migrations).
 [group('(1) start-up')]
@@ -97,24 +97,26 @@ test *args:
 [group('(3) development')]
 test-all: test-unit test-integration
 
+# Some unit tests get a token from the stack's pfcon.
+#
 # Run unit tests.
 [group('(3) development')]
-test-unit: start-ancillary (run 'python manage.py test --force-color --exclude-tag integration')
+test-unit: pull-pfcon start-ancillary (run 'python manage.py test --force-color --exclude-tag integration')
 
 # Run integration tests.
 [group('(3) development')]
-test-integration: start-ancillary (run 'python manage.py test --force-color --tag integration')
+test-integration: pull-pfcon start-ancillary (run 'python manage.py test --force-color --tag integration')
 
 # Run the full test suite under coverage and print a report.
 [group('(3) development')]
-test-coverage: start-ancillary
+test-coverage: pull-pfcon start-ancillary
     @just storage={{ storage }} run coverage erase
     @just storage={{ storage }} run coverage run manage.py test --force-color
     @just storage={{ storage }} run coverage report
 
 # Run unit tests under coverage and write a Cobertura XML report to chris_backend/coverage.xml.
 [group('(3) development')]
-test-unit-coverage: start-ancillary
+test-unit-coverage: pull-pfcon start-ancillary
     @just storage={{ storage }} run coverage erase
     @just storage={{ storage }} run coverage run manage.py test --force-color --exclude-tag integration
     @just storage={{ storage }} run coverage xml
@@ -232,9 +234,28 @@ reap-plugin-instances: (docker-compose 'run --rm pfcon python -c' '''
 [group('(4) docker-compose')]
 build: check-builder (docker-compose '--profile=cube build')
 
-# Pull container images.
+# Pull the container images of the stack, pfcon's op-job image included.
 [group('(4) docker-compose')]
 pull: (docker-compose 'pull')
+    $(just get-engine) pull "$(just storage={{ storage }} get-op-image)"
+
+# pfcon pulls its op-job image only when it is missing, so the two are refreshed together.
+# Another PFCON_IMAGE is left alone, because its op-job image can be a local build too.
+#
+# Pull the latest pfcon and its op-job image, or keep the local ones if that fails.
+[group('(4) docker-compose')]
+pull-pfcon:
+    #!/bin/sh
+    images="$(just storage={{ storage }} docker-compose config --images)" || exit 1
+    if ! printf '%s\n' "$images" | grep -Eqx 'ghcr\.io/fnndsc/pfcon(:latest)?'; then
+        echo '[pull-pfcon] Nothing to pull: this stack does not run ghcr.io/fnndsc/pfcon:latest.'
+        exit 0
+    fi
+    for image in ghcr.io/fnndsc/pfcon:latest "$(just storage={{ storage }} get-op-image)"; do
+        $(just get-engine) pull "$image" && continue
+        >&2 echo "[pull-pfcon] Could not pull $image: going on with the local images, which may be old."
+        exit 0
+    done
 
 # Get container logs.
 [group('(4) docker-compose')]
@@ -250,6 +271,11 @@ run +command:
 [group('(4) docker-compose')]
 docker-compose +command:
     env $(just get-user) DOCKER_SOCK="$(just get-socket)" $(just get-engine) compose {{ if storage == "swift" { "-f docker-compose.yml -f docker-compose_swift.yml" } else if storage == "s3" { "-f docker-compose.yml -f docker-compose_s3.yml" } else { "" } }} {{ command }}
+
+# Get the image of pfcon's copy, upload and delete jobs in the current storage mode.
+[group('helper function')]
+get-op-image:
+    @just storage={{ storage }} docker-compose config | sed -n 's/^ *PFCON_OP_IMAGE: *//p'
 
 # Get the container engine to use (docker or podman)
 [group('helper function')]

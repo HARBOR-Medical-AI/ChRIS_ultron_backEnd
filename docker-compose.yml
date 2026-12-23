@@ -267,6 +267,8 @@ services:
       PFCON_PASSWORD: pfcon1234
       PFCON_INNETWORK: "true"
       STORAGE_ENV: "fslink"
+      # Runs the copy, upload and delete jobs. `just get-op-image` reads its name here.
+      PFCON_OP_IMAGE: ghcr.io/fnndsc/pfconopjob
       STOREBASE_MOUNT: /var/local/storeBase
       CONTAINER_ENV: docker
       CONTAINER_USER: "${UID}:${GID}"
