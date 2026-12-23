@@ -80,7 +80,8 @@ does when a push changes `benchmarks/`.
   Tests marked `@tag('compose')` check how the compose stacks run PostgreSQL
   (`postgres/cube.conf`); add `--exclude-tag compose` to run the suite against any other server.
 - Tests that exercise Celery use `TransactionTestCase` and start an in-process worker with
-  `celery.contrib.testing.worker.start_worker(celery_app)`. The test runner
+  `celery.contrib.testing.worker.start_worker(celery_app)`. In their `tearDown`,
+  `core.tests.celery_worker.finish_worker_tasks()` waits for the running task. The test runner
   (`core/testrunner.py`) sets `task_routes=None` for the whole run, so tasks land on the
   default `celery` queue, which is reserved for tests (see `core/celery.py`), and fails the
   run when a test publishes to any other queue (a running stack would consume it). It also

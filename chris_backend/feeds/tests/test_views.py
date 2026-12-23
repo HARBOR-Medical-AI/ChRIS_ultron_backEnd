@@ -12,6 +12,7 @@ from rest_framework import status
 
 from celery.contrib.testing.worker import start_worker
 from core.celery import app as celery_app
+from core.tests.celery_worker import finish_worker_tasks
 from core.tests.query_counts import QueryCountAssertionsMixin
 
 from plugins.models import PluginMeta, Plugin, ComputeResource
@@ -152,22 +153,7 @@ class TasksViewTests(TransactionTestCase):
         logging.disable(logging.NOTSET)
 
     def tearDown(self):
-        # Purge unstarted Celery tasks, then wait for in-flight ones to finish before
-        # the TransactionTestCase DB truncation. Otherwise stale cleanup tasks find
-        # missing DB records and raise spurious errors.
-        try:
-            celery_app.control.purge()
-        except Exception:
-            pass
-        deadline = time.time() + 10
-        while time.time() < deadline:
-            try:
-                active = celery_app.control.inspect(timeout=1).active() or {}
-                if all(len(tasks) == 0 for tasks in active.values()):
-                    break
-            except Exception:
-                break
-            time.sleep(0.5)
+        finish_worker_tasks()
         super().tearDown()
 
     def setUp(self):
