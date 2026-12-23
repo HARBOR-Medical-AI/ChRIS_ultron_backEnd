@@ -32,7 +32,7 @@ artificial dev cap.
 | `CUBE_DB_MAX_CONNECTIONS` | `300` | Postgres `max_connections` (must cover all process pools) |
 | `CUBE_DB_SYNCHRONOUS_COMMIT` | `on` | Postgres `synchronous_commit` (see below) |
 | `CUBE_DB_CPUS` / `CUBE_DB_MEM_LIMIT` | `2` / `4g` | `db` CPU and memory |
-| `PFCON_WORKERS` | `4` | `gunicorn -w` on `pfcon`: its ASGI worker processes, each of which answers up to 40 requests at once in threads (compute-side request parallelism; see below) |
+| `PFCON_WORKERS` | `4` | `gunicorn -w` on `pfcon`: its ASGI worker processes, which answer up to 40 requests each at once (see below) |
 | `PFCON_CPUS` / `PFCON_MEM_LIMIT` | `2` / `2g` | `pfcon` CPU and memory |
 | `CUBE_WORKER_PERIODIC_CPUS` / `CUBE_WORKER_PERIODIC_MEM_LIMIT` | `1` / `1g` | `worker-periodic` (the beat tasks) CPU and memory |
 | `CUBE_SCHEDULER_CPUS` / `CUBE_SCHEDULER_MEM_LIMIT` | `0.5` / `512m` | `celery-scheduler` (beat) CPU and memory |
@@ -53,13 +53,14 @@ them. `CUBE_DEBUG=true` brings that overhead back for a comparison with those ru
 connection leak that broke their Locust steps from 100 users up, which CUBE has fixed since
 (REPORT.md § 14).
 
-**Why 4 pfcon workers:** pfcon's own image runs 4. pfcon is a FastAPI application that gunicorn's
+**Why 4 pfcon workers:** pfcon's own image runs 4. pfcon is a FastAPI application, which gunicorn's
 ASGI worker serves (`-k asgi ... pfcon.asgi:application`, HARBOR-Medical-AI/pfcon#129). Each
-worker process answers up to 40 requests at once, in threads, so 4 of them answer up to 160.
-Older runs had 8 sync workers (`gunicorn -w 8 -t 120 pfcon.wsgi:application`), which answered
-one request each. A report records `PFCON_WORKERS` but not the worker class, so `bench-compare`
-flags a run of 4 against those runs but not one with `PFCON_WORKERS=8`. Do not compare that one
-with them: its 8 ASGI workers answer up to 320.
+worker process answers up to 40 requests at once in threads, so 4 of them answer up to 160.
+
+Older runs had 8 sync workers (`gunicorn -w 8 -t 120 pfcon.wsgi:application`), which answered one
+request each. Do not compare them with a new run that sets `PFCON_WORKERS=8`: its 8 ASGI workers
+answer up to 320. `bench-compare` does not warn about it, because a report records the number of
+workers but not their class. It does flag 4 workers against 8.
 
 **Why `synchronous_commit` stays on:** it is PostgreSQL's default, and what a deployment that
 cannot lose acknowledged writes runs with: each commit waits until its WAL is flushed to disk.
@@ -393,10 +394,10 @@ lldap, Orthanc, pfdcm).
 
 **Pulling.** chrisomatic 1.0.0 cannot pull an image by digest, so `just bench-start` first pulls
 each image the pin names that is not present (`just bench-pull-plugins`); an image that is
-present is never pulled again. `just bench-start` does not update the stack's own images either,
-so that all the runs of a campaign use one pfcon. Run `just storage=fslink pull` before a campaign
-(the benchmark always runs on fslink) and not between its runs. Do not run a dev `just` or a
-`just test-*` recipe between them either: they pull pfcon too.
+present is never pulled again. `just bench-start` does not update pfcon either, so that all the
+runs of a campaign use the same one. Update it before a campaign with `just storage=fslink pull`
+(the benchmark always runs on fslink). Between the runs, do not run that, a dev `just` or a
+`just test-*` recipe: each of them can bring a new pfcon.
 
 **Changing a pin.** Look up the index digest (`docker buildx imagetools inspect
 fnndsc/<plugin>:<tag>`), edit the entry's `version` and `dock_image`, and commit the file with

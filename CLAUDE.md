@@ -22,7 +22,7 @@ injects `UID`/`GID`, the engine socket, and the storage-override compose files.
 just                      # = just dev: start services, migrate, register plugins/users (chrisomatic), attach
 just up / just down       # (re)create / stop services; `just nuke` also wipes volumes and job containers
 just build && just up     # required after changing Dockerfile, pyproject.toml, or uv.lock
-just pull                 # pull every image of the stack
+just pull                 # pull the images of the services CUBE depends on, pfcon's two included
 just pull-pfcon           # pull pfcon and its op-job image; `just`, `just start` and the test-*
                           #   recipes run it first (some unit tests need pfcon), `just up` does not
 just logs [service]

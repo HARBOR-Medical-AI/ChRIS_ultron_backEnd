@@ -154,13 +154,13 @@ just up
 
 #### Update the container images
 
-`just`, `just start` and the `just test-*` recipes first pull the latest pfcon images. If that fails, they use the ones you have. `just up` and `just test <label>` do not update them. To update every image of the stack:
+`just`, `just start` and the `just test-*` recipes first pull the latest pfcon images. If that fails, they use the ones you have. `just up` and `just test <label>` do not update them. To update the images of all the services that _CUBE_ depends on:
 
 ```shell
 just pull && just up
 ```
 
-To run another pfcon version or your own build, set both `PFCON_IMAGE` and `PFCON_OP_IMAGE`, the image of its copy, upload and delete jobs. `just` then leaves both images alone.
+pfcon has a second image, which runs its copy, upload and delete jobs. To run another pfcon version or your own build, set `PFCON_IMAGE` for pfcon and `PFCON_OP_IMAGE` for the second image. `just`, `just start` and the `just test-*` recipes then pull neither.
 
 #### Rebuild the image after changing package dependencies
 

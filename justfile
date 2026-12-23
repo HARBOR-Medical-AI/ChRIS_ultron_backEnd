@@ -234,7 +234,7 @@ reap-plugin-instances: (docker-compose 'run --rm pfcon python -c' '''
 [group('(4) docker-compose')]
 build: check-builder (docker-compose '--profile=cube build')
 
-# Pull the container images of the stack, pfcon's op-job image included.
+# Pull the images of the services CUBE depends on, and pfcon's op-job image.
 [group('(4) docker-compose')]
 pull: (docker-compose 'pull')
     $(just get-engine) pull "$(just storage={{ storage }} get-op-image)"
