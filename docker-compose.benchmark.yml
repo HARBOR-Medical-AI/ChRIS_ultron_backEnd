@@ -105,7 +105,7 @@ services:
     mem_limit: ${CUBE_CACHE_MEM_LIMIT:-512m}
 
   pfcon:
-    command: gunicorn -b 0.0.0.0:30005 -w ${PFCON_WORKERS:-8} -t 120 pfcon.wsgi:application
+    command: gunicorn -b 0.0.0.0:30005 -k asgi -w ${PFCON_WORKERS:-4} pfcon.asgi:application
     cpus: ${PFCON_CPUS:-2}
     mem_limit: ${PFCON_MEM_LIMIT:-2g}
 
@@ -146,7 +146,7 @@ services:
       CUBE_WORKER_REGISTER_CONCURRENCY: "${CUBE_WORKER_REGISTER_CONCURRENCY:-2}"
       CUBE_WORKER_HEAVY_CONCURRENCY: "${CUBE_WORKER_HEAVY_CONCURRENCY:-4}"
       CUBE_WORKER_BACKGROUND_CONCURRENCY: "${CUBE_WORKER_BACKGROUND_CONCURRENCY:-2}"
-      PFCON_WORKERS: "${PFCON_WORKERS:-8}"
+      PFCON_WORKERS: "${PFCON_WORKERS:-4}"
     volumes:
       - ./benchmarks:/app/benchmarks
       - "${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock"

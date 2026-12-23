@@ -40,7 +40,7 @@ The plugin-instance lifecycle is advanced by two Celery-beat tasks (`schedule_wa
 | `worker-heavy` | `celery worker -c 4 -Q register_large,delete --disable-prefetch` | ≤ 4 concurrent registrations of more files and deletions, shared |
 | `worker-background` | `celery worker -c 2 -Q cleanup,pacs --disable-prefetch` | ≤ 2 concurrent remote cleanups and PACS tasks, shared |
 | `worker-periodic` | `celery worker -c 2 -Q periodic` | ≤ 2 concurrent periodic scans |
-| `pfcon` | `gunicorn -w 8 -t 120` | ≤ 8 concurrent compute-side calls |
+| `pfcon` | `gunicorn -k asgi -w 4` | ≤ 160 concurrent compute-side calls: 40 threads in each of 4 worker processes |
 | `chris` | `manage.py runserver` | dev server — **must switch to `uvicorn`** (§3.4) |
 
 "20 concurrent feeds" cannot mean 20 concurrent submissions with only 4 worker slots. These knobs *are* the scalability story and must be recorded as envelope parameters (§8).
@@ -202,7 +202,7 @@ services:
     cpus: ${CUBE_DB_CPUS:-2}
     mem_limit: ${CUBE_DB_MEM_LIMIT:-4g}
   pfcon:
-    command: gunicorn -b 0.0.0.0:30005 -w ${PFCON_WORKERS:-8} -t 120 pfcon.wsgi:application
+    command: gunicorn -b 0.0.0.0:30005 -k asgi -w ${PFCON_WORKERS:-4} pfcon.asgi:application
     cpus: ${PFCON_CPUS:-2}
     mem_limit: ${PFCON_MEM_LIMIT:-2g}
 ```

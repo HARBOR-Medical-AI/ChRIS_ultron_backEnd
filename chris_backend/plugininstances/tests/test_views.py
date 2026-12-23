@@ -19,6 +19,7 @@ from pfconclient import client as pfcon
 from core.models import ChrisFolder, ChrisInstance
 from core.celery import app as celery_app
 from core.storage import connect_storage
+from core.tests.celery_worker import finish_worker_tasks
 from core.tests.query_counts import QueryCountAssertionsMixin
 from userfiles.models import UserFile
 from pipelines.models import Pipeline
@@ -153,22 +154,7 @@ class TasksViewTests(QueryCountAssertionsMixin, TransactionTestCase):
         logging.disable(logging.NOTSET)
 
     def tearDown(self):
-        # purge any unstarted Celery tasks, then wait for in-flight tasks to finish
-        # before the TransactionTestCase DB truncation. Else stale cleanup tasks find
-        # missing DB records and raise spurious errors.
-        try:
-            celery_app.control.purge()
-        except Exception:
-            pass
-        deadline = time.time() + 10
-        while time.time() < deadline:
-            try:
-                active = celery_app.control.inspect(timeout=1).active() or {}
-                if all(len(tasks) == 0 for tasks in active.values()):
-                    break
-            except Exception:
-                break
-            time.sleep(0.5)
+        finish_worker_tasks()
         super().tearDown()
 
     def setUp(self):
@@ -510,6 +496,9 @@ class PluginInstanceListViewTests(TasksViewTests):
             self.storage_manager.upload_obj(
                 self.user_space_path + "test.txt", f.read(), content_type="text/plain"
             )
+        self.addCleanup(
+            self.storage_manager.delete_obj, self.user_space_path + "test.txt"
+        )
 
         # make POST API request to create a plugin instance
         create_read_url = reverse("plugininstance-list", kwargs={"pk": plugin.id})
@@ -520,6 +509,8 @@ class PluginInstanceListViewTests(TasksViewTests):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
         pl_inst = PluginInstance.objects.get(pk=response.data["id"])
+        copy_job = PluginInstanceCopyJob(pl_inst)
+        self.addCleanup(copy_job.delete_all_remote_containers)
 
         # share the instance's feed with another user
         user = User.objects.get(username=self.other_username)
@@ -527,7 +518,6 @@ class PluginInstanceListViewTests(TasksViewTests):
         self.assertTrue(pl_inst.output_folder.has_user_permission(user, "w"))
 
         # the Celery worker submitted the copy job; poll status until app job starts
-        copy_job = PluginInstanceCopyJob(pl_inst)
         for _ in range(20):
             time.sleep(3)
             pl_inst.refresh_from_db()
@@ -536,11 +526,6 @@ class PluginInstanceListViewTests(TasksViewTests):
                 pl_inst.refresh_from_db()
             if pl_inst.status == "started":
                 break
-        if pl_inst.status == "cancelled":
-            self.storage_manager.delete_obj(self.user_space_path + "test.txt")
-            self.skipTest(
-                "Copy job failed to transition to started - likely pfcon Docker issue"
-            )
         self.assertEqual(pl_inst.status, "started")
 
         # poll app job until it finishes or transitions to uploading
@@ -582,7 +567,6 @@ class PluginInstanceListViewTests(TasksViewTests):
 
         # delete files from storage
         self.storage_manager.delete_path(pl_inst.output_folder.path)
-        self.storage_manager.delete_obj(self.user_space_path + "test.txt")
 
     @tag("integration")
     def test_integration_plugin_instance_create_output_chris_link_success(self):
@@ -650,6 +634,9 @@ class PluginInstanceListViewTests(TasksViewTests):
             self.storage_manager.upload_obj(
                 self.user_space_path + "test.txt", f.read(), content_type="text/plain"
             )
+        self.addCleanup(
+            self.storage_manager.delete_obj, self.user_space_path + "test.txt"
+        )
 
         # make POST API request to create a plugin instance
         create_read_url = reverse("plugininstance-list", kwargs={"pk": plugin.id})
@@ -662,6 +649,7 @@ class PluginInstanceListViewTests(TasksViewTests):
         # the Celery worker submitted the copy job; poll status until app job starts
         pl_inst = PluginInstance.objects.get(pk=response.data["id"])
         copy_job = PluginInstanceCopyJob(pl_inst)
+        self.addCleanup(copy_job.delete_all_remote_containers)
         for _ in range(20):
             time.sleep(3)
             pl_inst.refresh_from_db()
@@ -670,11 +658,6 @@ class PluginInstanceListViewTests(TasksViewTests):
                 pl_inst.refresh_from_db()
             if pl_inst.status == "started":
                 break
-        if pl_inst.status == "cancelled":
-            self.storage_manager.delete_obj(self.user_space_path + "test.txt")
-            self.skipTest(
-                "Copy job failed to transition to started - likely pfcon Docker issue"
-            )
         self.assertEqual(pl_inst.status, "started")
 
         # poll app job until it finishes or transitions to uploading
@@ -713,7 +696,6 @@ class PluginInstanceListViewTests(TasksViewTests):
 
         # delete files from storage
         self.storage_manager.delete_path(pl_inst.output_folder.path)
-        self.storage_manager.delete_obj(self.user_space_path + "test.txt")
 
     @tag("integration")
     def test_integration_ts_plugin_instance_create_success(self):
@@ -726,6 +708,9 @@ class PluginInstanceListViewTests(TasksViewTests):
             self.storage_manager.upload_obj(
                 self.user_space_path + "test.txt", f.read(), content_type="text/plain"
             )
+        self.addCleanup(
+            self.storage_manager.delete_obj, self.user_space_path + "test.txt"
+        )
         # create an FS plugin instance
         user = User.objects.get(username=self.username)
         plugin = Plugin.objects.get(meta__name="pacspull")
@@ -848,6 +833,7 @@ class PluginInstanceListViewTests(TasksViewTests):
         # the Celery worker submitted the copy job; poll status until app job starts
         pl_inst = PluginInstance.objects.get(pk=response.data["id"])
         copy_job = PluginInstanceCopyJob(pl_inst)
+        self.addCleanup(copy_job.delete_all_remote_containers)
         for _ in range(20):
             time.sleep(3)
             pl_inst.refresh_from_db()
@@ -856,11 +842,6 @@ class PluginInstanceListViewTests(TasksViewTests):
                 pl_inst.refresh_from_db()
             if pl_inst.status == "started":
                 break
-        if pl_inst.status == "cancelled":
-            self.storage_manager.delete_obj(self.user_space_path + "test.txt")
-            self.skipTest(
-                "Copy job failed to transition to started - likely pfcon Docker issue"
-            )
         self.assertEqual(pl_inst.status, "started")
 
         # poll app job until it finishes or transitions to uploading
@@ -904,7 +885,6 @@ class PluginInstanceListViewTests(TasksViewTests):
         # delete files from storage
         self.storage_manager.delete_path(pl_inst.output_folder.path)
         self.storage_manager.delete_obj(path)
-        self.storage_manager.delete_obj(self.user_space_path + "test.txt")
 
     def test_plugin_instance_create_failure_unauthenticated(self):
         response = self.client.post(
@@ -1038,6 +1018,7 @@ class PluginInstanceDetailViewTests(TasksViewTests):
             self.storage_manager.upload_obj(
                 user_space_path + "test.txt", f.read(), content_type="text/plain"
             )
+        self.addCleanup(self.storage_manager.delete_obj, user_space_path + "test.txt")
 
         # create a plugin's instance in 'copying' status
         user = User.objects.get(username=self.username)
@@ -1057,6 +1038,7 @@ class PluginInstanceDetailViewTests(TasksViewTests):
 
         # run the copy job then poll until the app job starts
         copy_job = PluginInstanceCopyJob(pl_inst)
+        self.addCleanup(copy_job.delete_all_remote_containers)
         copy_job.run()
         for _ in range(20):
             time.sleep(3)
@@ -1066,11 +1048,6 @@ class PluginInstanceDetailViewTests(TasksViewTests):
                 pl_inst.refresh_from_db()
             if pl_inst.status == "started":
                 break
-        if pl_inst.status == "cancelled":
-            self.storage_manager.delete_obj(user_space_path + "test.txt")
-            self.skipTest(
-                "Copy job failed to transition to started - likely pfcon Docker issue"
-            )
         self.assertEqual(pl_inst.status, "started")
 
         # poll app job until it finishes or transitions to uploading; also check view
@@ -1107,7 +1084,6 @@ class PluginInstanceDetailViewTests(TasksViewTests):
 
         # delete files from storage
         self.storage_manager.delete_path(pl_inst.output_folder.path)
-        self.storage_manager.delete_obj(user_space_path + "test.txt")
 
     def test_plugin_instance_detail_failure_unauthenticated(self):
         response = self.client.get(self.read_update_delete_url)

@@ -1,4 +1,3 @@
-import io
 import logging
 import time
 import uuid
@@ -21,6 +20,7 @@ from plugininstances.models import PluginInstance, PathParameter, ComputeResourc
 from plugininstances import tasks
 from plugininstances.services import uploadjobs
 from plugininstances.services.abstractjobs import PluginInstanceJob
+from plugininstances.services.copyjobs import PluginInstanceCopyJob
 from plugininstances.services.pluginjobs import PluginInstanceAppJob
 
 
@@ -30,9 +30,6 @@ CHRIS_SUPERUSER_PASSWORD = settings.CHRIS_SUPERUSER_PASSWORD
 
 class PluginInstanceUploadJobTests(TestCase):
     def setUp(self):
-        if settings.STORAGE_ENV != "swift":
-            self.skipTest("Upload jobs only required for swift storage")
-
         # avoid cluttered console output (for instance logging all the http requests)
         logging.disable(logging.WARNING)
         logging.getLogger("plugininstances.services.uploadjobs").setLevel(
@@ -88,7 +85,7 @@ class PluginInstanceUploadJobTests(TestCase):
                 "compute_user": "pfcon",
                 "compute_password": "pfcon1234",
                 "compute_innetwork": pfcon_client.pfcon_innetwork,
-                "compute_requires_copy_job": False,
+                "compute_requires_copy_job": True,
                 "compute_requires_upload_job": True,
             },
         )
@@ -451,37 +448,44 @@ class PluginInstanceUploadJobTests(TestCase):
         self.assertEqual(pl_inst.error_code, "CODE18")
         upload_job.enqueue_run.assert_called_once_with("PluginInstanceDeleteJob")
 
-    @tag("integration")
-    def test_integration_upload_job_can_run_and_check_exec_status(self):
-        """Test whether the upload job can run and check execution status.
+    def wait_for_end(self, job):
+        """Poll a job until its status check moves the plugin instance on."""
+        status = job.c_plugin_inst.status
+        for _ in range(20):
+            time.sleep(5)
+            if job.check_exec_status() != status:
+                break
 
-        It checks until the plugin instance reaches 'finishedSuccessfully'. The test
-        runs the plugin app job first, so that pfcon has output data to upload. When
-        that job finishes at pfcon its status check sets status='uploading', as
-        compute_requires_upload_job is true. It also enqueues the upload job. No worker
-        consumes the tests' queue here. So the test submits each job itself, as the task
+    def create_instance_ready_to_upload(self):
+        """Return a plugin instance whose output pfcon can upload.
+
+        pfcon runs a plugin job only after a copy job has fetched its input. No worker
+        consumes the tests' queue here. So this submits each job itself, as the task
         that a status check enqueues would.
         """
-        user_space_path = f"home/{self.username}/uploads/"
-        with io.StringIO("Test file") as f:
-            self.storage_manager.upload_obj(
-                user_space_path + "test.txt", f.read(), content_type="text/plain"
-            )
+        if settings.STORAGE_ENV not in ("swift", "s3"):
+            self.skipTest("pfcon runs upload jobs only with Swift or S3 storage")
 
-        user = User.objects.get(username=self.username)
+        input_path = f"home/{self.username}/uploads/test.txt"
+        self.storage_manager.upload_obj(
+            input_path, "Test file", content_type="text/plain"
+        )
+        self.addCleanup(self.storage_manager.delete_obj, input_path)
+
         plugin = Plugin.objects.get(meta__name=self.plugin_fs_name)
         pl_inst = PluginInstance.objects.create(
             plugin=plugin,
-            owner=user,
-            status="scheduled",
+            owner=User.objects.get(username=self.username),
+            status="copying",
             compute_resource=plugin.compute_resources.all()[0],
         )
-        pl_param = plugin.parameters.all()[0]
+        self.addCleanup(self.storage_manager.delete_path, pl_inst.output_folder.path)
         PathParameter.objects.create(
-            plugin_inst=pl_inst, plugin_param=pl_param, value=user_space_path
+            plugin_inst=pl_inst,
+            plugin_param=plugin.parameters.all()[0],
+            value=f"home/{self.username}/uploads/",
         )
 
-        # run the plugin app job, then the upload job (see the docstring)
         enqueue = mock.patch.object(PluginInstanceJob, "enqueue_run")
         enqueue.start()
         self.addCleanup(enqueue.stop)
@@ -492,101 +496,41 @@ class PluginInstanceUploadJobTests(TestCase):
         )
         register.start()
         self.addCleanup(register.stop)
+
+        copy_job = PluginInstanceCopyJob(pl_inst)
+        self.addCleanup(copy_job.delete_all_remote_containers)
+        copy_job.run()
+        self.wait_for_end(copy_job)
+        self.assertEqual(pl_inst.status, "scheduled")
+
         app_job = PluginInstanceAppJob(pl_inst)
         app_job.run()
+        self.assertEqual(pl_inst.status, "started")
+        self.wait_for_end(app_job)
+        self.assertEqual(pl_inst.status, "uploading")
+        return pl_inst
 
-        # poll app job until pfcon reports finishedSuccessfully (which transitions
-        # status to 'uploading')
-        for _ in range(20):
-            time.sleep(5)
-            str_status = app_job.check_exec_status()
-            if str_status == "uploading":
-                break
-        if pl_inst.status != "uploading":
-            self.storage_manager.delete_obj(user_space_path + "test.txt")
-            self.skipTest("Plugin app job did not transition to uploading status")
+    @tag("integration")
+    def test_integration_upload_job_can_run_and_check_exec_status(self):
+        """Test whether the upload job can run until its plugin instance ends."""
+        pl_inst = self.create_instance_ready_to_upload()
 
-        # poll the upload job until the plugin instance reaches 'finishedSuccessfully'
         upload_job = uploadjobs.PluginInstanceUploadJob(pl_inst)
         upload_job.run()
-        for _ in range(20):
-            time.sleep(5)
-            upload_job.check_exec_status()
-            if pl_inst.status == "finishedSuccessfully":
-                break
-        self.assertEqual(pl_inst.status, "finishedSuccessfully")
+        self.wait_for_end(upload_job)
 
-        # delete files from storage
-        self.storage_manager.delete_path(pl_inst.output_folder.path)
-        self.storage_manager.delete_obj(user_space_path + "test.txt")
+        self.assertEqual(pl_inst.status, "finishedSuccessfully")
 
     @tag("integration")
     def test_integration_upload_job_delete(self):
-        """Test whether the upload job can be deleted from the remote compute.
-
-        It is deleted after submission. The test runs the plugin app job first, so that
-        pfcon has output data to upload. The app job's status check then moves the
-        instance to 'uploading', as compute_requires_upload_job is true. No worker
-        consumes the tests' queue here. So the test submits each job itself, as the task
-        that a status check enqueues would.
-        """
-        user_space_path = f"home/{self.username}/uploads/"
-        with io.StringIO("Test file") as f:
-            self.storage_manager.upload_obj(
-                user_space_path + "test.txt", f.read(), content_type="text/plain"
-            )
-
-        user = User.objects.get(username=self.username)
-        plugin = Plugin.objects.get(meta__name=self.plugin_fs_name)
-        pl_inst = PluginInstance.objects.create(
-            plugin=plugin,
-            owner=user,
-            status="scheduled",
-            compute_resource=plugin.compute_resources.all()[0],
-        )
-        pl_param = plugin.parameters.all()[0]
-        PathParameter.objects.create(
-            plugin_inst=pl_inst, plugin_param=pl_param, value=user_space_path
-        )
-
-        # run the plugin app job, which moves to 'uploading' (see the docstring)
-        enqueue = mock.patch.object(PluginInstanceJob, "enqueue_run")
-        enqueue.start()
-        self.addCleanup(enqueue.stop)
-        register = mock.patch.object(
-            PluginInstanceJob,
-            "enqueue_registration",
-            lambda job: PluginInstanceAppJob(job.c_plugin_inst).register_output(),
-        )
-        register.start()
-        self.addCleanup(register.stop)
-        app_job = PluginInstanceAppJob(pl_inst)
-        app_job.run()
-
-        for _ in range(20):
-            time.sleep(5)
-            str_status = app_job.check_exec_status()
-            if str_status == "uploading":
-                break
-        if pl_inst.status != "uploading":
-            self.storage_manager.delete_obj(user_space_path + "test.txt")
-            self.skipTest("Plugin app job did not transition to uploading status")
-
-        # poll the upload job until it finishes (transitions away from 'uploading')
+        """Test whether an ended upload job can be deleted from the remote compute."""
+        pl_inst = self.create_instance_ready_to_upload()
         upload_job = uploadjobs.PluginInstanceUploadJob(pl_inst)
         upload_job.run()
-        for _ in range(20):
-            time.sleep(5)
-            upload_job.check_exec_status()
-            if pl_inst.status != "uploading":
-                break
+        self.wait_for_end(upload_job)
+        self.assertEqual(pl_inst.status, "finishedSuccessfully")
 
-        # delete the upload job container from pfcon
-        upload_job2 = uploadjobs.PluginInstanceUploadJob(pl_inst)
-        upload_job2.delete()
+        upload_job.delete()
 
         self.assertNotEqual(pl_inst.error_code, "CODE12")
-
-        # delete files from storage
-        self.storage_manager.delete_path(pl_inst.output_folder.path)
-        self.storage_manager.delete_obj(user_space_path + "test.txt")
+        self.assertIsNone(upload_job.job_exists(JobType.UPLOAD))

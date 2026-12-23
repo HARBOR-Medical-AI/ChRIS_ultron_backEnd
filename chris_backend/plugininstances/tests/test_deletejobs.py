@@ -967,6 +967,7 @@ class PluginInstanceDeleteJobTests(TestCase):
             self.storage_manager.upload_obj(
                 user_space_path + "test.txt", f.read(), content_type="text/plain"
             )
+        self.addCleanup(self.storage_manager.delete_obj, user_space_path + "test.txt")
 
         user = User.objects.get(username=self.username)
         plugin = Plugin.objects.get(meta__name=self.plugin_fs_name)
@@ -1003,9 +1004,6 @@ class PluginInstanceDeleteJobTests(TestCase):
             currentLoop += 1
         self.assertEqual(pl_inst.remote_cleanup_status, "complete")
 
-        # delete remaining files from storage
-        self.storage_manager.delete_obj(user_space_path + "test.txt")
-
     @tag("integration")
     def test_integration_delete_job_cancel_exec(self):
         """Test whether the delete job can be cancelled after submission."""
@@ -1015,6 +1013,7 @@ class PluginInstanceDeleteJobTests(TestCase):
             self.storage_manager.upload_obj(
                 user_space_path + "test.txt", f.read(), content_type="text/plain"
             )
+        self.addCleanup(self.storage_manager.delete_obj, user_space_path + "test.txt")
 
         user = User.objects.get(username=self.username)
         plugin = Plugin.objects.get(meta__name=self.plugin_fs_name)
@@ -1041,7 +1040,6 @@ class PluginInstanceDeleteJobTests(TestCase):
 
         # delete remaining files from storage
         self.storage_manager.delete_path(pl_inst.output_folder.path)
-        self.storage_manager.delete_obj(user_space_path + "test.txt")
 
     @tag("integration")
     def test_integration_delete_job_delete(self):
@@ -1055,6 +1053,7 @@ class PluginInstanceDeleteJobTests(TestCase):
             self.storage_manager.upload_obj(
                 user_space_path + "test.txt", f.read(), content_type="text/plain"
             )
+        self.addCleanup(self.storage_manager.delete_obj, user_space_path + "test.txt")
 
         user = User.objects.get(username=self.username)
         plugin = Plugin.objects.get(meta__name=self.plugin_fs_name)
@@ -1090,9 +1089,6 @@ class PluginInstanceDeleteJobTests(TestCase):
 
         self.assertNotEqual(pl_inst.error_code, "CODE12")
 
-        # delete remaining files from storage
-        self.storage_manager.delete_obj(user_space_path + "test.txt")
-
     def _run_to_finished_successfully(self, pl_inst):
         """Run through the full copy job + app job flow until the instance finishes.
 
@@ -1110,6 +1106,7 @@ class PluginInstanceDeleteJobTests(TestCase):
         ):
             # run the copy job
             copy_job = PluginInstanceCopyJob(pl_inst)
+            self.addCleanup(copy_job.delete_all_remote_containers)
             copy_job.run()
 
             # poll copy job status until the copy finishes and the app job is scheduled
@@ -1122,11 +1119,6 @@ class PluginInstanceDeleteJobTests(TestCase):
                     break
                 time.sleep(5)
                 currentLoop += 1
-            if pl_inst.status == "cancelled":
-                self.skipTest(
-                    "Copy job failed to transition to scheduled - likely pfcon "
-                    "Docker issue"
-                )
             self.assertEqual(pl_inst.status, "scheduled")
 
             # run the app job and poll its status until it finishes or transitions to

@@ -25,9 +25,9 @@ is a component of the _ChRIS_ system. It is responsible for maintaining the data
 of users, files, plugins, and pipelines.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://chrisproject.org/img/figures/ChRIS_architecture_dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://chrisproject.org/img/figures/ChRIS_architecture.svg">
-  <img alt="Architecture diagram" src="https://chrisproject.org/img/figures/ChRIS_architecture.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/ChRIS_architecture_dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="./docs/assets/ChRIS_architecture.svg">
+  <img alt="ChRIS architecture diagram: API clients, the CUBE backend, PACS integration and the pfcon compute resource" src="https://raw.githubusercontent.com/HARBOR-Medical-AI/ChRIS_ultron_backEnd/master/docs/assets/ChRIS_architecture.svg">
 </picture>
 
 Here lives the code of _CUBE_. It is a Django project using PostgreSQL and Celery.
@@ -150,6 +150,16 @@ If you modify `docker-compose.yml` (or the override compose files when developin
 
 ```shell
 just up
+```
+
+#### Update the container images
+
+`PFCON_VERSION` in [`.env`](./.env) is the pfcon release that _CUBE_ runs. It sets two images: pfcon's, and the one that runs its copy, upload and delete jobs. To move to another release, change it there and run `just up`. To run your own builds, set `PFCON_IMAGE` and `PFCON_OP_IMAGE` instead. The second one must be a build for the storage mode in use.
+
+Some of the other services have no fixed version. To update their images:
+
+```shell
+just pull && just up
 ```
 
 #### Rebuild the image after changing package dependencies
@@ -364,10 +374,12 @@ jobs:
         with:
           engine: docker  # or podman
           command: test-integration  # or test-unit, ...
-        # optionally change image used for pfcon, or cube
+          storage: fslink  # or swift, s3
+        # optionally run your own builds of CUBE, pfcon and pfcon's op-job image for this storage
         env:
           CUBE_IMAGE: localhost/fnndsc/cube:dev
           PFCON_IMAGE: localhost/fnndsc/pfcon:dev
+          PFCON_OP_IMAGE: localhost/fnndsc/pfconopjob:dev
 ```
 
 With `engine: podman`, start the Podman service in a step before this one (`systemctl --user start podman.service`). On Ubuntu 26.04 the action also adds the AppArmor rule for `pasta` described under the Podman setup instructions, when `sudo` needs no password, as on GitHub-hosted runners.

@@ -69,7 +69,7 @@ services:
   pfcon:
     environment:
       STORAGE_ENV: "s3"
-      PFCON_OP_IMAGE: "ghcr.io/fnndsc/pfconopjob-s3"
+      PFCON_OP_IMAGE: ${PFCON_OP_IMAGE:-ghcr.io/fnndsc/pfconopjob-s3:${PFCON_VERSION}}
       S3_ENDPOINT_URL: "http://s3-service:9000"
       S3_ACCESS_KEY: "minioadmin"
       S3_SECRET_KEY: "minioadmin"

@@ -55,7 +55,7 @@ services:
   pfcon:
     environment:
       STORAGE_ENV: "swift"
-      PFCON_OP_IMAGE: ghcr.io/fnndsc/pfconopjob-swift
+      PFCON_OP_IMAGE: ${PFCON_OP_IMAGE:-ghcr.io/fnndsc/pfconopjob-swift:${PFCON_VERSION}}
       SWIFT_AUTH_URL: "http://swift_service:8080/auth/v1.0"
       SWIFT_USERNAME: "chris:chris1234"
       SWIFT_KEY: "testing"

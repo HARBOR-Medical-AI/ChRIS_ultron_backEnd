@@ -232,9 +232,10 @@ reap-plugin-instances: (docker-compose 'run --rm pfcon python -c' '''
 [group('(4) docker-compose')]
 build: check-builder (docker-compose '--profile=cube build')
 
-# Pull container images.
+# Pull the images of the services CUBE depends on, and pfcon's op-job image.
 [group('(4) docker-compose')]
 pull: (docker-compose 'pull')
+    $(just get-engine) pull "$(just storage={{ storage }} get-op-image)"
 
 # Get container logs.
 [group('(4) docker-compose')]
@@ -250,6 +251,11 @@ run +command:
 [group('(4) docker-compose')]
 docker-compose +command:
     env $(just get-user) DOCKER_SOCK="$(just get-socket)" $(just get-engine) compose {{ if storage == "swift" { "-f docker-compose.yml -f docker-compose_swift.yml" } else if storage == "s3" { "-f docker-compose.yml -f docker-compose_s3.yml" } else { "" } }} {{ command }}
+
+# Get the image of pfcon's copy, upload and delete jobs in the current storage mode.
+[group('helper function')]
+get-op-image:
+    @just storage={{ storage }} docker-compose config | sed -n 's/^ *PFCON_OP_IMAGE: *//p' | grep .
 
 # Get the container engine to use (docker or podman)
 [group('helper function')]
@@ -392,14 +398,16 @@ bench-start pins='benchmark.yml': check-builder (bench-pull-plugins pins)
 
 # chrisomatic 1.0.0 cannot pull an image by digest but registers one that is present, so
 # pull what the pin names first. A reference that is present is never pulled again.
+# pfcon would pull its op-job image during the first scenario, which would slow it down.
 # A name without a registry is pulled from docker.io explicitly (docker.io/library/ for a
 # one-part name), so Podman need not resolve it. A pin keeps each `dock_image:` on a line
 # of its own (chrisomatic's YAML forbids flow style); a comment after it is ignored.
 #
-# Pull the workload plugin images a benchmark pin names unless present.
+# Pull pfcon's op-job image and the plugin images a benchmark pin names unless present.
 [group('(6) benchmarks')]
 bench-pull-plugins pins='benchmark.yml': (check-pins pins)
-    @for ref in $(sed -n -e 's/[[:space:]]*#.*$//' -e 's/[[:space:]]*$//' \
+    @op_image="$(just storage=fslink get-op-image)" || exit 1; \
+    for ref in "$op_image" $(sed -n -e 's/[[:space:]]*#.*$//' -e 's/[[:space:]]*$//' \
         -e 's/^[ -]*dock_image:[[:space:]]*//p' 'benchmarks/chrisomatic/{{ pins }}' | tr -d "\"'"); do \
       $(just get-engine) image inspect "$ref" > /dev/null 2>&1 && continue; \
       case "$ref" in */*) first="${ref%%/*}";; *) first="";; esac; \

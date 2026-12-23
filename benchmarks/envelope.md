@@ -32,7 +32,7 @@ artificial dev cap.
 | `CUBE_DB_MAX_CONNECTIONS` | `300` | Postgres `max_connections` (must cover all process pools) |
 | `CUBE_DB_SYNCHRONOUS_COMMIT` | `on` | Postgres `synchronous_commit` (see below) |
 | `CUBE_DB_CPUS` / `CUBE_DB_MEM_LIMIT` | `2` / `4g` | `db` CPU and memory |
-| `PFCON_WORKERS` | `8` | `gunicorn -w` on `pfcon` (compute-side request parallelism) |
+| `PFCON_WORKERS` | `4` | `gunicorn -w` on `pfcon`: its ASGI worker processes, which answer up to 40 requests each at once (see below) |
 | `PFCON_CPUS` / `PFCON_MEM_LIMIT` | `2` / `2g` | `pfcon` CPU and memory |
 | `CUBE_WORKER_PERIODIC_CPUS` / `CUBE_WORKER_PERIODIC_MEM_LIMIT` | `1` / `1g` | `worker-periodic` (the beat tasks) CPU and memory |
 | `CUBE_SCHEDULER_CPUS` / `CUBE_SCHEDULER_MEM_LIMIT` | `0.5` / `512m` | `celery-scheduler` (beat) CPU and memory |
@@ -52,6 +52,15 @@ stack frame. Runs up to and including 2026-09-17 had it on (it came from
 them. `CUBE_DEBUG=true` brings that overhead back for a comparison with those runs, but not the
 connection leak that broke their Locust steps from 100 users up, which CUBE has fixed since
 (REPORT.md § 14).
+
+**Why 4 pfcon workers:** pfcon's own image runs 4. pfcon is a FastAPI application, which gunicorn's
+ASGI worker serves (`-k asgi ... pfcon.asgi:application`, HARBOR-Medical-AI/pfcon#129). Each
+worker process answers up to 40 requests at once in threads, so 4 of them answer up to 160.
+
+Older runs had 8 sync workers (`gunicorn -w 8 -t 120 pfcon.wsgi:application`), which answered one
+request each. Do not compare them with a new run that sets `PFCON_WORKERS=8`: its 8 ASGI workers
+answer up to 320. `bench-compare` does not warn about it, because a report records the number of
+workers but not their class. It does flag 4 workers against 8.
 
 **Why `synchronous_commit` stays on:** it is PostgreSQL's default, and what a deployment that
 cannot lose acknowledged writes runs with: each commit waits until its WAL is flushed to disk.
@@ -384,8 +393,10 @@ containers reaped, volumes removed); it deletes the dev stack's data too (databa
 lldap, Orthanc, pfdcm).
 
 **Pulling.** chrisomatic 1.0.0 cannot pull an image by digest, so `just bench-start` first pulls
-each image the pin names that is not present (`just bench-pull-plugins`); an image that is
-present is never pulled again.
+each image the pin names that is not present (`just bench-pull-plugins`). It also pulls pfcon's
+op-job image, which pfcon would otherwise pull during the first scenario. An image that is present is
+never pulled again. `PFCON_VERSION` in `.env` pins pfcon and its op-job image. Do not change it
+between the runs of a campaign.
 
 **Changing a pin.** Look up the index digest (`docker buildx imagetools inspect
 fnndsc/<plugin>:<tag>`), edit the entry's `version` and `dock_image`, and commit the file with

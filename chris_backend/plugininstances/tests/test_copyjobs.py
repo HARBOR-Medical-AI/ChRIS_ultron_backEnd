@@ -516,64 +516,7 @@ class PluginInstanceCopyJobTests(TestCase):
             self.storage_manager.upload_obj(
                 user_space_path + "test.txt", f.read(), content_type="text/plain"
             )
-
-        # create a plugin instance in 'copying' status
-        user = User.objects.get(username=self.username)
-        plugin = Plugin.objects.get(meta__name=self.plugin_fs_name)
-        pl_inst = PluginInstance.objects.create(
-            plugin=plugin,
-            owner=user,
-            status="copying",
-            compute_resource=plugin.compute_resources.all()[0],
-        )
-        pl_param = plugin.parameters.all()[0]
-        PathParameter.objects.get_or_create(
-            plugin_inst=pl_inst, plugin_param=pl_param, value=user_space_path
-        )
-
-        # run the copy job (pfcon downloads input files from swift storage)
-        copy_job = copyjobs.PluginInstanceCopyJob(pl_inst)
-        copy_job.enqueue_run = mock.Mock()  # no worker consumes the tests' queue here
-        copy_job.run()
-        self.assertEqual(pl_inst.status, "copying")
-
-        # poll copy job status until the copy finishes and the app job is scheduled
-        maxLoopTries = 10
-        currentLoop = 1
-        time.sleep(5)
-        while currentLoop <= maxLoopTries:
-            copy_job.check_exec_status()
-            if pl_inst.status != "copying":
-                break
-            time.sleep(5)
-            currentLoop += 1
-        if pl_inst.status == "cancelled":
-            self.storage_manager.delete_obj(user_space_path + "test.txt")
-            self.skipTest(
-                "Copy job failed to transition to scheduled - likely pfcon Docker issue"
-            )
-        self.assertEqual(pl_inst.status, "scheduled")
-        copy_job.enqueue_run.assert_called_once_with(
-            "PluginInstanceAppJob", moved_to="scheduled"
-        )
-
-        # the task the status check enqueued submits the app job
-        pluginjobs.PluginInstanceAppJob(pl_inst).run()
-        self.assertEqual(pl_inst.status, "started")
-
-        # delete files from storage
-        self.storage_manager.delete_path(pl_inst.output_folder.path)
-        self.storage_manager.delete_obj(user_space_path + "test.txt")
-
-    @tag("integration")
-    def test_integration_copy_job_cancel_exec(self):
-        """Test whether the copy job can be cancelled after submission."""
-        # upload a file to the user's storage space
-        user_space_path = f"home/{self.username}/uploads/"
-        with io.StringIO("Test file") as f:
-            self.storage_manager.upload_obj(
-                user_space_path + "test.txt", f.read(), content_type="text/plain"
-            )
+        self.addCleanup(self.storage_manager.delete_obj, user_space_path + "test.txt")
 
         # create a plugin instance in 'copying' status
         user = User.objects.get(username=self.username)
@@ -591,6 +534,61 @@ class PluginInstanceCopyJobTests(TestCase):
 
         # run the copy job
         copy_job = copyjobs.PluginInstanceCopyJob(pl_inst)
+        self.addCleanup(copy_job.delete_all_remote_containers)
+        copy_job.enqueue_run = mock.Mock()  # no worker consumes the tests' queue here
+        copy_job.run()
+        self.assertEqual(pl_inst.status, "copying")
+
+        # poll copy job status until the copy finishes and the app job is scheduled
+        maxLoopTries = 10
+        currentLoop = 1
+        time.sleep(5)
+        while currentLoop <= maxLoopTries:
+            copy_job.check_exec_status()
+            if pl_inst.status != "copying":
+                break
+            time.sleep(5)
+            currentLoop += 1
+        self.assertEqual(pl_inst.status, "scheduled")
+        copy_job.enqueue_run.assert_called_once_with(
+            "PluginInstanceAppJob", moved_to="scheduled"
+        )
+
+        # the task the status check enqueued submits the app job
+        pluginjobs.PluginInstanceAppJob(pl_inst).run()
+        self.assertEqual(pl_inst.status, "started")
+
+        # delete files from storage
+        self.storage_manager.delete_path(pl_inst.output_folder.path)
+
+    @tag("integration")
+    def test_integration_copy_job_cancel_exec(self):
+        """Test whether the copy job can be cancelled after submission."""
+        # upload a file to the user's storage space
+        user_space_path = f"home/{self.username}/uploads/"
+        with io.StringIO("Test file") as f:
+            self.storage_manager.upload_obj(
+                user_space_path + "test.txt", f.read(), content_type="text/plain"
+            )
+        self.addCleanup(self.storage_manager.delete_obj, user_space_path + "test.txt")
+
+        # create a plugin instance in 'copying' status
+        user = User.objects.get(username=self.username)
+        plugin = Plugin.objects.get(meta__name=self.plugin_fs_name)
+        pl_inst = PluginInstance.objects.create(
+            plugin=plugin,
+            owner=user,
+            status="copying",
+            compute_resource=plugin.compute_resources.all()[0],
+        )
+        pl_param = plugin.parameters.all()[0]
+        PathParameter.objects.get_or_create(
+            plugin_inst=pl_inst, plugin_param=pl_param, value=user_space_path
+        )
+
+        # run the copy job
+        copy_job = copyjobs.PluginInstanceCopyJob(pl_inst)
+        self.addCleanup(copy_job.delete_all_remote_containers)
         copy_job.run()
 
         # cancel the copy job (mock enqueue_run to prevent Celery tasks from being
@@ -600,9 +598,6 @@ class PluginInstanceCopyJobTests(TestCase):
 
         self.assertEqual(pl_inst.status, "cancelled")
         copy_job.enqueue_run.assert_called_once_with("PluginInstanceDeleteJob")
-
-        # delete files from storage
-        self.storage_manager.delete_obj(user_space_path + "test.txt")
 
     @tag("integration")
     def test_integration_copy_job_delete(self):
@@ -616,6 +611,7 @@ class PluginInstanceCopyJobTests(TestCase):
             self.storage_manager.upload_obj(
                 user_space_path + "test.txt", f.read(), content_type="text/plain"
             )
+        self.addCleanup(self.storage_manager.delete_obj, user_space_path + "test.txt")
 
         # create a plugin instance in 'copying' status
         user = User.objects.get(username=self.username)
@@ -634,6 +630,7 @@ class PluginInstanceCopyJobTests(TestCase):
         # run the copy job and poll until the copy finishes (status transitions away
         # from 'copying')
         copy_job = copyjobs.PluginInstanceCopyJob(pl_inst)
+        self.addCleanup(copy_job.delete_all_remote_containers)
         copy_job.enqueue_run = mock.Mock()  # no worker consumes the tests' queue here
         copy_job.run()
         maxLoopTries = 10
@@ -645,13 +642,14 @@ class PluginInstanceCopyJobTests(TestCase):
                 break
             time.sleep(5)
             currentLoop += 1
+        self.assertEqual(pl_inst.status, "scheduled")
 
         # delete the copy job container from pfcon
         copy_job2 = copyjobs.PluginInstanceCopyJob(pl_inst)
         copy_job2.delete()
 
         self.assertNotEqual(pl_inst.error_code, "CODE12")
+        self.assertIsNone(copy_job2.job_exists(JobType.COPY))
 
         # delete files from storage
         self.storage_manager.delete_path(pl_inst.output_folder.path)
-        self.storage_manager.delete_obj(user_space_path + "test.txt")
