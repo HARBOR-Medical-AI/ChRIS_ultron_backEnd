@@ -393,11 +393,10 @@ containers reaped, volumes removed); it deletes the dev stack's data too (databa
 lldap, Orthanc, pfdcm).
 
 **Pulling.** chrisomatic 1.0.0 cannot pull an image by digest, so `just bench-start` first pulls
-each image the pin names that is not present (`just bench-pull-plugins`); an image that is
-present is never pulled again. `just bench-start` does not update pfcon either, so that all the
-runs of a campaign use the same one. Update it before a campaign with `just storage=fslink pull`
-(the benchmark always runs on fslink). Between the runs, do not run that, a dev `just` or a
-`just test-*` recipe: each of them can bring a new pfcon.
+each image the pin names that is not present (`just bench-pull-plugins`). It also pulls pfcon's
+op-job image, which pfcon would otherwise pull during the first scenario. An image that is present is
+never pulled again. `PFCON_VERSION` in `.env` pins pfcon and its op-job image. Do not change it
+between the runs of a campaign.
 
 **Changing a pin.** Look up the index digest (`docker buildx imagetools inspect
 fnndsc/<plugin>:<tag>`), edit the entry's `version` and `dock_image`, and commit the file with

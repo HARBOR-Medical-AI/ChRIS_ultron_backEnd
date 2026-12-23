@@ -27,7 +27,7 @@ dev: chrisomatic attach
 
 # Start the ChRIS backend in development mode.
 [group('(1) start-up')]
-start: pull-pfcon start-ancillary migrate up
+start: start-ancillary migrate up
 
 # Start services (without running database migrations).
 [group('(1) start-up')]
@@ -97,26 +97,24 @@ test *args:
 [group('(3) development')]
 test-all: test-unit test-integration
 
-# Some unit tests get a token from the stack's pfcon.
-#
 # Run unit tests.
 [group('(3) development')]
-test-unit: pull-pfcon start-ancillary (run 'python manage.py test --force-color --exclude-tag integration')
+test-unit: start-ancillary (run 'python manage.py test --force-color --exclude-tag integration')
 
 # Run integration tests.
 [group('(3) development')]
-test-integration: pull-pfcon start-ancillary (run 'python manage.py test --force-color --tag integration')
+test-integration: start-ancillary (run 'python manage.py test --force-color --tag integration')
 
 # Run the full test suite under coverage and print a report.
 [group('(3) development')]
-test-coverage: pull-pfcon start-ancillary
+test-coverage: start-ancillary
     @just storage={{ storage }} run coverage erase
     @just storage={{ storage }} run coverage run manage.py test --force-color
     @just storage={{ storage }} run coverage report
 
 # Run unit tests under coverage and write a Cobertura XML report to chris_backend/coverage.xml.
 [group('(3) development')]
-test-unit-coverage: pull-pfcon start-ancillary
+test-unit-coverage: start-ancillary
     @just storage={{ storage }} run coverage erase
     @just storage={{ storage }} run coverage run manage.py test --force-color --exclude-tag integration
     @just storage={{ storage }} run coverage xml
@@ -238,26 +236,6 @@ build: check-builder (docker-compose '--profile=cube build')
 [group('(4) docker-compose')]
 pull: (docker-compose 'pull')
     $(just get-engine) pull "$(just storage={{ storage }} get-op-image)"
-
-# pfcon pulls its op-job image only when it is missing, so the two are refreshed together.
-# PFCON_IMAGE and PFCON_OP_IMAGE can name local builds, so neither is pulled if one is set.
-#
-# Pull the latest pfcon and its op-job image, or keep the local ones if that fails.
-[group('(4) docker-compose')]
-pull-pfcon:
-    #!/bin/sh
-    images="$(just storage={{ storage }} docker-compose config --images)" || exit 1
-    op_image="$(just storage={{ storage }} get-op-image)" || exit 1
-    if ! printf '%s\n' "$images" | grep -Eqx 'ghcr\.io/fnndsc/pfcon(:latest)?' ||
-       ! printf '%s\n' "$op_image" | grep -Eqx 'ghcr\.io/fnndsc/pfconopjob(-swift|-s3)?(:latest)?'; then
-        echo '[pull-pfcon] Nothing to pull: this stack does not run the latest published pfcon images.'
-        exit 0
-    fi
-    for image in ghcr.io/fnndsc/pfcon:latest "$op_image"; do
-        $(just get-engine) pull "$image" && continue
-        >&2 echo "[pull-pfcon] Could not pull $image: going on with the local images, which may be old."
-        exit 0
-    done
 
 # Get container logs.
 [group('(4) docker-compose')]
@@ -416,18 +394,20 @@ bench-start pins='benchmark.yml': check-builder (bench-pull-plugins pins)
     just bench-compose 'run --rm chris python manage.py migrate --noinput'
     just bench-compose 'up -d --build chris worker-mains worker-register worker-heavy worker-background worker-periodic celery-scheduler'
     just bench-compose '--profile cube run --rm chrisomatic chrisomatic /etc/chrisomatic-benchmark/{{ pins }}' \
-        || { >&2 echo "[bench] chrisomatic failed. If pfcon is not running, its image may be too old: run 'just storage=fslink pull'. If a dev 'just' ran on these volumes, reset them with 'just bench-nuke' (it deletes the dev stack's data too) and run 'just bench-start {{ pins }}' again."; exit 1; }
+        || { >&2 echo "[bench] chrisomatic failed. If a dev 'just' ran on these volumes, reset them with 'just bench-nuke' (it deletes the dev stack's data too) and run 'just bench-start {{ pins }}' again."; exit 1; }
 
 # chrisomatic 1.0.0 cannot pull an image by digest but registers one that is present, so
 # pull what the pin names first. A reference that is present is never pulled again.
+# pfcon would pull its op-job image during the first scenario, which would slow it down.
 # A name without a registry is pulled from docker.io explicitly (docker.io/library/ for a
 # one-part name), so Podman need not resolve it. A pin keeps each `dock_image:` on a line
 # of its own (chrisomatic's YAML forbids flow style); a comment after it is ignored.
 #
-# Pull the workload plugin images a benchmark pin names unless present.
+# Pull pfcon's op-job image and the plugin images a benchmark pin names unless present.
 [group('(6) benchmarks')]
 bench-pull-plugins pins='benchmark.yml': (check-pins pins)
-    @for ref in $(sed -n -e 's/[[:space:]]*#.*$//' -e 's/[[:space:]]*$//' \
+    @op_image="$(just storage=fslink get-op-image)" || exit 1; \
+    for ref in "$op_image" $(sed -n -e 's/[[:space:]]*#.*$//' -e 's/[[:space:]]*$//' \
         -e 's/^[ -]*dock_image:[[:space:]]*//p' 'benchmarks/chrisomatic/{{ pins }}' | tr -d "\"'"); do \
       $(just get-engine) image inspect "$ref" > /dev/null 2>&1 && continue; \
       case "$ref" in */*) first="${ref%%/*}";; *) first="";; esac; \

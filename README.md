@@ -154,13 +154,13 @@ just up
 
 #### Update the container images
 
-`just`, `just start` and the `just test-*` recipes first pull the latest pfcon images. If that fails, they use the ones you have. `just up` and `just test <label>` do not update them. To update the images of all the services that _CUBE_ depends on:
+`PFCON_VERSION` in [`.env`](./.env) is the pfcon release that _CUBE_ runs. It sets two images: pfcon's, and the one that runs its copy, upload and delete jobs. To move to another release, change it there and run `just up`. To run your own builds, set `PFCON_IMAGE` and `PFCON_OP_IMAGE` instead. The second one must be a build for the storage mode in use.
+
+Some of the other services have no fixed version. To update their images:
 
 ```shell
 just pull && just up
 ```
-
-pfcon has a second image, which runs its copy, upload and delete jobs. To run another pfcon version or your own build, set `PFCON_IMAGE` for pfcon and `PFCON_OP_IMAGE` for the second image. `just`, `just start` and the `just test-*` recipes then pull neither.
 
 #### Rebuild the image after changing package dependencies
 
@@ -374,10 +374,11 @@ jobs:
         with:
           engine: docker  # or podman
           command: test-integration  # or test-unit, ...
-        # optionally change image used for pfcon, or cube
+        # optionally run your own builds of CUBE, pfcon and pfcon's op-job image for this storage
         env:
           CUBE_IMAGE: localhost/fnndsc/cube:dev
           PFCON_IMAGE: localhost/fnndsc/pfcon:dev
+          PFCON_OP_IMAGE: localhost/fnndsc/pfconopjob:dev
 ```
 
 With `engine: podman`, start the Podman service in a step before this one (`systemctl --user start podman.service`). On Ubuntu 26.04 the action also adds the AppArmor rule for `pasta` described under the Podman setup instructions, when `sudo` needs no password, as on GitHub-hosted runners.

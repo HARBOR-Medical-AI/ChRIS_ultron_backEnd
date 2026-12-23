@@ -258,7 +258,7 @@ services:
       local:
 
   pfcon:
-    image: ${PFCON_IMAGE:-ghcr.io/fnndsc/pfcon:latest}
+    image: ${PFCON_IMAGE:-ghcr.io/fnndsc/pfcon:${PFCON_VERSION}}
     environment:
       # pfcon signs its tokens with this key (HS256), which should have 32 bytes or more.
       # This is pfcon's own development key: never use it in production.
@@ -268,7 +268,7 @@ services:
       PFCON_INNETWORK: "true"
       STORAGE_ENV: "fslink"
       # Runs the copy, upload and delete jobs. `just get-op-image` reads its name here.
-      PFCON_OP_IMAGE: ${PFCON_OP_IMAGE:-ghcr.io/fnndsc/pfconopjob}
+      PFCON_OP_IMAGE: ${PFCON_OP_IMAGE:-ghcr.io/fnndsc/pfconopjob:${PFCON_VERSION}}
       STOREBASE_MOUNT: /var/local/storeBase
       CONTAINER_ENV: docker
       CONTAINER_USER: "${UID}:${GID}"
