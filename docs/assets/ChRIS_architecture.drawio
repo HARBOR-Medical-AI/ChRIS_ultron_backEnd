@@ -203,6 +203,19 @@
         <mxCell id="workers-pfcon-label" value="HTTP" style="text;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontColor=#000000;fontStyle=0;html=0;fontFamily=Helvetica, Arial, sans-serif;fontSize=11;" parent="1" vertex="1">
           <mxGeometry x="748" y="279" width="40" height="18" as="geometry" />
         </mxCell>
+        <mxCell id="workers-pfdcm" value="" style="endArrow=classic;rounded=0;html=0;strokeColor=#000000;strokeWidth=1.2;jumpStyle=arc;jumpSize=8;exitX=0.7714;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;entryPerimeter=0;" parent="1" source="workers-back" target="pfdcm" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="712" y="341" as="sourcePoint" />
+            <mxPoint x="72" y="390" as="targetPoint" />
+            <Array as="points">
+              <mxPoint x="712" y="421" />
+              <mxPoint x="72.5" y="421" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="workers-pfdcm-label" value="HTTP (PACS queries)" style="text;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontColor=#000000;fontStyle=0;html=0;fontFamily=Helvetica, Arial, sans-serif;fontSize=11;" parent="1" vertex="1">
+          <mxGeometry x="236" y="403" width="118" height="16" as="geometry" />
+        </mxCell>
         <mxCell id="pfcon-jobs" value="" style="endArrow=classic;rounded=0;html=0;strokeColor=#000000;strokeWidth=1.2;jumpStyle=arc;jumpSize=8;exitX=0.4933;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.1947;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" parent="1" edge="1" source="pfcon" target="jobs">
           <mxGeometry relative="1" as="geometry">
             <mxPoint x="842" y="330" as="sourcePoint" />
