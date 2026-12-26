@@ -164,7 +164,7 @@ jobs:
     name: Build
     # a tag skips the tests, and a skipped job would skip this one without a status function.
     # A job that times out ends as cancelled, which neither failure() nor cancelled() reports.
-    needs: [lockfiles, checks, test, production-image]
+    needs: [lockfiles, checks, test, production-image, openapi]
     if: ${{ github.event_name == 'push' && !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
