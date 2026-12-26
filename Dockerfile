@@ -75,11 +75,11 @@ RUN --mount=type=cache,target=/tmp/uv-cache,uid=1001,gid=0 \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     --mount=type=bind,source=uv.lock,target=uv.lock \
     export UV_CACHE_DIR=/tmp/uv-cache \
-    && if [ "$ENVIRONMENT" = "production" ]; then \
-           uv sync --locked --no-dev; \
-       else \
-           uv sync --locked; \
-       fi
+    && case "$ENVIRONMENT" in \
+           production) uv sync --locked --no-dev ;; \
+           local) uv sync --locked ;; \
+           *) echo "ENVIRONMENT must be production or local, not '$ENVIRONMENT'" >&2; exit 1 ;; \
+       esac
 
 COPY chris_backend/ ./
 
