@@ -10,7 +10,7 @@ import os, sys
 
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 
-# get_asgi_application reads the settings that this names
+# This must come before get_asgi_application, which reads the settings.
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.production")
 
 # get_asgi_application MUST be called before other imports.

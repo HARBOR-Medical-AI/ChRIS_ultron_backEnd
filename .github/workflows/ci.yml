@@ -120,7 +120,7 @@ jobs:
       - name: Build the image
         run: docker build -t localhost/fnndsc/cube:production .
       # It answers without a database, a cache, a broker or pfcon. The static file shows that
-      # collectstatic ran, and the schema that the whole API loads.
+      # collectstatic ran. The schema shows that every view of the API loads.
       - name: Start it with its own command
         run: |
           cat > cube.env <<'EOF'
@@ -145,20 +145,30 @@ jobs:
           DATABASE_HOST=placeholder
           DATABASE_PORT=placeholder
           EOF
+          # A redirect is a failure too: it says nothing about the page.
+          get() {
+            curl -fsSL --max-redirs 0 --max-time 30 -o /dev/null "http://localhost:8000/$1" "${@:2}" && return
+            docker logs cube
+            echo "::error::the production image did not serve /$1"
+            exit 1
+          }
           smoke() {
             docker run -d --name cube -p 8000:8000 --env-file cube.env "$@" localhost/fnndsc/cube:production
-            for page in static/rest_framework/css/default.css schema/; do
-              if ! curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null "http://localhost:8000/$page"; then
-                docker logs cube
-                echo "::error::the production image did not serve /$page"
-                exit 1
-              fi
-            done
+            # the retries wait for the server to start
+            get static/rest_framework/css/default.css --retry 30 --retry-delay 1 --retry-all-errors --retry-max-time 60
+            get schema/
             docker rm -f cube
           }
           smoke -e DJANGO_SETTINGS_MODULE=config.settings.production
-          # config/asgi.py defaults to the production settings. As an arbitrary user, as on OpenShift.
+          # Again without the variable, whose default config/asgi.py sets, and as an arbitrary
+          # user, as OpenShift runs it.
           smoke -u 12345:0
+      # The workers run this image too, and the API does not import every task.
+      - name: Import the workers' tasks
+        run: |
+          docker run --rm --env-file cube.env -e DJANGO_SETTINGS_MODULE=config.settings.production \
+            localhost/fnndsc/cube:production \
+            python3 -c 'from core.celery import app; app.loader.import_default_modules()'
 
   build:
     name: Build
