@@ -9,7 +9,7 @@ on:
     branches: [ master ]
 
 # Master's runs go one after another, so that a slower run of an older commit does not push
-# `latest` after a newer one. Other runs wait for none.
+# `latest` after a newer one. Pull requests and tags do not wait.
 concurrency:
   group: ci-${{ github.event_name == 'push' && github.ref || github.run_id }}
   queue: max
@@ -182,7 +182,7 @@ jobs:
     # so the push logs in with the FNNDSC account in GHCR_USERNAME and GHCR_TOKEN, not GITHUB_TOKEN.
     permissions:
       contents: read
-      actions: read   # to look up the run of master
+      actions: read   # to read the results of master's runs
     steps:
       # a tag skips the tests: the run of the same commit on master has done them
       - name: The tagged commit passed on master
@@ -194,12 +194,12 @@ jobs:
           result=$(gh run list --workflow ci.yml --branch master --event push \
             --commit "$GITHUB_SHA" --json conclusion --jq '.[0].conclusion')
           if [ "$result" != success ]; then
-            echo "::error::CI has not passed on master for this commit (${result:-no finished run}). Once it has, use 'Re-run failed jobs' here"
+            echo "::error::This commit has no passing CI run on master (${result:-none has finished}). If it is on master, use 'Re-run failed jobs' here once that run has passed"
             exit 1
           fi
       # A failed run of master must be repeated before its commit can be released. By then a
-      # newer run may have published: this one then builds, but pushes nothing.
-      - name: Look for a newer run that has published
+      # newer run may have pushed its images: this one then builds, but pushes nothing.
+      - name: Look for a newer run that passed
         id: newer
         if: github.ref_type == 'branch'
         env:
@@ -209,8 +209,8 @@ jobs:
           last=$(gh run list --workflow ci.yml --branch master --event push --limit 50 \
             --json number,conclusion --jq '[.[] | select(.conclusion == "success") | .number] | max // 0')
           if [ "$last" -gt "$GITHUB_RUN_NUMBER" ]; then
-            echo "::notice::run $last has published a newer commit: this run pushes nothing"
-            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::run $last passed on a newer commit: this run pushes nothing"
+            echo "passed=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@v6
       - name: Update __version__.py
@@ -229,7 +229,8 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable={{is_default_branch}}
-          # only master sets `latest`: by default a release would too, and it can come late
+          # Only master sets `latest`. A release would by default, and could move it back:
+          # its run does not wait for master's.
           flavor: latest=false
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
@@ -252,7 +253,7 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          push: ${{ steps.newer.outputs.published != 'true' }}
+          push: ${{ steps.newer.outputs.passed != 'true' }}
           context: .
           file: ./Dockerfile
           platforms: linux/amd64,linux/arm64
@@ -262,8 +263,10 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
+      # the images are out: a description that cannot be updated must not fail the run
       - name: Update Docker Hub description
-        if: steps.newer.outputs.published != 'true'
+        continue-on-error: true
+        if: steps.newer.outputs.passed != 'true'
         uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa #v5.0.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
