@@ -336,7 +336,8 @@ jobs:
   deploy-docs:
     name: Update GitHub Pages
     needs: [build-docs, build]
-    if: ${{ !cancelled() && needs.build-docs.result == 'success' && needs.build.result == 'success' }}
+    # the site holds one version: a pre-release must not replace the docs of the latest release
+    if: ${{ !contains(github.ref_name, '-') && !cancelled() && needs.build-docs.result == 'success' && needs.build.result == 'success' }}
     runs-on: ubuntu-26.04
 
     # Grant GITHUB_TOKEN the permissions required to make a Pages deployment
