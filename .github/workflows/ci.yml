@@ -8,8 +8,8 @@ on:
   pull_request:
     branches: [ master ]
 
-# Master's runs go one after another, in the order of the pushes, so that a slower run of an
-# older commit cannot push `latest` after a newer one. Other runs wait for none.
+# Master's runs go one after another, so that a slower run of an older commit does not push
+# `latest` after a newer one. Other runs wait for none.
 concurrency:
   group: ci-${{ github.event_name == 'push' && github.ref || github.run_id }}
   queue: max
@@ -184,8 +184,23 @@ jobs:
           result=$(gh run list --workflow ci.yml --branch master --event push \
             --commit "$GITHUB_SHA" --json conclusion --jq '.[0].conclusion')
           if [ "$result" != success ]; then
-            echo "::error::CI has not passed on master for this commit (${result:-no finished run})"
+            echo "::error::CI has not passed on master for this commit (${result:-no finished run}). Once it has, use 'Re-run failed jobs' here"
             exit 1
+          fi
+      # A failed run of master must be repeated before its commit can be released. By then a
+      # newer run may have published: this one then builds, but pushes nothing.
+      - name: Look for a newer run that has published
+        id: newer
+        if: github.ref_type == 'branch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          last=$(gh run list --workflow ci.yml --branch master --event push --limit 50 \
+            --json number,conclusion --jq '[.[] | select(.conclusion == "success") | .number] | max // 0')
+          if [ "$last" -gt "$GITHUB_RUN_NUMBER" ]; then
+            echo "::notice::run $last has published a newer commit: this run pushes nothing"
+            echo "published=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@v6
       - name: Update __version__.py
@@ -204,6 +219,8 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable={{is_default_branch}}
+          # only master sets `latest`: by default a release would too, and it can come late
+          flavor: latest=false
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           image: docker.io/tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
@@ -225,7 +242,7 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          push: true
+          push: ${{ steps.newer.outputs.published != 'true' }}
           context: .
           file: ./Dockerfile
           platforms: linux/amd64,linux/arm64
@@ -236,6 +253,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
 
       - name: Update Docker Hub description
+        if: steps.newer.outputs.published != 'true'
         uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa #v5.0.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
