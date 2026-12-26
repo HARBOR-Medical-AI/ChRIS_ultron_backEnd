@@ -10,6 +10,9 @@ import os, sys
 
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 
+# get_asgi_application reads the settings that this names
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.production")
+
 # get_asgi_application MUST be called before other imports.
 # https://github.com/django/channels/issues/1564#issuecomment-722354397
 from django.core.asgi import get_asgi_application
@@ -25,8 +28,6 @@ from core.websockets.auth import TokenQsAuthMiddleware
 from channels.routing import ProtocolTypeRouter, URLRouter
 from channels.security.websocket import AllowedHostsOriginValidator
 
-
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.production")
 
 # one thread per worker process, and only when the settings ask for it (the benchmark)
 start_db_pool_stats_logger(settings.DB_POOL_STATS_INTERVAL)

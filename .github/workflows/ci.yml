@@ -105,11 +105,64 @@ jobs:
           command: test-${{ matrix.test-kind }}
           storage: ${{ matrix.storage }}
 
+  # The tests run in the development image: only this job runs the production one before a merge.
+  production-image:
+    name: Production image
+    if: github.ref_type == 'branch' || github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build the image
+        run: docker build -t localhost/fnndsc/cube:production .
+      # It answers without a database, a cache, a broker or pfcon. The static file shows that
+      # collectstatic ran, and the schema that the whole API loads.
+      - name: Start it with its own command
+        run: |
+          cat > cube.env <<'EOF'
+          STORAGE_ENV=fslink
+          MEDIA_ROOT=/tmp
+          DJANGO_ALLOWED_HOSTS=localhost
+          CELERY_BROKER_URL=redis://broker:6379/0
+          CACHE_URL=redis://cache:6379/0
+          DATABASE_CONN_POOL=false
+          AUTH_LDAP=false
+          DISABLE_USER_ACCOUNT_CREATION=false
+          DJANGO_USE_X_FORWARDED_HOST=false
+          DJANGO_SECURE_PROXY_SSL_HEADER=
+          DJANGO_SECRET_KEY=placeholder
+          CHRIS_SUPERUSER_PASSWORD=placeholder
+          CHRIS_STORE_URL=placeholder
+          NATS_ADDRESS=placeholder
+          PFDCM_ADDRESS=placeholder
+          POSTGRES_DB=placeholder
+          POSTGRES_USER=placeholder
+          POSTGRES_PASSWORD=placeholder
+          DATABASE_HOST=placeholder
+          DATABASE_PORT=placeholder
+          EOF
+          smoke() {
+            docker run -d --name cube -p 8000:8000 --env-file cube.env "$@" localhost/fnndsc/cube:production
+            for page in static/rest_framework/css/default.css schema/; do
+              if ! curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null "http://localhost:8000/$page"; then
+                docker logs cube
+                echo "::error::the production image did not serve /$page"
+                exit 1
+              fi
+            done
+            docker rm -f cube
+          }
+          smoke -e DJANGO_SETTINGS_MODULE=config.settings.production
+          # config/asgi.py defaults to the production settings. As an arbitrary user, as on OpenShift.
+          smoke -u 12345:0
+
   build:
     name: Build
     # a tag skips the tests, and a skipped job would skip this one without a status function.
     # A job that times out ends as cancelled, which neither failure() nor cancelled() reports.
-    needs: [lockfiles, checks, test]
+    needs: [lockfiles, checks, test, production-image]
     if: ${{ github.event_name == 'push' && !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
