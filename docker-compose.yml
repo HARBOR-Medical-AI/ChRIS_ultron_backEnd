@@ -21,6 +21,7 @@ services:
   # image has no shell thus uv cannot detect libc and refuses to run. The cache is kept in
   # the working tree so repeat locks are fast; UV_LINK_MODE=copy is required because
   # hardlinks do not work across the bind mount on macOS.
+  # Its Python must be the one that `.python-version` names: uv downloads none here.
   uv:
     image: ghcr.io/astral-sh/uv:0.12.13-python3.12-trixie
     profiles:

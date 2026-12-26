@@ -191,7 +191,7 @@ read every Python file git lists, and typecheck the folders of `[tool.mypy]`. Ru
 before you push:
 
 ```shell
-just check                # the four below; each runs even when one before it failed
+just check                # build, then the four below, each even when one before it failed
 just format-check         # Ruff's default style; `just format` applies it
 just lint                 # Bandit, pyflakes, dodgy and Pylint as Codacy runs them, and the
                           #   docstring and comment rules; `just lint-fix` fixes some
@@ -199,8 +199,8 @@ just typecheck            # mypy, with the settings of [tool.mypy] in pyproject.
 just scripts-test         # scripts/test_*.py: the scripts' tests and the queue-name check
 ```
 
-`just check` builds the dev image first, so its tools are those of `uv.lock`. A check run alone
-uses the image you have: after a change of `uv.lock`, run `just build` before it.
+`just check` builds the dev image first, so its tools are those of `uv.lock`. The other commands
+use the image you have. After a change of `uv.lock`, run `just build` before them.
 
 `just code-setup`, run once per clone, turns on a pre-push hook (`.githooks/pre-push`), and
 git then ignores this clone's `.git/hooks`. The hook runs `just check`, and
@@ -266,9 +266,9 @@ Not all text editors support using Docker, or configuring the LSP might be incon
 uv sync
 ```
 
-`uv sync` creates `.venv/` with Python 3.12 (`.python-version`), which it fetches if you do not
-have it. It installs the exact versions recorded in `uv.lock`, including the `dev` dependency
-group, which is what an LSP wants.
+`uv sync` creates `.venv/` with Python 3.12, the version that `.python-version` names, and
+downloads that Python if you do not have it. It installs the exact versions recorded in
+`uv.lock`, including the `dev` dependency group, which is what an LSP wants.
 
 Some dependencies (such as `python-ldap`) build C code during installation, requiring
 `clang` and the OpenLDAP headers regardless of which installer you use. If that is
