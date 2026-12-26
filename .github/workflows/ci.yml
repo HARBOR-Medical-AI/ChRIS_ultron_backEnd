@@ -8,10 +8,17 @@ on:
   pull_request:
     branches: [ master ]
 
+# Master's runs go one after another, in the order of the pushes, so that a slower run of an
+# older commit cannot push `latest` after a newer one. Other runs wait for none.
+concurrency:
+  group: ci-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  queue: max
+
 jobs:
   lockfiles:
     name: Lockfiles are current
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
       # setup-uv publishes no floating major tag past v7 (there is no `v10`), and its own
@@ -56,7 +63,7 @@ jobs:
 
   test:
     name: test (${{ matrix.engine }}, ${{ matrix.test-kind }}${{ matrix.storage != 'fslink' && format(', {0}', matrix.storage) || '' }})
-    if: github.ref_type == 'branch' || github.ref_name == 'pull_request'
+    if: github.ref_type == 'branch' || github.event_name == 'pull_request'
     # 26.04 ships Podman 5.7, a version the README supports (5.4 or above, see
     # `just check-builder`).
     runs-on: ubuntu-26.04
@@ -100,13 +107,31 @@ jobs:
 
   build:
     name: Build
-    if: github.event_name == 'push'
+    # a tag skips the tests, and a skipped job would skip this one without a status function.
+    # A job that times out ends as cancelled, which neither failure() nor cancelled() reports.
+    needs: [lockfiles, checks, test]
+    if: ${{ github.event_name == 'push' && !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 60
     # ghcr.io/fnndsc/cube is FNNDSC's package and this repository is HARBOR-Medical-AI's,
     # so the push logs in with the FNNDSC account in GHCR_USERNAME and GHCR_TOKEN, not GITHUB_TOKEN.
     permissions:
       contents: read
+      actions: read   # to look up the run of master
     steps:
+      # a tag skips the tests: the run of the same commit on master has done them
+      - name: The tagged commit passed on master
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          result=$(gh run list --workflow ci.yml --branch master --event push \
+            --commit "$GITHUB_SHA" --json conclusion --jq '.[0].conclusion')
+          if [ "$result" != success ]; then
+            echo "::error::CI has not passed on master for this commit (${result:-no finished run})"
+            exit 1
+          fi
       - uses: actions/checkout@v6
       - name: Update __version__.py
         if: startsWith(github.ref, 'refs/tags/v')
@@ -146,7 +171,8 @@ jobs:
           file: ./Dockerfile
           platforms: linux/amd64,linux/arm64
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # a cache that cannot be saved must not fail a run whose images are pushed
+          cache-to: type=gha,mode=max,ignore-error=true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
@@ -162,6 +188,7 @@ jobs:
   openapi:
     name: Generate OpenAPI Schema
     runs-on: ubuntu-26.04
+    timeout-minutes: 20
     steps:
       - uses: taiki-e/install-action@just
       - uses: actions/checkout@v6
@@ -216,7 +243,8 @@ jobs:
 
   deploy-docs:
     name: Update GitHub Pages
-    needs: build-docs
+    needs: [build-docs, build]
+    if: ${{ !cancelled() && needs.build-docs.result == 'success' && needs.build.result == 'success' }}
     runs-on: ubuntu-26.04
 
     # Grant GITHUB_TOKEN the permissions required to make a Pages deployment
@@ -236,10 +264,8 @@ jobs:
   draft-release:
     name: Draft GitHub Release
     runs-on: ubuntu-26.04
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs:
-      - build
-      - openapi
+    needs: [build, openapi]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.build.result == 'success' && needs.openapi.result == 'success' }}
     permissions:
       contents: write   # to draft the release
     steps:
