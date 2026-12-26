@@ -340,6 +340,8 @@ does when a push changes `benchmarks/`.
   replace their images; the command lines are Dragonfly's. `cache.clear()` flushes the cache's
   whole database whatever the key prefix. Dragonfly's Lua scripts may only touch the keys they
   declare.
+- Python 3.12 is named in `.python-version` (for uv and editors), both Dockerfiles, the `uv`
+  image of `docker-compose.yml` and the README: change them together.
 - `pyproject.toml` constraints are lower bounds; `uv.lock` is the source of truth. Django is
   capped `<6.1` because django-celery-beat 2.9 requires it. After any pyproject change run
   `just lock` and commit the lockfile, otherwise CI and the image build fail.

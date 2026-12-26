@@ -265,9 +265,9 @@ Not all text editors support using Docker, or configuring the LSP might be incon
 uv sync
 ```
 
-`uv sync` creates `.venv/`, fetches Python 3.12 if you do not have it, and installs the
-exact versions recorded in `uv.lock` — including the `dev` dependency group, which is
-what an LSP wants.
+`uv sync` creates `.venv/` with Python 3.12 (`.python-version`), which it fetches if you do not
+have it. It installs the exact versions recorded in `uv.lock`, including the `dev` dependency
+group, which is what an LSP wants.
 
 Some dependencies (such as `python-ldap`) build C code during installation, requiring
 `clang` and the OpenLDAP headers regardless of which installer you use. If that is
