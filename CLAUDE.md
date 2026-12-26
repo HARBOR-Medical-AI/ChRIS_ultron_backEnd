@@ -40,7 +40,8 @@ just makemigrations / just migrate   # makemigrations then formats every Python 
 just openapi > /dev/null        # CI fails on ANY drf-spectacular warning or error
 just openapi-split > /dev/null  # same, with SPECTACULAR_SPLIT_REQUEST=true
 
-just check                # format-check, lint, typecheck and scripts-test, as CI's Checks job
+just check                # build, then format-check, lint, typecheck and scripts-test, as CI's
+                          #   Checks job
 just format               # Ruff's default style on every Python file git lists
 just format-check         # what `just format` would change, as a diff; exit 1 if anything
 just lint                 # every issue of every Python file: Bandit, pyflakes, dodgy and Pylint as

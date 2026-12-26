@@ -199,7 +199,8 @@ just typecheck            # mypy, with the settings of [tool.mypy] in pyproject.
 just scripts-test         # scripts/test_*.py: the scripts' tests and the queue-name check
 ```
 
-If a check says a tool is missing, `just build` makes a new dev image.
+`just check` builds the dev image first, so its tools are those of `uv.lock`. A check run alone
+uses the image you have: after a change of `uv.lock`, run `just build` before it.
 
 `just code-setup`, run once per clone, turns on a pre-push hook (`.githooks/pre-push`), and
 git then ignores this clone's `.git/hooks`. The hook runs `just check`, and
