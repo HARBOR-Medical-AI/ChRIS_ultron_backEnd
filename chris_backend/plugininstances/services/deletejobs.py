@@ -10,7 +10,6 @@ from typing import override
 from pfconclient.client import JobType
 from pfconclient.exceptions import PfconRequestException
 
-from core.utils import json_zip2str
 from plugininstances.enums import REMOTE_CLEANUP_RUNNING
 from plugininstances.models import PluginInstance
 from .abstractjobs import PluginInstanceJob
@@ -24,7 +23,8 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
 
     This job runs AFTER the plugin instance has reached a terminal status. It must NEVER
     modify ``self.c_plugin_inst.status``. It uses ``remote_cleanup_status`` as its state
-    tracker, which it moves on only from the value it expects.
+    tracker, which it moves on only from the value it expects. Nor must it write
+    ``summary`` or ``raw``: they hold the status and logs of the plugin job.
 
     A failure is counted, and the periodic task handle_remote_cleanup checks it again at
     its next pass. A check that finds the job not submitted, gone, failed or undefined
@@ -71,14 +71,6 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
         logger.info(
             f"Successfully submitted data delete job {job_id} to pfcon url "
             f"-->{pfcon_url}<--"
-        )
-
-        # update the job summary
-        self.c_plugin_inst.move_remote_cleanup(
-            "deletingData",
-            "deletingData",
-            summary=self.get_job_status_summary(d_resp),
-            raw=json_zip2str(d_resp),
         )
 
         # with no data of the job's to delete the remote ends it at once
@@ -137,12 +129,7 @@ class PluginInstanceDeleteJob(PluginInstanceJob):
         )
 
         # only while deleting data: another task may have moved it on meanwhile
-        if not self.c_plugin_inst.move_remote_cleanup(
-            "deletingData",
-            "deletingData",
-            summary=self.get_job_status_summary(d_resp),
-            raw=json_zip2str(d_resp),
-        ):
+        if not self.c_plugin_inst.move_remote_cleanup("deletingData", "deletingData"):
             return self.c_plugin_inst.remote_cleanup_status
 
         if status == "finishedSuccessfully":

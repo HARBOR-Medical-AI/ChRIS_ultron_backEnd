@@ -12,7 +12,6 @@ from pfconclient.exceptions import PfconRequestException
 
 from django.utils import timezone
 
-from core.utils import json_zip2str
 from plugininstances.models import PluginInstance
 from .abstractjobs import PluginInstanceJob
 
@@ -21,7 +20,11 @@ logger = logging.getLogger(__name__)
 
 
 class PluginInstanceUploadJob(PluginInstanceJob):
-    """Manage the remote upload job of a plugin instance."""
+    """Manage the remote upload job of a plugin instance.
+
+    It runs after the plugin job has ended. It must never write ``summary`` or ``raw``:
+    they hold the status and logs of the plugin job.
+    """
 
     status = "uploading"
 
@@ -43,13 +46,10 @@ class PluginInstanceUploadJob(PluginInstanceJob):
         pfcon_url = self.pfcon_client.url
 
         logger.info(f"Submitting upload job {job_id} to pfcon url -->{pfcon_url}<--")
-        d_resp: dict | None
         try:
-            d_resp = self._submit(JobType.UPLOAD, job_id, job_descriptors)
+            self._submit(JobType.UPLOAD, job_id, job_descriptors)
         except PfconRequestException as e:
-            d_resp = self.submitted_elsewhere(JobType.UPLOAD, "upload", e)
-
-            if d_resp is None:
+            if self.submitted_elsewhere(JobType.UPLOAD, "upload", e) is None:
                 retries = self.c_plugin_inst.increment("upload_retry_count")
 
                 if retries > PluginInstance.MAX_UPLOAD_RETRIES:
@@ -63,10 +63,8 @@ class PluginInstanceUploadJob(PluginInstanceJob):
                 f"-->{pfcon_url}<--"
             )
 
-        # update the job status and summary
-        self.submitted(
-            summary=self.get_job_status_summary(d_resp), raw=json_zip2str(d_resp)
-        )
+        # writes only the status it has: this checks for a cancel meanwhile
+        self.submitted("uploading")
 
     @override
     def check_exec_status(self):
@@ -114,11 +112,7 @@ class PluginInstanceUploadJob(PluginInstanceJob):
             )
 
             # only while uploading: another task may have moved it on meanwhile
-            written = self.c_plugin_inst.update_if_status(
-                "uploading",
-                summary=self.get_job_status_summary(d_resp),
-                raw=json_zip2str(d_resp),
-            )
+            written = self.c_plugin_inst.transition("uploading", "uploading")
             if not written:
                 return written.status
 
