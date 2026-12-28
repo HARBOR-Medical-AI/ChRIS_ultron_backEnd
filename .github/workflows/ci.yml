@@ -8,10 +8,17 @@ on:
   pull_request:
     branches: [ master ]
 
+# Master's runs go one after another, so that a slower run of an older commit does not push
+# `latest` after a newer one. Pull requests and tags do not wait.
+concurrency:
+  group: ci-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  queue: max
+
 jobs:
   lockfiles:
     name: Lockfiles are current
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
       # setup-uv publishes no floating major tag past v7 (there is no `v10`), and its own
@@ -56,7 +63,7 @@ jobs:
 
   test:
     name: test (${{ matrix.engine }}, ${{ matrix.test-kind }}${{ matrix.storage != 'fslink' && format(', {0}', matrix.storage) || '' }})
-    if: github.ref_type == 'branch' || github.ref_name == 'pull_request'
+    if: github.ref_type == 'branch' || github.event_name == 'pull_request'
     # 26.04 ships Podman 5.7, a version the README supports (5.4 or above, see
     # `just check-builder`).
     runs-on: ubuntu-26.04
@@ -76,7 +83,9 @@ jobs:
       - name: Start podman daemon
         if: matrix.engine == 'podman'
         run: systemctl --user start podman.service
-      - uses: taiki-e/install-action@just
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just
       - uses: actions/checkout@v6
       - name: Log container engine versions
         # Recorded so a future hang can be correlated with a runner-image bump;
@@ -98,22 +107,118 @@ jobs:
           command: test-${{ matrix.test-kind }}
           storage: ${{ matrix.storage }}
 
+  # The tests run in the development image: only this job runs the production one before a merge.
+  production-image:
+    name: Production image
+    if: github.ref_type == 'branch' || github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build the image
+        run: docker build -t localhost/fnndsc/cube:production .
+      # It answers without a database, a cache, a broker or pfcon. The static file shows that
+      # collectstatic ran. The schema shows that every view of the API loads.
+      - name: Start it with its own command
+        run: |
+          cat > cube.env <<'EOF'
+          STORAGE_ENV=fslink
+          MEDIA_ROOT=/tmp
+          DJANGO_ALLOWED_HOSTS=localhost
+          CELERY_BROKER_URL=redis://broker:6379/0
+          CACHE_URL=redis://cache:6379/0
+          DATABASE_CONN_POOL=false
+          AUTH_LDAP=false
+          DISABLE_USER_ACCOUNT_CREATION=false
+          DJANGO_USE_X_FORWARDED_HOST=false
+          DJANGO_SECURE_PROXY_SSL_HEADER=
+          DJANGO_SECRET_KEY=placeholder
+          CHRIS_SUPERUSER_PASSWORD=placeholder
+          CHRIS_STORE_URL=placeholder
+          NATS_ADDRESS=placeholder
+          PFDCM_ADDRESS=placeholder
+          POSTGRES_DB=placeholder
+          POSTGRES_USER=placeholder
+          POSTGRES_PASSWORD=placeholder
+          DATABASE_HOST=placeholder
+          DATABASE_PORT=placeholder
+          EOF
+          # A redirect is a failure too: it says nothing about the page.
+          get() {
+            curl -fsSL --max-redirs 0 --max-time 30 -o /dev/null "http://localhost:8000/$1" "${@:2}" && return
+            docker logs cube
+            echo "::error::the production image did not serve /$1"
+            exit 1
+          }
+          smoke() {
+            docker run -d --name cube -p 8000:8000 --env-file cube.env "$@" localhost/fnndsc/cube:production
+            # the retries wait for the server to start
+            get static/rest_framework/css/default.css --retry 30 --retry-delay 1 --retry-all-errors --retry-max-time 60
+            get schema/
+            docker rm -f cube
+          }
+          smoke -e DJANGO_SETTINGS_MODULE=config.settings.production
+          # Again without the variable, whose default config/asgi.py sets, and as an arbitrary
+          # user, as OpenShift runs it.
+          smoke -u 12345:0
+      # The workers run this image too, and the API does not import every task.
+      - name: Import the workers' tasks
+        run: |
+          docker run --rm --env-file cube.env -e DJANGO_SETTINGS_MODULE=config.settings.production \
+            localhost/fnndsc/cube:production \
+            python3 -c 'from core.celery import app; app.loader.import_default_modules()'
+
   build:
     name: Build
-    if: github.event_name == 'push'
+    # a tag skips the tests, and a skipped job would skip this one without a status function.
+    # A job that times out ends as cancelled, which neither failure() nor cancelled() reports.
+    needs: [lockfiles, checks, test, production-image, openapi]
+    if: ${{ github.event_name == 'push' && !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 60
     # ghcr.io/fnndsc/cube is FNNDSC's package and this repository is HARBOR-Medical-AI's,
     # so the push logs in with the FNNDSC account in GHCR_USERNAME and GHCR_TOKEN, not GITHUB_TOKEN.
     permissions:
       contents: read
+      actions: read   # to read the results of master's runs
     steps:
+      # a tag skips the tests: the run of the same commit on master has done them
+      - name: The tagged commit passed on master
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          result=$(gh run list --workflow ci.yml --branch master --event push \
+            --commit "$GITHUB_SHA" --json conclusion --jq '.[0].conclusion')
+          if [ "$result" != success ]; then
+            echo "::error::This commit has no passing CI run on master (${result:-none has finished}). If it is on master, use 'Re-run failed jobs' here once that run has passed"
+            exit 1
+          fi
+      # A failed run of master must be repeated before its commit can be released. By then a
+      # newer run may have pushed its images: this one then builds, but pushes nothing.
+      - name: Look for a newer run that passed
+        id: newer
+        if: github.ref_type == 'branch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          last=$(gh run list --workflow ci.yml --branch master --event push --limit 50 \
+            --json number,conclusion --jq '[.[] | select(.conclusion == "success") | .number] | max // 0')
+          if [ "$last" -gt "$GITHUB_RUN_NUMBER" ]; then
+            echo "::notice::run $last passed on a newer commit: this run pushes nothing"
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v6
       - name: Update __version__.py
         if: startsWith(github.ref, 'refs/tags/v')
         run: echo "__version__ = '${GITHUB_REF_NAME:1}'" > chris_backend/__version__.py
       - name: Docker meta
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: |
             docker.io/fnndsc/cube
@@ -124,33 +229,44 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable={{is_default_branch}}
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
+          # Only master sets `latest`. A release would by default, and could move it back:
+          # its run does not wait for master's.
+          flavor: latest=false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3-68@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=docker.io/moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
       - name: Login to DockerHub
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_PASSWORD }}
       - name: Login to GitHub Container Registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ secrets.GHCR_USERNAME }}
           password: ${{ secrets.GHCR_TOKEN }}
 
       - name: Build and push
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          push: true
+          push: ${{ steps.newer.outputs.passed != 'true' }}
           context: .
           file: ./Dockerfile
           platforms: linux/amd64,linux/arm64
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # a cache that cannot be saved must not fail a run whose images are pushed
+          cache-to: type=gha,mode=max,ignore-error=true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
+      # the images are out: a description that cannot be updated must not fail the run
       - name: Update Docker Hub description
+        continue-on-error: true
+        if: steps.newer.outputs.passed != 'true'
         uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa #v5.0.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -162,8 +278,11 @@ jobs:
   openapi:
     name: Generate OpenAPI Schema
     runs-on: ubuntu-26.04
+    timeout-minutes: 20
     steps:
-      - uses: taiki-e/install-action@just
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just
       - uses: actions/checkout@v6
       - name: Update __version__.py
         if: startsWith(github.ref, 'refs/tags/v')
@@ -216,7 +335,9 @@ jobs:
 
   deploy-docs:
     name: Update GitHub Pages
-    needs: build-docs
+    needs: [build-docs, build]
+    # the site holds one version: a pre-release must not replace the docs of the latest release
+    if: ${{ !contains(github.ref_name, '-') && !cancelled() && needs.build-docs.result == 'success' && needs.build.result == 'success' }}
     runs-on: ubuntu-26.04
 
     # Grant GITHUB_TOKEN the permissions required to make a Pages deployment
@@ -236,10 +357,8 @@ jobs:
   draft-release:
     name: Draft GitHub Release
     runs-on: ubuntu-26.04
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs:
-      - build
-      - openapi
+    needs: [build, openapi]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.build.result == 'success' && needs.openapi.result == 'success' }}
     permissions:
       contents: write   # to draft the release
     steps:

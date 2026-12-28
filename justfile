@@ -157,12 +157,21 @@ typecheck: (dev-run 'mypy --cache-dir=/tmp/mypy')
 [group('(3) development')]
 scripts-test: (dev-run 'python -m unittest discover -s scripts')
 
-# CI's Checks job runs the same four recipes. Each one runs even when one before failed.
+# CI's Checks job runs the same four recipes. The dev image is built first, so that they run
+# the tools of `uv.lock`. When nothing changed, the build comes from the cache.
+# Each check runs even when one before it failed.
 #
 # Check formatting, lint, types and the scripts' tests, as CI does.
 [group('(3) development')]
 check:
     #!/bin/sh
+    # Ctrl-C stops every check, not only the one that runs
+    trap 'exit 130' INT
+    if ! log=$(just storage='{{ storage }}' build 2>&1); then
+        printf '%s\n' "$log" >&2
+        echo 'just check: the dev image did not build' >&2
+        exit 1
+    fi
     failed=''
     for recipe in format-check lint typecheck scripts-test; do
         just storage='{{ storage }}' "$recipe" || failed="$failed $recipe"
