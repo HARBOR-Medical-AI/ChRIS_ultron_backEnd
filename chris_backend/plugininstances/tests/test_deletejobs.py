@@ -17,7 +17,12 @@ from core.storage import connect_storage
 from plugins.models import PluginMeta, Plugin
 from plugins.models import PluginParameter
 from plugininstances import tasks
-from plugininstances.models import PluginInstance, PathParameter, ComputeResource
+from plugininstances.models import (
+    ComputeResource,
+    PathParameter,
+    PluginInstance,
+    get_default_job_status_summary,
+)
 from plugininstances.services import deletejobs
 from plugininstances.services.abstractjobs import PluginInstanceJob
 from plugininstances.services.copyjobs import PluginInstanceCopyJob
@@ -138,34 +143,54 @@ class PluginInstanceDeleteJobTests(TestCase):
             logging.NOTSET
         )
 
-    def test_run_success(self):
-        with mock.patch.object(
-            deletejobs, "json_zip2str", return_value="raw"
-        ) as json_zip2str_mock:
-            user = User.objects.get(username=self.username)
-            plugin = Plugin.objects.get(meta__name=self.plugin_fs_name)
-            (pl_inst, tf) = PluginInstance.objects.get_or_create(
-                plugin=plugin,
-                owner=user,
-                status="finishedSuccessfully",
-                compute_resource=plugin.compute_resources.all()[0],
-            )
-            pl_inst.remote_cleanup_status = "deletingData"
-            pl_inst.save(update_fields=["remote_cleanup_status"])
-            delete_job = deletejobs.PluginInstanceDeleteJob(pl_inst)
-            delete_job.get_job_status_summary = mock.Mock(return_value="summary")
-            delete_job.pfcon_client.submit_job = mock.Mock(
-                return_value={"compute": {"status": "notStarted"}}
-            )
+    def test_cleanup_keeps_the_summary_and_logs_of_the_plugin_job(self):
+        user = User.objects.get(username=self.username)
+        plugin = Plugin.objects.get(meta__name=self.plugin_fs_name)
+        summary = get_default_job_status_summary()
+        summary["compute"]["return"] = {
+            "status": True,
+            "job_status": "finishedWithError",
+            "job_logs": "MemoryError",
+        }
+        pl_inst = PluginInstance.objects.create(
+            plugin=plugin,
+            owner=user,
+            compute_resource=plugin.compute_resources.all()[0],
+            status="finishedWithError",
+            summary=summary,
+            raw="plugin raw",
+        )
+        pl_inst.arm_remote_cleanup()
+        delete_job = deletejobs.PluginInstanceDeleteJob(pl_inst)
+        delete_job.pfcon_client.submit_job = mock.Mock(
+            return_value={"compute": {"status": "notStarted", "logs": ""}}
+        )
+        delete_job._get_status = mock.Mock(
+            return_value={
+                "compute": {
+                    "status": "finishedSuccessfully",
+                    "logs": "deletion completed",
+                }
+            }
+        )
+        delete_job.delete_all_remote_containers = mock.Mock(return_value=True)
 
-            delete_job.run()
+        delete_job.run()
+        self.assertEqual(pl_inst.remote_cleanup_status, "deletingData")
+        delete_job.check_exec_status()
 
-            pl_inst.refresh_from_db()
-            self.assertEqual(pl_inst.summary, "summary")
-            self.assertEqual(pl_inst.raw, "raw")
-            self.assertEqual(pl_inst.remote_cleanup_status, "deletingData")
-            delete_job.pfcon_client.submit_job.assert_called_once()
-            json_zip2str_mock.assert_called_once()
+        pl_inst.refresh_from_db()
+        self.assertEqual(
+            pl_inst.summary["compute"]["return"],
+            {
+                "status": True,
+                "job_status": "finishedWithError",
+                "job_logs": "MemoryError",
+            },
+        )
+        self.assertEqual(pl_inst.raw, "plugin raw")
+        self.assertEqual(pl_inst.remote_cleanup_status, "complete")
+        delete_job.pfcon_client.submit_job.assert_called_once()
 
     def test_run_that_pfcon_skips_moves_on_to_the_containers(self):
         user = User.objects.get(username=self.username)

@@ -16,7 +16,12 @@ from pfconclient.exceptions import PfconRequestException
 from core.models import ChrisInstance
 from core.storage import connect_storage
 from plugins.models import PluginMeta, Plugin, PluginParameter
-from plugininstances.models import PluginInstance, PathParameter, ComputeResource
+from plugininstances.models import (
+    ComputeResource,
+    PathParameter,
+    PluginInstance,
+    get_default_job_status_summary,
+)
 from plugininstances import tasks
 from plugininstances.services import uploadjobs
 from plugininstances.services.abstractjobs import PluginInstanceJob
@@ -117,30 +122,78 @@ class PluginInstanceUploadJobTests(TestCase):
             logging.NOTSET
         )
 
-    def test_run_success(self):
-        with mock.patch.object(
-            uploadjobs, "json_zip2str", return_value="raw"
-        ) as json_zip2str_mock:
-            user = User.objects.get(username=self.username)
-            plugin = Plugin.objects.get(meta__name=self.plugin_fs_name)
-            (pl_inst, tf) = PluginInstance.objects.get_or_create(
-                plugin=plugin,
-                owner=user,
-                status="uploading",
-                compute_resource=plugin.compute_resources.all()[0],
-            )
-            upload_job = uploadjobs.PluginInstanceUploadJob(pl_inst)
-            upload_job.get_job_status_summary = mock.Mock(return_value="summary")
-            upload_job.pfcon_client.submit_job = mock.Mock(return_value="dictionary")
+    def test_upload_keeps_the_summary_and_logs_of_the_plugin_job(self):
+        user = User.objects.get(username=self.username)
+        plugin = Plugin.objects.get(meta__name=self.plugin_fs_name)
+        summary = get_default_job_status_summary()
+        summary["compute"]["return"] = {
+            "status": True,
+            "job_status": "finishedWithError",
+            "job_logs": "MemoryError",
+        }
+        pl_inst = PluginInstance.objects.create(
+            plugin=plugin,
+            owner=user,
+            compute_resource=plugin.compute_resources.all()[0],
+            status="uploading",
+            summary=summary,
+            raw="plugin raw",
+        )
+        upload_job = uploadjobs.PluginInstanceUploadJob(pl_inst)
+        upload_job.pfcon_client.submit_job = mock.Mock(
+            return_value={"compute": {"status": "notStarted", "logs": ""}}
+        )
+        upload_job._get_status = mock.Mock(
+            return_value={
+                "compute": {
+                    "status": "finishedSuccessfully",
+                    "logs": "upload completed",
+                }
+            }
+        )
+        upload_job.enqueue_registration = mock.Mock()
 
-            upload_job.run()
+        upload_job.run()
+        self.assertEqual(pl_inst.status, "uploading")
+        upload_job.check_exec_status()
 
-            self.assertEqual(pl_inst.summary, "summary")
-            self.assertEqual(pl_inst.raw, "raw")
-            self.assertEqual(pl_inst.status, "uploading")
-            upload_job.pfcon_client.submit_job.assert_called_once()
-            upload_job.get_job_status_summary.assert_called_once()
-            json_zip2str_mock.assert_called_once()
+        pl_inst.refresh_from_db()
+        self.assertEqual(
+            pl_inst.summary["compute"]["return"],
+            {
+                "status": True,
+                "job_status": "finishedWithError",
+                "job_logs": "MemoryError",
+            },
+        )
+        self.assertEqual(pl_inst.raw, "plugin raw")
+        self.assertEqual(pl_inst.status, "registeringFiles")
+        upload_job.pfcon_client.submit_job.assert_called_once()
+        upload_job.enqueue_registration.assert_called_once()
+
+    def test_run_cancelled_during_the_submission_schedules_the_cleanup_again(self):
+        user = User.objects.get(username=self.username)
+        plugin = Plugin.objects.get(meta__name=self.plugin_fs_name)
+        pl_inst = PluginInstance.objects.create(
+            plugin=plugin,
+            owner=user,
+            compute_resource=plugin.compute_resources.all()[0],
+            status="uploading",
+        )
+        upload_job = uploadjobs.PluginInstanceUploadJob(pl_inst)
+
+        def cancel_meanwhile(*args, **kwargs):
+            PluginInstance.objects.filter(pk=pl_inst.pk).update(status="cancelled")
+            return {"compute": {"status": "notStarted", "logs": ""}}
+
+        upload_job.pfcon_client.submit_job = mock.Mock(side_effect=cancel_meanwhile)
+        upload_job.schedule_remote_cleanup = mock.Mock()
+
+        upload_job.run()
+
+        pl_inst.refresh_from_db()
+        self.assertEqual(pl_inst.status, "cancelled")
+        upload_job.schedule_remote_cleanup.assert_called_once_with(rearm=True)
 
     def test_run_skips_when_cancelled(self):
         user = User.objects.get(username=self.username)
