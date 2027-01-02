@@ -417,6 +417,33 @@ class ChrisFolder(AsyncDeletableModel):
             folder=self, user=user, permission=permission
         ).delete()
 
+    def revoke_group_access(self, group):
+        """Remove a group's permissions to the folder and everything under it."""
+        self._revoke_access(
+            (FolderGroupPermission, FileGroupPermission, LinkFileGroupPermission),
+            group=group,
+        )
+
+    def revoke_user_access(self, user):
+        """Remove a user's own permissions to the folder and everything under it."""
+        self._revoke_access(
+            (FolderUserPermission, FileUserPermission, LinkFileUserPermission),
+            user=user,
+        )
+
+    def _revoke_access(self, models_, **grantee):
+        """Delete a grantee's permissions in the folder's tree, read or write."""
+        # unlike remove_*_permission, which wants the permission the folder has now
+        folder_model, file_model, link_file_model = models_
+        prefix = f"{self.path}/"  # avoid sibling folders whose paths start the same
+        folder_model.objects.filter(
+            models.Q(folder=self) | models.Q(folder__path__startswith=prefix), **grantee
+        ).delete()
+        file_model.objects.filter(file__fname__startswith=prefix, **grantee).delete()
+        link_file_model.objects.filter(
+            link_file__fname__startswith=prefix, **grantee
+        ).delete()
+
     def grant_public_access(self):
         """Grant public access to the folder and everything under it."""
         self._update_public_access(True)

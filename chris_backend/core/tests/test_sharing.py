@@ -15,7 +15,7 @@ from core.models import (
     ChrisLinkFile,
 )
 from core.storage import connect_storage
-from feeds.models import Comment
+from feeds.models import Comment, FeedGroupPermission, FeedUserPermission
 from plugininstances.models import PluginInstance
 from plugins.models import ComputeResource, Plugin, PluginMeta
 from userfiles.models import UserFile
@@ -243,3 +243,70 @@ class WriteAccessTests(SharingTests):
         self.assertEqual(codes.pop("create folder"), 201)
         self.assertEqual(codes.pop("upload"), 201)
         self.assertEqual(set(codes.values()), {200})
+
+
+class UnshareFeedTests(SharingTests):
+    """Unsharing a feed ends the access to its folder, whatever became of the grant."""
+
+    def setUp(self):
+        super().setUp()
+        self.shared = self.feed()
+        self.linked = self.folder("linked")
+        self.output = ChrisFolder.objects.get(
+            plugin_inst__feed=self.shared, parent__isnull=False
+        )
+        self.link_file(self.output, self.linked.path)
+        self.file(self.output)
+
+    def unshare(self, model, view, **who):
+        grant = model.objects.get(feed=self.shared, **who)
+        return self.send("delete", self.owner, view, grant.pk).status_code
+
+    def assert_no_access(self):
+        tree = [self.shared.folder, self.output, self.linked]
+        tree += ChrisFile.objects.filter(parent_folder=self.output)
+        tree += ChrisLinkFile.objects.filter(parent_folder=self.output)
+        self.assertEqual(len(tree), 5)
+        for obj in tree:
+            self.assertFalse(obj.has_user_permission(self.guest), obj)
+        self.assertFalse(self.shared.has_user_permission(self.guest))
+        self.assertIsNone(self.shared.folder.get_shared_link())
+
+    def test_after_the_folder_grant_was_lowered(self):
+        for who, name in (
+            ({"user": self.guest}, "user"),
+            ({"group": self.group}, "group"),
+        ):
+            with self.subTest(who=name):
+                label = "username" if name == "user" else "grp_name"
+                value = "guest" if name == "user" else "lab"
+                response = self.send(
+                    "post",
+                    self.owner,
+                    f"feed{name}permission-list",
+                    self.shared.pk,
+                    **{label: value},
+                )
+                self.assertEqual(response.status_code, 201)
+                grant = getattr(self.shared.folder, f"grant_{name}_permission")
+                grant(who[name], "r")
+                model = FeedUserPermission if name == "user" else FeedGroupPermission
+                view = f"feed{name}permission-detail"
+                self.assertEqual(self.unshare(model, view, **who), 204)
+                self.assert_no_access()
+
+    def test_after_the_folder_grant_was_removed(self):
+        self.shared.grant_user_permission(self.guest)
+        self.shared.folder.remove_user_permission(self.guest, "w")
+        code = self.unshare(
+            FeedUserPermission, "feeduserpermission-detail", user=self.guest
+        )
+        self.assertEqual(code, 204)
+        self.assert_no_access()
+
+    def test_others_keep_their_access(self):
+        self.shared.grant_user_permission(self.guest)
+        self.shared.grant_user_permission(self.stranger)
+        self.unshare(FeedUserPermission, "feeduserpermission-detail", user=self.guest)
+        self.assertTrue(self.output.has_user_permission(self.stranger, "w"))
+        self.assertTrue(self.linked.has_user_permission(self.stranger, "w"))

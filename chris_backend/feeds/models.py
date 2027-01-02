@@ -1,6 +1,6 @@
 from typing import override
 
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Count, Case, When, IntegerField
 from django.db.models.signals import post_delete
 from django.contrib.auth.models import User, Group
@@ -388,16 +388,18 @@ class FeedGroupPermission(models.Model):
             )
 
     @override
+    @transaction.atomic
     def delete(self, *args, **kwargs):
-        """Delete the permission and the group's write access in the feed's folder.
+        """Delete the permission and the group's access to the feed's folder.
 
-        Every folder, file and link file there loses it. The objects that those link
-        files point to lose it too, if the feed's owner owns them.
+        Every permission there goes, even one changed since the feed was shared. The
+        objects that link files there point to lose the write permission that sharing
+        gave, if the feed's owner owns them.
         """
         super(FeedGroupPermission, self).delete(*args, **kwargs)
 
         feed_folder = self.feed.get_folder()
-        feed_folder.remove_group_permission(self.group, "w")
+        feed_folder.revoke_group_access(self.group)
 
         linked_paths = ChrisLinkFile.objects.filter(
             fname__startswith=feed_folder.path + "/"
@@ -544,16 +546,18 @@ class FeedUserPermission(models.Model):
             )
 
     @override
+    @transaction.atomic
     def delete(self, *args, **kwargs):
-        """Delete the permission and the user's write access in the feed's folder.
+        """Delete the permission and the user's access to the feed's folder.
 
-        Every folder, file and link file there loses it. The objects that those link
-        files point to lose it too, if the feed's owner owns them.
+        Every permission there goes, even one changed since the feed was shared. The
+        objects that link files there point to lose the write permission that sharing
+        gave, if the feed's owner owns them.
         """
         super(FeedUserPermission, self).delete(*args, **kwargs)
 
         feed_folder = self.feed.get_folder()
-        feed_folder.remove_user_permission(self.user, "w")
+        feed_folder.revoke_user_access(self.user)
 
         linked_paths = ChrisLinkFile.objects.filter(
             fname__startswith=feed_folder.path + "/"
