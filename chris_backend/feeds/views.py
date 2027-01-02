@@ -519,6 +519,7 @@ class FeedGroupPermissionListQuerySearch(generics.ListAPIView):
         if getattr(self, "swagger_fake_view", False):
             return FeedGroupPermission.objects.none()
         feed = get_object_or_404(Feed, pk=self.kwargs["pk"])
+        self.check_object_permissions(self.request, feed)
         return FeedGroupPermission.objects.filter(feed=feed)
 
 
@@ -623,6 +624,7 @@ class FeedUserPermissionListQuerySearch(generics.ListAPIView):
         if getattr(self, "swagger_fake_view", False):
             return FeedUserPermission.objects.none()
         feed = get_object_or_404(Feed, pk=self.kwargs["pk"])
+        self.check_object_permissions(self.request, feed)
         return FeedUserPermission.objects.filter(feed=feed)
 
 
@@ -726,6 +728,7 @@ class CommentListQuerySearch(generics.ListAPIView):
         if getattr(self, "swagger_fake_view", False):
             return Comment.objects.none()
         feed = get_object_or_404(Feed, pk=self.kwargs["pk"])
+        self.check_object_permissions(self.request, feed)
         return feed.comments.all()
 
 

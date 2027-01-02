@@ -1236,8 +1236,7 @@ class FileBrowserFolderGroupPermissionListQuerySearchViewTests(FileBrowserViewTe
 
         self.client.login(username=self.other_username, password=self.other_password)
         response = self.client.get(read_url)
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertFalse(response.data["results"])
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
 
 class FileBrowserFolderGroupPermissionDetailViewTests(FileBrowserViewTests):
@@ -2413,8 +2412,7 @@ class FileBrowserFileGroupPermissionListQuerySearchViewTests(FileBrowserViewTest
 
         self.client.login(username=self.other_username, password=self.other_password)
         response = self.client.get(read_url)
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertFalse(response.data["results"])
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
 
 class FileBrowserFileGroupPermissionDetailViewTests(FileBrowserViewTests):
