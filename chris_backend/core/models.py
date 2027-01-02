@@ -60,6 +60,16 @@ def user_can_access_obj(obj, user):
     )
 
 
+def user_can_write_obj(obj, user):
+    """Return whether a user may change a folder, file or link file, or add to it."""
+    # the canonical write-access rule: public access, unlike permission, is read-only
+    return (
+        obj.owner == user
+        or user.username == "chris"
+        or obj.has_user_permission(user, "w")
+    )
+
+
 class PathAccessError(Exception):
     """The error ``validate_path_access`` raises when a user may not access a path.
 
@@ -295,6 +305,7 @@ class ChrisFolder(AsyncDeletableModel):
             with _storage_errors_logged(f"moving folder {new_path} back to {path}"):
                 storage_manager.move_path(new_path + "/", path + "/")
             raise
+        _links_follow(path, new_path)
 
     def _move_rows(self, path, new_path):
         """Move the rows of the folder's tree from ``path`` to ``new_path``.
@@ -405,6 +416,33 @@ class ChrisFolder(AsyncDeletableModel):
         """Remove a user's permission to the folder and everything under it."""
         FolderUserPermission.objects.get(
             folder=self, user=user, permission=permission
+        ).delete()
+
+    def revoke_group_access(self, group):
+        """Remove a group's permissions to the folder and everything under it."""
+        self._revoke_access(
+            (FolderGroupPermission, FileGroupPermission, LinkFileGroupPermission),
+            group=group,
+        )
+
+    def revoke_user_access(self, user):
+        """Remove a user's own permissions to the folder and everything under it."""
+        self._revoke_access(
+            (FolderUserPermission, FileUserPermission, LinkFileUserPermission),
+            user=user,
+        )
+
+    def _revoke_access(self, models_, **grantee):
+        """Delete a grantee's permissions in the folder's tree, read or write."""
+        # unlike remove_*_permission, which wants the permission the folder has now
+        folder_model, file_model, link_file_model = models_
+        prefix = f"{self.path}/"  # avoid sibling folders whose paths start the same
+        folder_model.objects.filter(
+            models.Q(folder=self) | models.Q(folder__path__startswith=prefix), **grantee
+        ).delete()
+        file_model.objects.filter(file__fname__startswith=prefix, **grantee).delete()
+        link_file_model.objects.filter(
+            link_file__fname__startswith=prefix, **grantee
         ).delete()
 
     def grant_public_access(self):
@@ -692,6 +730,21 @@ def _discard(path, after):
     # one to raise.
     with _storage_errors_logged(f"deleting {path} after {after}"):
         connect_storage(settings).delete_obj(path)
+
+
+def _links_follow(path, new_path):
+    """Make the links in PUBLIC and SHARED follow what moved from ``path``.
+
+    They are the links to it and to anything that was under it. A failure is logged:
+    the move is done.
+    """
+    links = ChrisLinkFile.objects.filter(
+        models.Q(path=path) | models.Q(path__startswith=path + "/"),
+        parent_folder__path__in=("PUBLIC", "SHARED"),
+    )
+    for link in links:
+        with _storage_errors_logged(f"making link {link.fname.name} follow a move"):
+            link.point_at(new_path + link.path[len(path) :])
 
 
 class ChrisFolderFilter(FilterSet):
@@ -986,6 +1039,7 @@ class ChrisFile(models.Model):
                 _discard(new_path, "a failed move")
             raise
         _discard(old_path, "a move")
+        _links_follow(old_path, new_path)
 
     def has_group_permission(self, group, permission=""):
         """Return whether a group has been granted a permission to the file."""
@@ -1265,6 +1319,25 @@ class ChrisLinkFile(models.Model):
                 _discard(new_path, "a failed move")
             raise
         _discard(old_path, "a move")
+        _links_follow(old_path, new_path)
+
+    def point_at(self, path):
+        """Point this link of PUBLIC or SHARED at a path, which also names the link.
+
+        Its permissions stay. When another link has the name already, this one goes.
+        """
+        old_name = str(self.fname)
+        name = f"{self.parent_folder.path}/{path.replace('/', '_')}.chrislink"
+        if ChrisLinkFile.objects.filter(fname=name).exclude(pk=self.pk).exists():
+            self.delete()
+            return
+
+        with transaction.atomic():
+            self.path, self.fname.name = path, name
+            super(ChrisLinkFile, self).save(update_fields=["path", "fname"])
+            self._write_object(name)
+        if name != old_name:
+            _discard(old_name, "a move")
 
     def has_group_permission(self, group, permission=""):
         """Return whether a group has been granted a permission to the link file."""

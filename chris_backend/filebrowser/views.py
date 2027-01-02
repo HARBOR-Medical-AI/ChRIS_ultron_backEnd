@@ -290,6 +290,7 @@ class FileBrowserFolderGroupPermissionListQuerySearch(generics.ListAPIView):
         if getattr(self, "swagger_fake_view", False):
             return FolderGroupPermission.objects.none()
         folder = get_object_or_404(ChrisFolder, pk=self.kwargs["pk"])
+        self.check_object_permissions(self.request, folder)
         return FolderGroupPermission.objects.filter(folder=folder)
 
 
@@ -405,6 +406,7 @@ class FileBrowserFolderUserPermissionListQuerySearch(generics.ListAPIView):
         if getattr(self, "swagger_fake_view", False):
             return FolderUserPermission.objects.none()
         folder = get_object_or_404(ChrisFolder, pk=self.kwargs["pk"])
+        self.check_object_permissions(self.request, folder)
         return FolderUserPermission.objects.filter(folder=folder)
 
 
@@ -598,6 +600,7 @@ class FileBrowserFileGroupPermissionListQuerySearch(generics.ListAPIView):
         if getattr(self, "swagger_fake_view", False):
             return FileGroupPermission.objects.none()
         f = get_object_or_404(ChrisFile, pk=self.kwargs["pk"])
+        self.check_object_permissions(self.request, f)
         return FileGroupPermission.objects.filter(file=f)
 
 
@@ -711,6 +714,7 @@ class FileBrowserFileUserPermissionListQuerySearch(generics.ListAPIView):
         if getattr(self, "swagger_fake_view", False):
             return FileUserPermission.objects.none()
         f = get_object_or_404(ChrisFile, pk=self.kwargs["pk"])
+        self.check_object_permissions(self.request, f)
         return FileUserPermission.objects.filter(file=f)
 
 
@@ -934,6 +938,7 @@ class FileBrowserLinkFileGroupPermissionListQuerySearch(generics.ListAPIView):
         if getattr(self, "swagger_fake_view", False):
             return LinkFileGroupPermission.objects.none()
         lf = get_object_or_404(ChrisLinkFile, pk=self.kwargs["pk"])
+        self.check_object_permissions(self.request, lf)
         return LinkFileGroupPermission.objects.filter(link_file=lf)
 
 
@@ -1049,6 +1054,7 @@ class FileBrowserLinkFileUserPermissionListQuerySearch(generics.ListAPIView):
         if getattr(self, "swagger_fake_view", False):
             return LinkFileUserPermission.objects.none()
         lf = get_object_or_404(ChrisLinkFile, pk=self.kwargs["pk"])
+        self.check_object_permissions(self.request, lf)
         return LinkFileUserPermission.objects.filter(link_file=lf)
 
 

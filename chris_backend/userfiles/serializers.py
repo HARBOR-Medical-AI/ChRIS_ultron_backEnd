@@ -3,7 +3,7 @@ from typing import override
 
 from rest_framework import serializers
 
-from core.models import ChrisFolder
+from core.models import ChrisFolder, user_can_write_obj
 from core.serializers import (
     ChrisFileSerializer,
     public_link_follows,
@@ -151,11 +151,7 @@ class UserFileSerializer(ChrisFileSerializer):
                 [f"A folder with path '{upload_path}' already exists."]
             )
         user = self.context["request"].user
-        if not (
-            ancestor_folder.owner == user
-            or ancestor_folder.public
-            or ancestor_folder.has_user_permission(user, "w")
-        ):
+        if not user_can_write_obj(ancestor_folder, user):
             raise serializers.ValidationError(
                 [
                     f"Invalid path. User does not have write "

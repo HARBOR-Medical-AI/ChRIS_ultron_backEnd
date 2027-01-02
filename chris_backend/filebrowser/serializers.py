@@ -23,6 +23,7 @@ from core.models import (
     LinkFileUserPermission,
     holds_running_output,
     stored_name,
+    user_can_write_obj,
 )
 from core.serializers import (
     ChrisFileSerializer,
@@ -178,11 +179,7 @@ class FileBrowserFolderSerializer(serializers.HyperlinkedModelSerializer):
             )
         user = self.context["request"].user
 
-        if not (
-            ancestor.owner == user
-            or ancestor.public
-            or ancestor.has_user_permission(user, "w")
-        ):
+        if not user_can_write_obj(ancestor, user):
             raise serializers.ValidationError(
                 [
                     f"Invalid path. User do not have write "
@@ -540,11 +537,7 @@ class FileBrowserFileSerializer(ChrisFileSerializer):
             else:
                 break
 
-        if not (
-            folder.owner == user
-            or folder.public
-            or folder.has_user_permission(user, "w")
-        ):
+        if not user_can_write_obj(folder, user):
             raise serializers.ValidationError(
                 [
                     f"Invalid path. User do not have write "
@@ -906,11 +899,7 @@ class FileBrowserLinkFileSerializer(ChrisFileSerializer):
             else:
                 break
 
-        if not (
-            folder.owner == user
-            or folder.public
-            or folder.has_user_permission(user, "w")
-        ):
+        if not user_can_write_obj(folder, user):
             raise serializers.ValidationError(
                 [
                     f"Invalid path. User do not have write "
