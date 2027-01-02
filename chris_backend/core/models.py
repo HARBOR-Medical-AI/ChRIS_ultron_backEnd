@@ -305,6 +305,7 @@ class ChrisFolder(AsyncDeletableModel):
             with _storage_errors_logged(f"moving folder {new_path} back to {path}"):
                 storage_manager.move_path(new_path + "/", path + "/")
             raise
+        _links_follow(path, new_path)
 
     def _move_rows(self, path, new_path):
         """Move the rows of the folder's tree from ``path`` to ``new_path``.
@@ -731,6 +732,21 @@ def _discard(path, after):
         connect_storage(settings).delete_obj(path)
 
 
+def _links_follow(path, new_path):
+    """Make the links in PUBLIC and SHARED follow what moved from ``path``.
+
+    They are the links to it and to anything that was under it. A failure is logged:
+    the move is done.
+    """
+    links = ChrisLinkFile.objects.filter(
+        models.Q(path=path) | models.Q(path__startswith=path + "/"),
+        parent_folder__path__in=("PUBLIC", "SHARED"),
+    )
+    for link in links:
+        with _storage_errors_logged(f"making link {link.fname.name} follow a move"):
+            link.point_at(new_path + link.path[len(path) :])
+
+
 class ChrisFolderFilter(FilterSet):
     path = django_filters.CharFilter(field_name="path")
 
@@ -1023,6 +1039,7 @@ class ChrisFile(models.Model):
                 _discard(new_path, "a failed move")
             raise
         _discard(old_path, "a move")
+        _links_follow(old_path, new_path)
 
     def has_group_permission(self, group, permission=""):
         """Return whether a group has been granted a permission to the file."""
@@ -1302,6 +1319,25 @@ class ChrisLinkFile(models.Model):
                 _discard(new_path, "a failed move")
             raise
         _discard(old_path, "a move")
+        _links_follow(old_path, new_path)
+
+    def point_at(self, path):
+        """Point this link of PUBLIC or SHARED at a path, which also names the link.
+
+        Its permissions stay. When another link has the name already, this one goes.
+        """
+        old_name = str(self.fname)
+        name = f"{self.parent_folder.path}/{path.replace('/', '_')}.chrislink"
+        if ChrisLinkFile.objects.filter(fname=name).exclude(pk=self.pk).exists():
+            self.delete()
+            return
+
+        with transaction.atomic():
+            self.path, self.fname.name = path, name
+            super(ChrisLinkFile, self).save(update_fields=["path", "fname"])
+            self._write_object(name)
+        if name != old_name:
+            _discard(old_name, "a move")
 
     def has_group_permission(self, group, permission=""):
         """Return whether a group has been granted a permission to the link file."""

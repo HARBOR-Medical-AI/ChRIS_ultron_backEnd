@@ -13,6 +13,7 @@ from core.models import (
     ChrisFile,
     ChrisFolder,
     ChrisLinkFile,
+    FolderUserPermission,
 )
 from core.storage import connect_storage
 from feeds.models import Comment, FeedGroupPermission, FeedUserPermission
@@ -310,3 +311,90 @@ class UnshareFeedTests(SharingTests):
         self.unshare(FeedUserPermission, "feeduserpermission-detail", user=self.guest)
         self.assertTrue(self.output.has_user_permission(self.stranger, "w"))
         self.assertTrue(self.linked.has_user_permission(self.stranger, "w"))
+
+
+class LinksAfterAMoveTests(SharingTests):
+    """The links in SHARED and PUBLIC follow what they point to when it moves."""
+
+    def setUp(self):
+        super().setUp()
+        self.top = self.folder("top")
+        self.inner = self.folder("top/inner")
+        self.leaf = self.file(self.inner)
+
+    def share(self, view, obj):
+        response = self.send(
+            "post", self.owner, view, obj.pk, username="guest", permission="r"
+        )
+        self.assertEqual(response.status_code, 201)
+
+    def links(self, root):
+        """Return the target and stored contents of each link in PUBLIC or SHARED."""
+        storage = connect_storage(settings)
+        return {
+            lf.fname.name: (lf.path, storage.download_obj(lf.fname.name).decode())
+            for lf in ChrisLinkFile.objects.filter(parent_folder__path=root)
+        }
+
+    def expected(self, root, *paths):
+        return {
+            f"{root}/{path.replace('/', '_')}.chrislink": (path, path) for path in paths
+        }
+
+    def test_the_shared_links_of_a_moved_folder_and_what_is_in_it(self):
+        self.share("folderuserpermission-list", self.top)
+        new = "home/owner/uploads/renamed"
+        response = self.send(
+            "put", self.owner, "chrisfolder-detail", self.top.pk, path=new
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.links("SHARED"), self.expected("SHARED", new))
+        link = ChrisLinkFile.objects.get(parent_folder__path="SHARED")
+        self.assertTrue(link.has_user_permission(self.guest, "r"))
+
+        grant = FolderUserPermission.objects.get(folder=self.top, user=self.guest)
+        response = self.send(
+            "delete", self.owner, "folderuserpermission-detail", grant.pk
+        )
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(self.links("SHARED"), {})
+
+    def test_the_links_of_what_is_in_a_moved_folder(self):
+        self.share("folderuserpermission-list", self.inner)
+        self.inner.grant_public_access()
+        self.inner.create_public_link()
+        new = "home/owner/uploads/renamed"
+        self.send("put", self.owner, "chrisfolder-detail", self.top.pk, path=new)
+        for root in ("SHARED", "PUBLIC"):
+            self.assertEqual(self.links(root), self.expected(root, f"{new}/inner"))
+
+    def test_the_links_of_a_moved_file(self):
+        self.share("fileuserpermission-list", self.leaf)
+        self.leaf.grant_public_access()
+        self.leaf.create_public_link()
+        new = "home/owner/uploads/renamed.txt"
+        response = self.send(
+            "put", self.owner, "chrisfile-detail", self.leaf.pk, new_file_path=new
+        )
+        self.assertEqual(response.status_code, 200)
+        for root in ("SHARED", "PUBLIC"):
+            self.assertEqual(self.links(root), self.expected(root, new))
+
+    def test_the_links_of_a_sibling_whose_name_starts_the_same_stay(self):
+        sibling = self.folder("top2")
+        self.share("folderuserpermission-list", sibling)
+        new = "home/owner/uploads/renamed"
+        self.send("put", self.owner, "chrisfolder-detail", self.top.pk, path=new)
+        self.assertEqual(self.links("SHARED"), self.expected("SHARED", sibling.path))
+
+    def test_a_link_goes_when_another_has_the_name_it_would_get(self):
+        self.share("folderuserpermission-list", self.top)
+        # both paths name a link home_owner_uploads_x_y.chrislink
+        taken = self.folder("x/y")
+        self.share("folderuserpermission-list", taken)
+        new = "home/owner/uploads/x_y"
+        response = self.send(
+            "put", self.owner, "chrisfolder-detail", self.top.pk, path=new
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.links("SHARED"), self.expected("SHARED", taken.path))
