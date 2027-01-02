@@ -5,10 +5,12 @@ import logging
 
 from django.conf import settings
 from django.contrib.auth.models import Group, User
+from django.core.files.base import ContentFile
 from django.test import TestCase
 from django.urls import reverse
 
 from core.models import (
+    ChrisFile,
     ChrisFolder,
     ChrisLinkFile,
 )
@@ -156,3 +158,88 @@ class SearchAccessTests(SharingTests):
                     "get", self.stranger, f"{name}-list-query-search", obj.pk
                 )
                 self.assertEqual(response.status_code, 403)
+
+
+class WriteAccessTests(SharingTests):
+    """Only write permission lets a user add to a folder: public access does not."""
+
+    def setUp(self):
+        super().setUp()
+        self.target = self.folder("target")
+
+    def add_to_target(self, user):
+        """Try each way to add to the target folder, and return the status codes."""
+        home, _ = ChrisFolder.objects.get_or_create(
+            path=f"home/{user.username}/uploads", defaults={"owner": user}
+        )
+        source = ChrisFolder.objects.create(path=f"{home.path}/source", owner=user)
+        file = self.file(home, "b.txt", owner=user)
+        link_file = self.link_file(home, file.fname.name)
+        target = self.target.path
+        codes = {
+            "create folder": self.send(
+                "post", user, "chrisfolder-list", path=f"{target}/new/deep"
+            ),
+            "move folder": self.send(
+                "put", user, "chrisfolder-detail", source.pk, path=f"{target}/moved"
+            ),
+            "move file": self.send(
+                "put", user, "chrisfile-detail", file.pk, new_file_path=f"{target}/b"
+            ),
+            "move link file": self.send(
+                "put",
+                user,
+                "chrislinkfile-detail",
+                link_file.pk,
+                new_link_file_path=f"{target}/c.chrislink",
+            ),
+        }
+        self.client.force_login(user)
+        codes["upload"] = self.client.post(
+            reverse("userfile-list"),
+            data={
+                "upload_path": f"{target}/up.txt",
+                "fname": ContentFile(b"data", name="up.txt"),
+            },
+        )
+        return {what: response.status_code for what, response in codes.items()}
+
+    def test_a_public_folder_is_read_only_to_others(self):
+        self.target.grant_public_access()
+        self.assertEqual(set(self.add_to_target(self.stranger).values()), {400})
+        self.assertFalse(
+            ChrisFolder.objects.filter(path__startswith=self.target.path + "/").exists()
+        )
+        self.assertFalse(
+            ChrisFile.objects.filter(fname__startswith=self.target.path + "/").exists()
+        )
+
+    def test_a_public_feed_is_read_only_to_others(self):
+        feed = self.feed()
+        feed.grant_public_access()
+        self.target = feed.folder
+        self.assertEqual(set(self.add_to_target(self.stranger).values()), {400})
+
+    def test_read_permission_is_not_enough(self):
+        self.target.grant_user_permission(self.guest, "r")
+        self.assertEqual(set(self.add_to_target(self.guest).values()), {400})
+
+    def test_write_permission_is_enough(self):
+        self.target.grant_user_permission(self.guest, "w")
+        codes = self.add_to_target(self.guest)
+        self.assertEqual(codes.pop("create folder"), 201)
+        self.assertEqual(codes.pop("upload"), 201)
+        self.assertEqual(set(codes.values()), {200})
+
+    def test_the_owner_may_add_to_their_public_folder(self):
+        self.target.grant_public_access()
+        codes = self.add_to_target(self.owner)
+        self.assertEqual(codes.pop("create folder"), 201)
+        self.assertEqual(codes.pop("upload"), 201)
+        self.assertEqual(set(codes.values()), {200})
+
+    def test_chris_may_add_to_any_folder(self):
+        codes = self.add_to_target(self.chris)
+        self.assertEqual(codes.pop("create folder"), 201)
+        self.assertEqual(codes.pop("upload"), 201)
+        self.assertEqual(set(codes.values()), {200})

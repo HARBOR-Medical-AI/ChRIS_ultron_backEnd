@@ -60,6 +60,16 @@ def user_can_access_obj(obj, user):
     )
 
 
+def user_can_write_obj(obj, user):
+    """Return whether a user may change a folder, file or link file, or add to it."""
+    # the canonical write-access rule: public access, unlike permission, is read-only
+    return (
+        obj.owner == user
+        or user.username == "chris"
+        or obj.has_user_permission(user, "w")
+    )
+
+
 class PathAccessError(Exception):
     """The error ``validate_path_access`` raises when a user may not access a path.
 
